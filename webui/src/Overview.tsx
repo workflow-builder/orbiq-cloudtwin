@@ -131,7 +131,7 @@ export function Overview({
               className={!rows.length ? "ct-primary" : ""}
               onClick={connect}
             >
-              {oldGcp ? "Read project inventory" : "New read"}
+              {oldGcp ? "Review project setup" : "Review connection"}
               <ArrowRight />
             </button>
           )}

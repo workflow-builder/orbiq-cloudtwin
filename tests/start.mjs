@@ -66,6 +66,11 @@ try {
     viewport: { width: 1000, height: 800 },
   });
   page.setDefaultTimeout(7000);
+  const connector = page.getByRole("button", {
+    name: "New snapshot",
+    exact: true,
+  });
+
   await page.goto(url);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.getByText("Choose a cloud").waitFor();
@@ -135,7 +140,7 @@ try {
     await page.getByText("Preparing your first snapshot").waitFor();
     await page
       .getByRole("status")
-      .getByText(/Reading Google Cloud services/)
+      .getByText(/Reading Google Cloud services|Checked \d+ of \d+ services/)
       .waitFor();
     const auth = {
       Origin: new URL(url).origin,
@@ -186,10 +191,6 @@ try {
     await page.getByRole("button", { name: "Explore map" }).click();
     await page.getByRole("button", { name: /Orders API/ }).waitFor();
     assert(existsSync(join(folder, "read")));
-    const connector = page.getByRole("button", {
-      name: "Connector",
-      exact: true,
-    });
     const saved = page.getByRole("button", { name: /View saved snapshots/ });
     await page.reload();
     await connector.waitFor();
@@ -221,7 +222,7 @@ try {
     await page.screenshot({ path: join(folder, "review.png"), fullPage: true });
     await page.getByRole("button", { name: "Explore map" }).click();
     await page.getByRole("button", { name: /Orders API/ }).waitFor();
-    await page.getByRole("button", { name: "Connector" }).click();
+    await page.getByRole("button", { name: "New snapshot" }).click();
     await page.getByRole("button", { name: /Microsoft Azure/ }).click();
     writeFileSync(
       join(folder, "az"),
@@ -280,33 +281,47 @@ esac
         await page.getByLabel("Resource group", { exact: true }).fill("retail");
       await read();
       await page.getByRole("button", { name: "Open snapshot" }).click();
-      await page.getByRole("button", { name: "Connector" }).waitFor();
+      await page.getByRole("button", { name: "New snapshot" }).waitFor();
       assert.equal(count(), total);
-      await page.getByRole("button", { name: "Connector" }).click();
+      await page.getByRole("button", { name: "New snapshot" }).click();
     }
     assert.equal(
       await page.getByLabel("Resource group", { exact: true }).inputValue(),
       "retail",
     );
     await page.reload();
-    await page
-      .getByRole("button", { name: /View saved snapshots .*4/ })
-      .waitFor();
+    await connector.waitFor();
+    assert.equal(await page.locator(".ct-choices").count(), 0);
     // Reopen the terminal link in a clean tab with a completed read and local history.
     const fresh = await browser.newPage();
     fresh.setDefaultTimeout(7000);
     const requests = [];
     fresh.on("request", (req) => {
       const path = new URL(req.url()).pathname;
-      if (["/read", "/publish"].includes(path)) requests.push(path);
+      if (
+        ["/session", "/signin", "/activity", "/read", "/publish"].includes(path)
+      )
+        requests.push(path);
     });
     await fresh.goto(url);
-    await fresh.getByText("Choose a cloud").waitFor();
+    await fresh
+      .getByRole("button", { name: "New snapshot", exact: true })
+      .waitFor();
     assert.equal(count(), 4);
-    await fresh.getByRole("button", { name: /View saved snapshots/ }).click();
-    await fresh.getByRole("button", { name: "Connector", exact: true }).click();
+    assert.equal(await fresh.locator(".ct-choices").count(), 0);
+    assert.deepEqual(requests, []);
+    await fresh
+      .getByRole("button", { name: "New snapshot", exact: true })
+      .click();
     const group = fresh.getByLabel("Resource group", { exact: true });
     assert.equal(await group.inputValue(), "retail");
+    await group.press("Enter");
+    await fresh.getByRole("button", { name: /View saved snapshots/ }).click();
+    await fresh
+      .getByRole("button", { name: "New snapshot", exact: true })
+      .click();
+    await group.waitFor();
+    assert.equal(count(), 4);
     assert.deepEqual(requests, []);
     await fresh.getByRole("button", { name: "Allow read-only access" }).click();
     await fresh.getByRole("button", { name: "Open snapshot" }).click();
@@ -319,8 +334,14 @@ esac
   await exit;
   await page.getByText("Local console disconnected").waitFor();
   if (!live) {
-    // A new terminal process must land on the connector even with saved history.
-    // Keep the map usable while the first CLI check is still in progress.
+    // No CLI process may run during startup, snapshot switching or reload.
+    for (const tool of ["az", "gcloud", "aws"]) {
+      writeFileSync(
+        join(folder, tool),
+        '#!/bin/sh\necho called >> "$ORBIQ_CLOUD_HOME/cli-calls"\nexit 1\n',
+        { mode: 0o700 },
+      );
+    }
     srv = start();
     let resume;
     const delay = new Promise((resolve) => {
@@ -332,16 +353,49 @@ esac
       await delay;
       await route.continue();
     });
-    await page.goto(await link(srv));
+    const nextUrl = await link(srv);
+    const mutations = [];
+    page.on("request", (req) => {
+      const path = new URL(req.url()).pathname;
+      if (["/signin", "/activity", "/read", "/publish"].includes(path))
+        mutations.push(path);
+    });
+    const history = await (
+      await fetch(new URL("/history", nextUrl), {
+        headers: { "X-CloudTwin": new URL(nextUrl).hash.slice(1) },
+      })
+    ).json();
+    assert.equal(history.history.length, 5);
+    const [latest, earlier] = history.history;
+    await page.goto(nextUrl);
+    const snapshots = page.getByLabel("Snapshot", { exact: true });
+    await snapshots.waitFor();
+    assert.equal(await snapshots.inputValue(), latest.id);
+    await snapshots.selectOption(earlier.id);
+    await page.reload();
+    await snapshots.waitFor();
+    assert.equal(await snapshots.inputValue(), earlier.id);
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    assert.equal(checks, 0);
+    assert(!existsSync(join(folder, "cli-calls")));
+    assert.deepEqual(mutations, []);
+    await connector.click();
     await page.getByText("Checking local cloud CLIs…").waitFor();
     await page
       .getByRole("button", { name: /View saved snapshots .*5/ })
       .click();
-    await page.getByRole("button", { name: "Connector", exact: true }).click();
+    await snapshots.waitFor();
+    assert.equal(await snapshots.inputValue(), earlier.id);
+    await connector.click();
     await page.getByText("Checking local cloud CLIs…").waitFor();
     resume();
     await page.getByText("Choose a cloud").waitFor();
     assert.equal(checks, 1);
+    assert(existsSync(join(folder, "cli-calls")));
+    assert.deepEqual(mutations, []);
+    console.log(
+      "Latest saved snapshot opened without any CLI calls. Selection, refresh, cancellation and explicit consent passed.",
+    );
     await page.screenshot({
       path: join(folder, "connector.png"),
       clip: { x: 0, y: 0, width: 1000, height: 470 },

@@ -61,7 +61,7 @@ class Capture(unittest.TestCase):
         with patch("sys.argv",["cloudtwin","collect","--tenant","--network","--open"]), \
              patch.object(cli,"console") as start, patch("builtins.print") as output:
             cli.main()
-        start.assert_called_once_with(open_latest=True)
+        start.assert_called_once_with()
         self.assertEqual(len(cli.history()),1)
         saved = cli.history()[0]
         self.assertEqual(saved["scope"],"azure-tenant-network")

@@ -51,7 +51,6 @@ type Data = {
   history: Snapshot[];
   library: Library;
   demo: boolean;
-  openLatest: boolean;
   connectorCommand?: string;
   storage: string;
   cursor?: number | null;
@@ -140,17 +139,27 @@ function ConnectorHeader({
   data,
   open,
   disabled,
+  returnTo,
 }: {
   data: Data;
   open: (id: string) => void;
   disabled?: boolean;
+  returnTo?: string;
 }) {
   return (
     <header>
       <CloudTwinBrand />
       <span className="ct-right">● Local · {location.host}</span>
       {data.history.length > 0 && (
-        <button disabled={disabled} onClick={() => open(data.history[0].id)}>
+        <button
+          disabled={disabled}
+          onClick={() =>
+            open(
+              data.history.find((s) => s.id === returnTo)?.id ??
+                data.history[0].id,
+            )
+          }
+        >
           View saved snapshots ({data.history.length}
           {data.cursor != null ? "+" : ""})
           <ArrowRight aria-hidden="true" />
@@ -286,7 +295,12 @@ function Start({
         (matchMedia("(prefers-color-scheme: dark)").matches ? " ct-night" : "")
       }
     >
-      <ConnectorHeader data={data} open={open} disabled={!!working} />
+      <ConnectorHeader
+        data={data}
+        open={open}
+        disabled={!!working}
+        returnTo={prior?.id}
+      />
       <div className="ct-launcher">
         <aside>
           <small>CLOUD CONNECTIONS</small>
@@ -324,18 +338,18 @@ function Start({
           </button>
         </aside>
         <div className="ct-panel">
-          <small>LOCAL CONNECTOR</small>
+          <small>
+            {data.history.length ? "NEW SNAPSHOT" : "LOCAL CONNECTOR"}
+          </small>
           <h2>Choose a cloud</h2>
           <p>
-            Select a connected account to read inventory. Nothing is published
+            Check the account and scope. Inventory is read once when you choose
+            <strong> Allow read-only access</strong>. Nothing is published
             automatically.
           </p>
           <form
             key={selected + JSON.stringify(session)}
-            onSubmit={(e) => {
-              e.preventDefault();
-              void action("read", e.currentTarget);
-            }}
+            onSubmit={(e) => e.preventDefault()}
           >
             <h3>
               <CloudMark provider={selected} />
@@ -627,7 +641,16 @@ function Start({
                       · names, IDs, locations, resource types, status and
                       reported network access settings.
                     </p>
-                    <button className="ct-primary" disabled={!!working}>
+                    <button
+                      type="button"
+                      className="ct-primary"
+                      disabled={!!working}
+                      onClick={(event) => {
+                        // Enter in a scope or label field must never authorize a read.
+                        const form = event.currentTarget.form;
+                        if (form?.reportValidity()) void action("read", form);
+                      }}
+                    >
                       {working === "read"
                         ? "Starting read…"
                         : "Allow read-only access"}{" "}
@@ -949,15 +972,11 @@ function Local() {
     void loadHistory()
       .then((result) => {
         setData(result);
-        // A private launch link starts a new visit. A reload keeps the tab's selection.
-        if (
-          opening &&
-          !result.demo &&
-          result.openLatest &&
-          result.history.length
-        )
-          select(result.history[0].id);
-        else if (!result.history.some((s) => s.id === id)) select("");
+        // Every launch resolves SQLite history before setup can probe a CLI.
+        // On reload, preserve the selected snapshot even when it is on an older page.
+        if (!result.demo && !result.history.some((s) => s.id === id)) {
+          select(result.history[0]?.id ?? "");
+        }
         if (opening && result.read && result.read.state !== "running") {
           dismiss(result.read);
           return;
@@ -1139,7 +1158,7 @@ function Local() {
             : "")
         }
       >
-        <ConnectorHeader data={data} open={openSaved} />
+        <ConnectorHeader data={data} open={openSaved} returnTo={prior?.id} />
         <div className="ct-panel">
           <h2>Local connector</h2>
           <p role="status">Checking local cloud CLIs…</p>

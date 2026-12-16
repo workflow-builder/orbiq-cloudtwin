@@ -1,4 +1,4 @@
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Plus } from "lucide-react";
 import { CloudTwinBrand } from "./CloudMark";
 import type { Attachment, Lookup } from "./Analysis";
 import { download } from "./reports";
@@ -148,12 +148,22 @@ export function CloudTwin({
       title={
         readState === "running"
           ? "A read is in progress"
-          : "Return to the cloud connector"
+          : demo
+            ? "Open the local connector"
+            : "Choose a cloud and approve a new snapshot in the connector"
       }
       disabled={readState === "running"}
       onClick={() => connect(snap)}
     >
-      <ArrowLeft size={15} aria-hidden="true" /> Connector
+      {demo ? (
+        <>
+          <ArrowLeft size={15} aria-hidden="true" /> Connector
+        </>
+      ) : (
+        <>
+          <Plus size={15} aria-hidden="true" /> New snapshot
+        </>
+      )}
     </button>
   );
   const controls = (
@@ -263,7 +273,7 @@ export function CloudTwin({
               <h3>Bring in your first snapshot</h3>
               <button onClick={() => draw(true)}>Sketch a network</button>
               {publish ? (
-                <p>Choose Connector to read cloud metadata.</p>
+                <p>Choose New snapshot to review the cloud and scope.</p>
               ) : (
                 <p>
                   Run CloudTwin locally, then choose Connect CLI to authorize

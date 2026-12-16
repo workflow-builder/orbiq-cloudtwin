@@ -42,7 +42,7 @@ print(len(app["payload"](snap)))
     ],
     { env },
   );
-  server = spawn(python, [app, "serve", "--no-browser"], {
+  server = spawn(python, [app, "--no-browser"], {
     env: { ...env, PATH: home },
     stdio: ["ignore", "pipe", "inherit"],
   });

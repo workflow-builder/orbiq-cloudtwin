@@ -58,7 +58,7 @@ for hours in (1,0):
   ],
   { env },
 );
-const srv = spawn(python, [file, "serve", "--no-browser"], { env });
+const srv = spawn(python, [file, "--no-browser"], { env });
 let browser;
 try {
   let url;
@@ -78,7 +78,7 @@ try {
     page.getByRole("button", { name, exact: true }).first().click();
   await page.goto(url);
   // Reopening a saved workspace should not wait for CLI detection.
-  await page.getByRole("button", { name: "Connector" }).waitFor();
+  await page.getByRole("button", { name: "New snapshot" }).waitFor();
   assert.equal(await page.locator(".ct-choices").count(), 0);
   assert(!existsSync(join(dir,"cli-invoked")));
   await click("Drift");

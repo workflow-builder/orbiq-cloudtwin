@@ -452,7 +452,7 @@ def saved_status(snap):
     return ""
 
 
-def console(port=0, browser=True, demo=False, open_latest=False):
+def console(port=0, browser=True, demo=False):
     operation = threading.Lock()
     browse = BrowserIndex()
     pending = {}
@@ -537,7 +537,7 @@ def console(port=0, browser=True, demo=False, open_latest=False):
 
     # Saved maps open offline. Detect CLIs only when the browser needs connection setup.
     detected = {}
-    launch = dict(openLatest=open_latest)
+    launch = {}
     if demo:
         # Only display known commands. The demo has no access to the user's CLI or history.
         name = Path(sys.argv[0]).name
@@ -831,12 +831,12 @@ def main():
         except re.error:
             parser.error("Invalid --deep-filter expression")
     if args.cmd in (None,"console","serve","status"):
-        mode = "Local console" if args.cmd else "Local connector"
-        print(f"ORBIQ CloudTwin 0.12.4 · {mode}" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
         if args.cmd == "status":
+            print("Checking local CLI settings…", flush=True)
             sessions()
         else:
-            console(args.port, not args.no_browser, open_latest=args.cmd in ("console", "serve"))
+            print("ORBIQ CloudTwin 0.12.5 · Local console", flush=True)
+            console(args.port, not args.no_browser)
         return
     if args.cmd == "prune":
         prune(args.days,args.yes)
@@ -879,7 +879,7 @@ def main():
         print("Saved locally:",snap["id"],len(snap["resources"]),"records in",HOME / "history.sqlite",saved_status(snap),flush=True)
         if args.open:
             del snap
-            console(open_latest=True)
+            console()
     elif args.cmd == "capture":
         snap = read_scope(args.provider,args.account,args.scope,args.profile,args.label,deep=args.deep)
         print("Saved locally:",snap["id"],len(snap["resources"]),"resources")

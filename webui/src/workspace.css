@@ -98,7 +98,7 @@
   border-bottom: 1px solid var(--line);
 }
 .ct-workspace #top:has(.ct-connector) {
-  scroll-padding-inline-start: 120px;
+  scroll-padding-inline-start: 150px;
 }
 .ct-workspace #top .ct-connector {
   position: sticky;

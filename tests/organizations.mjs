@@ -225,7 +225,7 @@ print(json.dumps(data))
         "organization hierarchy and branch selection passed",
         hosted ? "with publish" : "locally",
       );
-      await click(page, "Connector");
+      await click(page, "New snapshot");
     }
     if (hosted) {
       const target = hosted.page.getByLabel("Cloud source");
