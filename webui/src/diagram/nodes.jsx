@@ -72,9 +72,9 @@ export const ClusterNode = memo(({ data: d }) => {
       </div>
       <div className="side">
         <Sev v={d.sev} />
-        <Btn onClick={() => cb.onExpand && cb.onExpand(d)} title={d.is_open ? "Collapse this group" : "Expand group"}>
+        {d.expandable !== false && <Btn onClick={() => cb.onExpand && cb.onExpand(d)} title={d.is_open ? "Collapse this group" : "Expand group"}>
           {d.is_open ? "◂ Collapse" : "Expand ▸"}
-        </Btn>
+        </Btn>}
       </div>
       <Flags d={d} />
     </div>
@@ -142,7 +142,7 @@ export const SubNode = memo(({ data: d }) => {
       </div>
       <div className="side">
         <Sev v={d.sev} />
-        {!d.faded && (d.count > 0 || d.n_exp > 0) && (
+        {d.expandable !== false && !d.faded && (d.count > 0 || d.n_exp > 0) && (
           <Btn onClick={() => cb.onToggle && cb.onToggle(d)} title="Show or hide resources">
             {d.is_open ? "◂ Hide" : "Open ▸"}
           </Btn>

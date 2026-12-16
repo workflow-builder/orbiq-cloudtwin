@@ -1,3 +1,4 @@
+import { ToolbarMenu, ResourcesMenu } from "./ToolbarMenu";
 import { Overview } from "./Overview";
 import { labels } from "./model";
 import { CloudMark } from "./CloudMark";
@@ -124,41 +125,73 @@ function InventoryTable({
           </>
         )}
         <span className="spacer" />
+        <ToolbarMenu title="Columns and order" label="Columns">
+          <div className="ct-pop-head">
+            <b>Columns & order</b>
+            <button
+              onClick={() => {
+                move(keys);
+                hide(["id", "management"]);
+              }}
+            >
+              Reset columns
+            </button>
+          </div>
+          <div className="ct-pop-list">
+            {order
+              .filter((k) => available.includes(k))
+              .map((k, i, list) => {
+                function shift(step: number) {
+                  const next = [...order],
+                    a = next.indexOf(k),
+                    b = next.indexOf(list[i + step]);
+                  if (b >= 0) {
+                    [next[a], next[b]] = [next[b], next[a]];
+                    move(next);
+                  }
+                }
+                return (
+                  <div className="ct-pop-row" key={k}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        disabled={k === "name"}
+                        checked={!hidden.includes(k)}
+                        onChange={() =>
+                          hide(
+                            hidden.includes(k)
+                              ? hidden.filter((v) => v !== k)
+                              : [...hidden, k],
+                          )
+                        }
+                      />
+                      {columns[k]}
+                    </label>
+                    <button
+                      disabled={!i}
+                      aria-label={"Move " + columns[k] + " up"}
+                      onClick={() => shift(-1)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      disabled={i === list.length - 1}
+                      aria-label={"Move " + columns[k] + " down"}
+                      onClick={() => shift(1)}
+                    >
+                      ↓
+                    </button>
+                  </div>
+                );
+              })}
+          </div>
+        </ToolbarMenu>
         {["csv", "json"].map((f) => (
           <button key={f} onClick={() => exportRows(sorted, f, visible)}>
             {f.toUpperCase()}
           </button>
         ))}
       </div>
-      <details className="ct-settings">
-        <summary>Columns & order · {sorted.length} matching rows</summary>
-        {order
-          .filter((k) => available.includes(k))
-          .map((k) => (
-            <div className="ct-row" key={k}>
-              <label>
-                <input
-                  type="checkbox"
-                  disabled={k === "name"}
-                  checked={!hidden.includes(k)}
-                  onChange={() =>
-                    hide(
-                      hidden.includes(k)
-                        ? hidden.filter((v) => v !== k)
-                        : [...hidden, k],
-                    )
-                  }
-                />
-                {columns[k]}
-              </label>
-              <button
-                onClick={() => move([k, ...order.filter((v) => v !== k)])}
-              >
-                Move first
-              </button>
-            </div>
-          ))}
-      </details>
       <div className="ct-table">
         <table>
           <thead>
@@ -427,7 +460,6 @@ export function Review(props: Props) {
     hops,
     group,
     levels,
-    types,
     links,
   ]);
   const pattern = React.useMemo(() => namePattern(view.search), [view.search]);
@@ -467,11 +499,12 @@ export function Review(props: Props) {
             if (from.has(c.target)) included.add(c.source);
           }
         }
+      const hiddenTypes = new Set(types);
       const rows = result?.onMap
-        ? [...result.items]
+        ? result.items.filter((r) => !hiddenTypes.has(r.type))
         : current.filter(
             (r) =>
-              !types.includes(r.type) && (!neighbours || included.has(r.id)),
+              !hiddenTypes.has(r.type) && (!neighbours || included.has(r.id)),
           );
       if (links && !result?.onMap) {
         const targets = new Set(rows.map((r) => r.id));
@@ -480,7 +513,9 @@ export function Review(props: Props) {
             .filter((c) => context.has(c.source) && targets.has(c.target))
             .map((c) => c.source),
         );
-        for (const id of extra) rows.push(context.get(id)!);
+        for (const id of extra)
+          if (!hiddenTypes.has(context.get(id)!.type))
+            rows.push(context.get(id)!);
       }
       const visible = new Set(rows.map((r) => r.id));
       const connections = (snap.connections ?? []).filter(
@@ -519,7 +554,7 @@ export function Review(props: Props) {
         connections,
         shown,
       };
-    }, [key, previous?.id, result?.onMap ? result : undefined]);
+    }, [key, types, previous?.id, result?.onMap ? result : undefined]);
   React.useEffect(() => {
     choose(undefined);
     pick(undefined);
@@ -662,9 +697,9 @@ export function Review(props: Props) {
     ...new Set([...(snap.missing ?? []), ...(previous?.missing ?? [])]),
   ];
   const typeCounts = new Map<string, number>();
-  for (const r of snap.resources)
+  for (const r of result?.onMap ? result.items : current)
     typeCounts.set(r.type, (typeCounts.get(r.type) ?? 0) + 1);
-  const resourceTypes = [...new Set(current.map((r) => r.type))].sort();
+
   const audits = React.useMemo(
     () => scopedReview(snap, current) ?? [],
     [snap, current],
@@ -963,7 +998,7 @@ export function Review(props: Props) {
                 </label>
               )}
               {facets
-                .filter((k) => available.includes(k) && k !== "type")
+                .filter((k) => available.includes(k))
                 .map((k) => (
                   <div key={k}>
                     <div className="sub-h">{columns[k]}</div>
@@ -993,23 +1028,6 @@ export function Review(props: Props) {
               </span>
               <button onClick={reset}>Reset scope</button>
             </div>
-            <details>
-              <summary>
-                Filter by resource type ({view.filters.type?.length ?? 0})
-              </summary>
-              <div className="tree">
-                {[...typeCounts.keys()].sort().map((t) => (
-                  <label key={t} className="cb">
-                    <input
-                      type="checkbox"
-                      checked={!!view.filters.type?.includes(t)}
-                      onChange={() => toggle("type", t)}
-                    />
-                    {t} <span className="cnt">{typeCounts.get(t)}</span>
-                  </label>
-                ))}
-              </div>
-            </details>
           </section>
           <section>
             <h3>Diagram</h3>
@@ -1129,25 +1147,6 @@ export function Review(props: Props) {
                 </label>
               )}
             </details>
-            <details>
-              <summary>Resources · {resourceTypes.length} types</summary>
-              {resourceTypes.map((t) => (
-                <label className="cb" key={t}>
-                  <input
-                    type="checkbox"
-                    checked={!types.includes(t)}
-                    onChange={() =>
-                      filterTypes(
-                        types.includes(t)
-                          ? types.filter((k) => k !== t)
-                          : [...types, t],
-                      )
-                    }
-                  />
-                  {t}
-                </label>
-              ))}
-            </details>
           </section>
           <section>
             <h3>Investigate</h3>
@@ -1240,6 +1239,13 @@ export function Review(props: Props) {
               key={key}
               rows={rows}
               provider={snap.provider}
+              resourcesMenu={
+                <ResourcesMenu
+                  counts={typeCounts}
+                  hidden={types}
+                  change={filterTypes}
+                />
+              }
               group={group}
               connections={shown}
               overlay={overlay}

@@ -12,12 +12,14 @@ import "./diagram/diagram.css";
 import { topology, type Overlay, type Item } from "./topology";
 import {
   hierarchyLabels,
+  providerColumns,
   type Snapshot,
   type Resource,
   type View,
 } from "./model";
 
 export function Hierarchy({
+  resourcesMenu,
   provider,
   rows,
   group,
@@ -34,6 +36,7 @@ export function Hierarchy({
   setChanges,
   reset,
 }: {
+  resourcesMenu: React.ReactNode;
   provider: Snapshot["provider"];
   overlay: Overlay;
   rows: Resource[];
@@ -53,7 +56,15 @@ export function Hierarchy({
   const [api, ready] = useState<CanvasAPI>(),
     [legend, toggle] = useState(initialLegend),
     [error, warn] = useState("");
-  const next = useRef<{ keep?: string; fitChanges?: boolean }>({});
+  const next = useRef<{ fitChanges?: boolean; anchor?: string }>({});
+  // A type filter can remove an earlier sibling. Keep pins and folds tied to the original path.
+  const [identify] = useState(() => {
+    const ids = new Map<string, string>();
+    return (key: string) => {
+      if (!ids.has(key)) ids.set(key, "n" + ids.size);
+      return ids.get(key)!;
+    };
+  });
   const large = rows.length > 350;
   const base = useMemo(
     () =>
@@ -68,18 +79,35 @@ export function Hierarchy({
         large,
         overlay,
         provider,
+        identify,
       ),
     [rows, group, connections, changed, levels, large, overlay, provider],
   );
-  const [folded, fold] = useState(
-    () =>
-      new Set(
-        new Set(rows.map((r) => r.subscription ?? r.id)).size > 12 ||
-        rows.length > 350
-          ? base.branches
-          : [],
-      ),
-  );
+  function initialFolds() {
+    if (!large && new Set(rows.map((r) => r.subscription ?? r.id)).size <= 12)
+      return new Set<string>();
+    const folded = new Set(base.branches);
+    // Show the organization before opening workloads. Expand shallow directories first.
+    const children = new Map<string, number>();
+    const directories = new Set<string>();
+    for (const { data: d } of base.nodes) {
+      if (!d.up) continue;
+      children.set(d.up, (children.get(d.up) ?? 0) + 1);
+      if (d.kind === "cluster") directories.add(d.up);
+    }
+    let budget = 60;
+    for (const { data: d } of base.nodes
+      .filter((n) => directories.has(n.data.id))
+      .sort((a, b) => Number(a.data.column) - Number(b.data.column))) {
+      if (d.up && folded.has(d.up)) continue;
+      const count = children.get(d.id) ?? 0;
+      if (count > budget && d.up) continue;
+      folded.delete(d.id);
+      budget -= count;
+    }
+    return folded;
+  }
+  const [folded, fold] = useState(initialFolds);
   const data = useMemo(
     () =>
       large || folded.size || changesOnly
@@ -94,6 +122,7 @@ export function Hierarchy({
             false,
             overlay,
             provider,
+            identify,
           )
         : base,
     [base, folded, changesOnly, large],
@@ -109,7 +138,8 @@ export function Hierarchy({
         path.slice(path.indexOf(item.id) + 1).forEach((id) => updated.add(id));
       }
     }
-    next.current = { keep: item.id };
+
+    next.current = { anchor: item.id };
     fold(updated);
   }
   useEffect(() => {
@@ -154,6 +184,13 @@ export function Hierarchy({
       warn("Image export failed. Try a smaller scope.");
     }
   }
+  const owners = useMemo(
+    () =>
+      large
+        ? base.nodes.filter((n) => n.data.kind === "sub").map((n) => n.data.id)
+        : [],
+    [base, large],
+  );
   function clear() {
     api?.clear();
     select();
@@ -161,7 +198,21 @@ export function Hierarchy({
   return (
     <>
       <div id="gbar">
-        <button onClick={() => fold(new Set())}>Expand all</button>
+        <button
+          title={
+            owners.length
+              ? "Show every " +
+                hierarchyLabels[provider].leaf.toLowerCase() +
+                ". Open individual cards to see resources."
+              : "Show every resource"
+          }
+          onClick={() => {
+            clear();
+            fold(new Set(owners));
+          }}
+        >
+          Expand all
+        </button>
         <button
           onClick={() => {
             clear();
@@ -174,12 +225,13 @@ export function Hierarchy({
         <button
           onClick={() => {
             clear();
-            fold(new Set(base.branches));
+            fold(initialFolds());
             reset();
           }}
         >
           Reset
         </button>
+        {resourcesMenu}
         {compare && (
           <>
             <button
@@ -211,6 +263,12 @@ export function Hierarchy({
         )}
         <span className="muted">
           {rows.length} resources · {connections.length} links
+          {owners.length > 0 &&
+            data.nodes.some(
+              (n) =>
+                n.data.kind === "sub" && !n.data.is_open && n.data.expandable,
+            ) &&
+            " · Open a card for resources"}
         </span>
         <span className="spacer" />
         {["png", "svg"].map((f) => (
@@ -238,7 +296,13 @@ export function Hierarchy({
           <p>No matching records. Change the scope or check Coverage.</p>
         )}
       </div>
-      <Legend provider={provider} open={legend} change={toggle} />
+      <Legend
+        data={data}
+        group={group}
+        provider={provider}
+        open={legend}
+        change={toggle}
+      />
       {error && <span role="alert">{error}</span>}
     </>
   );
@@ -254,14 +318,41 @@ function initialLegend() {
 }
 
 function Legend({
+  data,
+  group,
   provider,
   open,
   change,
 }: {
   provider: Snapshot["provider"];
+  data: ReturnType<typeof topology>;
+  group: View["group"];
   open: boolean;
   change: (value: boolean) => void;
 }) {
+  const { kinds, flags, envs, severity, lines } = useMemo(() => {
+    const kinds = new Set<string>(),
+      flags = new Set<string>(),
+      envs = new Set<string>(),
+      severity = new Set<string>();
+    for (const { data: d } of data.nodes) {
+      kinds.add(d.kind === "hub" && !d.readable ? "referenced" : d.kind);
+      if (!["cluster", "envg", "app", "sub"].includes(d.kind)) continue;
+      if (d.kind === "cluster")
+        Object.keys(d.envs ?? {}).forEach((v) => envs.add(v));
+      else envs.add(String(d.env || "unknown"));
+      if (d.sev) severity.add(String(d.sev));
+      for (const f of ["n_pe_in", "gatewayCount", "egressTotals", "delta"])
+        if (d[f]) flags.add(f);
+    }
+    return {
+      kinds,
+      flags,
+      envs,
+      severity,
+      lines: new Set(data.edges.map((e) => e.data.kind)),
+    };
+  }, [data]);
   function swatch(text: string, style: React.CSSProperties) {
     return (
       <div className="li">
@@ -321,97 +412,100 @@ function Legend({
         </button>
       </div>
       <div id="legendBody" hidden={!open} tabIndex={open ? 0 : -1}>
-        <div className="lsec">Boxes</div>
-        {swatch("Internet", { background: "#b91c1c", borderRadius: 8 })}
-        {swatch("On-prem / gateways", { background: "#334155" })}
-        {swatch("Hub / connection source", { background: "#4338aa" })}
-        {swatch("Hub, referenced only", {
-          background:
-            "repeating-linear-gradient(135deg,#2b4a80,#2b4a80 4px,#335590 4px,#335590 8px)",
-          border: "1.5px dashed #a5b4fc",
-        })}
-        {swatch("NVA / firewall", {
-          background: "#ecfdf5",
-          borderColor: EC.egress,
-        })}
-        {swatch(hierarchyLabels[provider].group, {
-          borderLeft: "7px solid #4338aa",
-        })}
-        {swatch("Environment", { borderLeft: "7px solid " + ENV.pprd })}
-        {swatch("Application group", {
-          borderLeft: "7px solid #5946df",
-          background: "#f8fafc",
-        })}
-        {swatch(hierarchyLabels[provider].leaf, {})}
-        {swatch("VNet / resource", { background: "#f1f5f9" })}
-        {swatch("Exposed service type", {
-          background: "#fff7f7",
-          borderLeft: "5px solid " + EC.public,
-        })}
-        {swatch("Outside scope / unreadable", {
-          borderStyle: "dashed",
-          background: "#fafafa",
-        })}
-        <div className="lsec">Environment</div>
-        <div className="envgrid">
-          {Object.entries(ENV).map(([name, color]) => (
-            <span key={name}>
-              <i style={{ background: color }} />
-              {name}
-            </span>
-          ))}
-        </div>
-        <div className="lsec">Worst finding (border / badge)</div>
-        <div className="sevs">
-          {Object.entries(SEVC).map(([name, color]) => (
-            <span
-              key={name}
-              style={{
-                background: color,
-                color: name === "Medium" ? "#312103" : "white",
-              }}
-            >
-              {name}
-            </span>
-          ))}
-        </div>
-        <div className="lsec">Badges</div>
-        <div className="li">
-          <span className="nm-flag">⚠ n exposed</span>Internet-facing items
-        </div>
-        <div className="li">
-          <span className="nm-flag bypass">⇄ n bypass</span>Spoke peerings
-        </div>
-        <div className="li">
-          <span className="nm-flag pe">⋯ n PE</span>Cross-subscription endpoints
-        </div>
-        <div className="li">
-          <span className="nm-flag gateway">n GW</span>Gateway records
-        </div>
-        <div className="li">
-          <span className="nm-flag egress">Egress</span>Hover for
-          classifications
-        </div>
-        <div className="li">
-          <span className="nm-flag delta">Δ n</span>Changed since comparison
-        </div>
-        <div className="lsec">Lines</div>
-        {line("peering", "Peering / declared link")}
-        {line("contains", "Group membership")}
-        {line("added", "Added since comparison")}
-        {line("removed", "Removed since comparison")}
-        {line("public", "Internet exposure")}
-        {line("bypass", "Hub bypass peering")}
-        {line("bypass", "Broken peering", "8 5")}
-        {line("crossTenant", "Cross-tenant", "8 5")}
-        {line("pe", "Cross-subscription endpoints")}
-        {line("egress", "Egress via NVA")}
-        {line("direct", "Direct internet egress")}
-        {line("onprem", "On-prem link")}
-        <p>
-          Reference symbols may be absent from this snapshot. Scope totals do
-          not establish connectivity.
-        </p>
+        {!kinds.size && <p>No visible resources.</p>}
+        {!!kinds.size && <div className="lsec">Boxes</div>}
+        {kinds.has("internet") &&
+          swatch("Internet", { background: "#b91c1c", borderRadius: 8 })}
+        {kinds.has("onprem") &&
+          swatch("On-prem / gateways", { background: "#334155" })}
+        {kinds.has("hub") &&
+          swatch("Hub / connection source", { background: "#4338aa" })}
+        {kinds.has("referenced") &&
+          swatch("Hub, referenced only", {
+            background:
+              "repeating-linear-gradient(135deg,#2b4a80,#2b4a80 4px,#335590 4px,#335590 8px)",
+            border: "1.5px dashed #a5b4fc",
+          })}
+        {kinds.has("cluster") &&
+          swatch(providerColumns(provider)[group], {
+            borderLeft: "7px solid #4338aa",
+          })}
+        {kinds.has("envg") &&
+          swatch("Environment", {
+            borderLeft: "7px solid " + (ENV[[...envs][0]] ?? ENV.unknown),
+          })}
+        {kinds.has("app") &&
+          swatch("Application group", { background: "#f4f2ff" })}
+        {kinds.has("sub") && swatch(hierarchyLabels[provider].leaf, {})}
+        {kinds.has("vnet") && swatch("Resource", { background: "#f1f5f9" })}
+        {kinds.has("unchanged") &&
+          swatch("Unchanged resources", { borderStyle: "dashed" })}
+        {!!envs.size && (
+          <>
+            <div className="lsec">Environment</div>
+            <div className="envgrid">
+              {[...envs].sort().map((name) => (
+                <span key={name}>
+                  <i style={{ background: ENV[name] ?? ENV.unknown }} />
+                  {name}
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+        {!!severity.size && (
+          <>
+            <div className="lsec">Worst finding (border / badge)</div>
+            <div className="sevs">
+              {Object.entries(SEVC)
+                .filter(([name]) => severity.has(name))
+                .map(([name, color]) => (
+                  <span
+                    key={name}
+                    style={{
+                      background: color,
+                      color: name === "Medium" ? "#312103" : "white",
+                    }}
+                  >
+                    {name}
+                  </span>
+                ))}
+            </div>
+          </>
+        )}
+        {!!flags.size && <div className="lsec">Badges</div>}
+        {flags.has("n_pe_in") && (
+          <div className="li">
+            <span className="nm-flag pe">⋯ n PE</span>Cross-subscription
+            endpoints
+          </div>
+        )}
+        {flags.has("gatewayCount") && (
+          <div className="li">
+            <span className="nm-flag gateway">n GW</span>Gateway records
+          </div>
+        )}
+        {flags.has("egressTotals") && (
+          <div className="li">
+            <span className="nm-flag egress">Egress</span>Hover for
+            classifications
+          </div>
+        )}
+        {flags.has("delta") && (
+          <div className="li">
+            <span className="nm-flag delta">Δ n</span>Changed since comparison
+          </div>
+        )}
+        {!!lines.size && <div className="lsec">Lines</div>}
+        {lines.has("peering") && line("peering", "Peering")}
+        {lines.has("attachment") && line("attachment", "Attachment")}
+        {lines.has("dependency") && line("dependency", "Dependency")}
+        {lines.has("contains") && line("contains", "Group membership")}
+        {lines.has("added") && line("added", "Added since comparison")}
+        {lines.has("removed") && line("removed", "Removed since comparison")}
+        {(kinds.has("internet") || kinds.has("onprem")) && (
+          <p>Scope totals do not establish connectivity.</p>
+        )}
       </div>
     </section>
   );

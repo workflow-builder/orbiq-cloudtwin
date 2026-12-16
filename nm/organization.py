@@ -32,20 +32,24 @@ def finish(account, scope, groups, owners, resources, group_type, owner_type,
     owner_names = Counter(label for label,_,_ in owners.values())
     paths = {}
 
-    def path(key, chain=()):
-        if not key:
-            return ""
-        if key in paths:
-            return paths[key]
-        if key in chain or len(chain)>=32:
-            raise Error("Inconsistent organization hierarchy. No snapshot saved.")
-        if key not in groups:
-            return "Parent unavailable · "+key
-        label,parent = groups[key]
-        if duplicates[parent,label]>1:
-            label += " · "+key
-        paths[key] = " / ".join(filter(None,[path(parent,chain+(key,)),label]))
-        return paths[key]
+    def path(key):
+        chain, seen = [], set()
+        while key and key in groups and key not in paths:
+            if key in seen:
+                raise Error("Inconsistent organization hierarchy. No snapshot saved.")
+            seen.add(key)
+            chain.append(key)
+            key = groups[key][1]
+        prefix = paths.get(key, "Parent unavailable · "+key if key else "")
+        for current in reversed(chain):
+            label,parent = groups[current]
+            if duplicates[parent,label]>1:
+                label += " · "+current
+            prefix = " / ".join(filter(None,[prefix,label]))
+            if len(prefix)>4096:
+                raise Error("Organization path too long. No partial snapshot saved.")
+            paths[current] = prefix
+        return prefix
 
     rows, leaves = [], {}
     for key,(label,parent) in sorted(groups.items()):

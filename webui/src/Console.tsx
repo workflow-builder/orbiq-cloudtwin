@@ -6,6 +6,7 @@ import "./workspace.css";
 
 type Props = {
   initialId?: string;
+  resumeKey?: string;
   compareTo?: string;
   connect?: (snapshot?: Snapshot) => void;
   demo?: boolean;
@@ -20,6 +21,7 @@ type Props = {
 };
 export function CloudTwin({
   initialId,
+  resumeKey,
   compareTo,
   connect,
   demo,
@@ -32,7 +34,15 @@ export function CloudTwin({
   edit,
   loadMore,
 }: Props) {
-  const [selected, select] = useState(initialId ?? ""),
+  const [selected, select] = useState(() => {
+      try {
+        return (
+          initialId || (resumeKey && sessionStorage.getItem(resumeKey)) || ""
+        );
+      } catch {
+        return initialId ?? "";
+      }
+    }),
     [dialog, open] = useState(false);
   const [code, setCode] = useState(""),
     [message, status] = useState(""),
@@ -46,7 +56,21 @@ export function CloudTwin({
     return true;
   });
   const series = history.filter((s) => source(s) === source(snap));
+  React.useEffect(() => {
+    if (!selected || snap?.id === selected) return;
+    if (loadMore) {
+      loadMore();
+      return;
+    }
+    select(snap?.id ?? "");
+    try {
+      if (resumeKey) sessionStorage.removeItem(resumeKey);
+    } catch {}
+  }, [selected, history.length, !!loadMore, snap?.id]);
   function choose(id: string) {
+    try {
+      if (resumeKey) sessionStorage.setItem(resumeKey, id);
+    } catch {}
     select(id);
     status("");
     setCode("");

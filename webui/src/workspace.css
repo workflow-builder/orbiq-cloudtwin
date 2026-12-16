@@ -358,9 +358,13 @@
   font-size: 12px;
   margin: 7px 0;
 }
-.ct-workspace #side .ct-tree {
-  max-height: clamp(100px, 16vh, 210px);
+.ct-workspace #side .ct-tree .ct-branches {
+  max-height: clamp(180px, 32vh, 380px);
   overflow: auto;
+}
+.ct-workspace #side .ct-tree li {
+  min-width: 130px;
+  overflow-wrap: anywhere;
 }
 .ct-workspace #side .ct-tree ul {
   padding-left: 13px;
@@ -513,7 +517,8 @@
 }
 .ct-workspace #legendBody .envgrid {
   display: grid;
-  grid-template-columns: repeat(3, auto);
+  grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
+  overflow-wrap: anywhere;
   gap: 3px 5px;
   font-size: 10px;
 }
@@ -579,24 +584,6 @@
 .ct-workspace #tbar {
   min-height: 36px;
   font-size: 12px;
-}
-.ct-workspace .ct-settings {
-  margin: -29px 125px 5px auto;
-  position: relative;
-  z-index: 2;
-  cursor: pointer;
-  font-size: 12px;
-  background: white;
-}
-.ct-workspace .ct-settings summary {
-  padding: 3px 5px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-}
-.ct-workspace .ct-settings[open] {
-  border: 1px solid var(--line);
-  height: 125px;
-  overflow: auto;
 }
 .ct-workspace table {
   font-size: 12px;
@@ -809,4 +796,82 @@
 }
 .ct-workspace #tablePane .ct-table {
   min-height: 105px;
+}
+.ct-toolbar-menu {
+  position: fixed;
+  z-index: 10000;
+  width: min(310px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: white;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 10px;
+  box-sizing: border-box;
+  color: #1f2937;
+  box-shadow: 0 8px 24px #19204426;
+  font:
+    12px/1.45 "Segoe UI",
+    system-ui,
+    sans-serif;
+  color-scheme: light;
+  overflow: auto;
+}
+.ct-toolbar-menu :is(.ct-pop-head, .ct-pop-row, label) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ct-toolbar-menu :is(.ct-pop-head b, label, label span) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ct-toolbar-menu label {
+  padding: 4px 0;
+  cursor: pointer;
+}
+.ct-toolbar-menu input[type="checkbox"] {
+  accent-color: #5846df;
+  margin: 0;
+}
+.ct-toolbar-menu :is(button, input[type="search"]) {
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #fff;
+  color: #31276f;
+  font: inherit;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+.ct-toolbar-menu input[type="search"] {
+  width: 100%;
+  cursor: text;
+}
+.ct-toolbar-menu .ct-pop-list {
+  min-height: 45px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-right: 3px;
+}
+.ct-toolbar-menu :is(button, .ct-pop-row, label):hover {
+  background: #f5f4ff;
+}
+.ct-toolbar-menu small {
+  font-size: 11px;
+  color: #64748b;
+}
+.ct-toolbar-menu button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ct-workspace #gbar button.ct-filtered {
+  background: #f4f2ff;
+  color: var(--accent);
+  border-color: #a5a0ef;
+}
+.ct-workspace #tbar {
+  overflow-x: auto;
+  white-space: nowrap;
 }

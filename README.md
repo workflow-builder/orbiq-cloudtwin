@@ -45,7 +45,7 @@ Replace `my-profile` with your AWS profile. From the folder containing the downl
 python3 orbiq-cloudtwin.pyz
 ```
 
-Select the cloud, check the scope and choose **Allow read-only access**. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Restart the same command to reopen them. Failed reads leave history unchanged.
+Select the cloud, check the scope and choose **Allow read-only access**. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. After stopping CloudTwin, restart the same command to reopen saved snapshots. Failed reads leave history unchanged.
 
 If Azure rejects Resource Graph, check the subscription and sign-in, then try **Subscription · Resource list** for basic inventory. It has separate history and skips peerings and policy totals.
 
@@ -64,7 +64,7 @@ Use the left tree to select a branch or combine accounts. **Show entire hierarch
 ## Navigate the console
 
 - **Scope** switches cloud sources, filters records and saves views. Try `/prod|test/` to match names.
-- **Diagram** expands groups. Click a box or line to see its records below. Right-click a group to explore recorded neighbours. Drag the divider to resize the table.
+- **Diagram** expands groups. Click a box or line to see its records below. Right-click a group to explore recorded neighbours. **Resources** filters the diagram. The legend follows the visible items. Use **Columns** above the table to show or reorder fields.
 - **Legend** shows the diagram symbols on the right. Hide or show it to resize the map. The browser remembers your choice for this site.
 - **Compare with** selects an earlier snapshot. **Drift** lists changes. **Open changes** focuses the diagram.
 - **Layers** shows recorded Internet exposure totals, egress classifications, cross-subscription private endpoints and gateways. Click a count for its table. A dash means no matching evidence in scope.

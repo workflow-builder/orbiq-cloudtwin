@@ -6,11 +6,11 @@ import {
 } from "@xyflow/react";
 import { toPng, toSvg } from "html-to-image";
 import { nodeTypes, Cb, ENV, SEVC } from "./nodes.jsx";
-import { layoutLR, assignCols, colOfNode, sizeOf, COLX, COLNAMES } from "./layout.js";
+import { layoutLR, assignCols, colOfNode, sizeOf, COLNAMES } from "./layout.js";
 
-const EC = { crossTenant:"#7c3aed", peering: "#6556d9", bypass: "#dc2626", public: "#ef4444", pe: "#0891b2", egress: "#0f766e", direct: "#ea580c",
+const EC = { attachment: "#0f766e", dependency: "#2563eb", crossTenant:"#7c3aed", peering: "#6556d9", bypass: "#dc2626", public: "#ef4444", pe: "#0891b2", egress: "#0f766e", direct: "#ea580c",
   nvalink: "#0f766e", onprem: "#475569", removed: "#9ca3af", added: "#16a34a", contains: "#64748b" };
-const DASH = { pe: "2 5", egress: "7 5", direct: "7 5", removed: "6 5", nvalink: "2 4" };
+const DASH = { attachment: "7 3", dependency: "2 3", pe: "2 5", egress: "7 5", direct: "7 5", removed: "6 5", nvalink: "2 4" };
 const ARROW = new Set(["public", "egress", "direct"]);
 
 function flag(classes, c) { return (" " + (classes || "") + " ").includes(" " + c + " "); }
@@ -47,11 +47,9 @@ export function convert(g) {
     edges.push({
       id: d.id, source: swap ? d.target : d.source, target: swap ? d.source : d.target,
       sourceHandle: same ? "rs" : "r", targetHandle: same ? "rt" : "l",
-      type: same ? "default" : "smoothstep",
+      type: same || a.data.kind === "hub" ? "default" : "smoothstep",
       data: { raw: d, kind, color, width, faded },
-      label: kind === "contains" ? undefined : d.label || undefined,
-      labelStyle: { fontSize: 10, fill: "#334155", fontWeight: 600 },
-      labelBgStyle: { fill: "#fff", fillOpacity: 0.9 }, labelBgPadding: [3, 1], labelBgBorderRadius: 3,
+      ariaLabel: d.label || "Group membership",
       markerEnd: !swap ? marker : undefined, markerStart: swap ? marker : undefined,
       style: { stroke: color, strokeWidth: width, strokeDasharray: dash, opacity: faded ? 0.4 : fromInternet ? 0.45 : 0.9 },
       // Internet lines turn right next to the Internet box, so their vertical trunk runs in the empty gap, not through hubs
@@ -68,13 +66,13 @@ function ColumnHeads({ nodes, headings }) {
   const cols = useMemo(() => {
     const used = new Map();
     let minY = Infinity;
-    nodes.forEach((n) => { used.set(colOfNode(n), true); minY = Math.min(minY, n.position.y); });
+    nodes.forEach((n) => { const c = colOfNode(n), prior = used.get(c); if (!prior || n.width > prior.width) used.set(c, n); minY = Math.min(minY, n.position.y); });
     return { used, minY: isFinite(minY) ? minY : 0 };
   }, [nodes]);
   return (
     <ViewportPortal>
       {(headings || COLNAMES).map((t, i) => cols.used.has(i) && (
-        <div key={i} className="nm-colhead" style={{ transform: `translate(${COLX[i]}px, ${cols.minY - 46}px)` }}>{t || COLNAMES[i]}</div>
+        <div key={i} className="nm-colhead" title={t} style={{width:cols.used.get(i).width, transform: `translate(${cols.used.get(i).position.x}px, ${cols.minY - 46}px)` }}>{t || COLNAMES[i]}</div>
       ))}
     </ViewportPortal>
   );
@@ -104,7 +102,7 @@ function Inner({ opts, onReady }) {
     edges.forEach((e) => {
       const a = e.source, b = e.target;
       push(nb, a, b); push(nb, b, a);
-      if (["peering","added","removed","nvalink"].includes(e.data.kind)) {
+      if (["peering","attachment","dependency","added","removed","nvalink"].includes(e.data.kind)) {
         if (byId.get(a)?.data.kind === "hub") { push(hubsOf, b, a); push(hubKids, a, b); }
         if (byId.get(b)?.data.kind === "hub") { push(hubsOf, a, b); push(hubKids, b, a); }
       }
@@ -122,7 +120,7 @@ function Inner({ opts, onReady }) {
   // the path up the tree (parents only) plus the hubs of the box itself, so deeper selections narrow the hubs too
   const ancestors = useCallback((id) => {
     const out = new Set();
-    for (let cur = tree.up.get(id), i = 0; cur && i < 12; cur = tree.up.get(cur), i++) out.add(cur);
+    for (let cur = tree.up.get(id); cur && !out.has(cur); cur = tree.up.get(cur)) out.add(cur);
     hubsFor(id).forEach((h) => {
       out.add(h);
       (tree.nb.get(h) || []).forEach((x) => { if (tree.byId.get(x)?.data.kind === "nva") out.add(x); });
@@ -164,7 +162,7 @@ function Inner({ opts, onReady }) {
     const keep = new Set();
     changed.forEach((n) => {
       keep.add(n.id);
-      for (let cur = tree.up.get(n.id), i = 0; cur && i < 12; cur = tree.up.get(cur), i++) keep.add(cur);  // path only
+      for (let cur = tree.up.get(n.id); cur; cur = tree.up.get(cur)) keep.add(cur);
     });
     changeHubs.forEach((h) => { if (tree.byId.has(h)) keep.add(h); });
     edges.forEach((e) => { if (e.data.kind === "added" || e.data.kind === "removed") { keep.add(e.source); keep.add(e.target); } });
@@ -201,17 +199,38 @@ function Inner({ opts, onReady }) {
     });
   }, [edges, lit, selEdge, changeLit]);
 
-  // Start at the top-left at a readable zoom (never shrink a tall tree into a tiny strip); the user scrolls down.
-  const fitSmart = useCallback((ns) => {
+  const canvas = useRef(null);
+  const pending = useRef(0);
+  const fitSmart = useCallback((ns, anchor, explicit=false) => {
     const list = ns || rf.getNodes();
-    if (!list.length) return;
+    const el = canvas.current;
+    if (!list.length || !el?.clientHeight || !el.clientWidth) return;
     const b = getNodesBounds(list);
-    const el = document.querySelector(".nm-flow");
-    const W = Math.max(400, (el ? el.clientWidth : 1200) - 90), H = Math.max(200, (el ? el.clientHeight : 600) - 90);
-    const zFit = Math.min(W / b.width, H / b.height);
-    const z = zFit >= 0.6 ? Math.min(zFit, 1) : Math.max(0.3, Math.min(0.9, W / b.width));
-    rf.setViewport({ x: 24 - b.x * z, y: 70 - b.y * z, zoom: z }, { duration: 250 });
+    const width = el.clientWidth - 76;
+    const height = el.clientHeight - 84;
+    // Keep the whole tree in view as branches open. Virtualize very large inventories.
+    const fit = Math.min(1, width / b.width, height / b.height);
+    const z = Math.max(list.length > 350 && (!explicit || list.length > 3000) ? 0.18 : 0.001, fit);
+    // In a virtualized tree, keep the branch in place when opening a card far down the page.
+    if (anchor && list.length > 350 && z > fit) {
+      const node = list.find(n=>n.id===anchor.id);
+      if (node) {
+        const view = rf.getViewport();
+        rf.setViewport({...view, x:view.x+(anchor.x-node.position.x)*view.zoom, y:view.y+(anchor.y-node.position.y)*view.zoom});
+        return;
+      }
+    }
+    rf.setViewport({
+      x: 20 + Math.max(0, (width - b.width*z)/2) - b.x*z,
+      y: 58 - b.y*z,
+      zoom: z
+    });
   }, [rf]);
+  useEffect(() => {
+    const observer = new ResizeObserver(() => fitSmart());
+    observer.observe(canvas.current);
+    return () => { observer.disconnect(); cancelAnimationFrame(pending.current); };
+  }, [fitSmart]);
 
   useEffect(() => {
     onReady({
@@ -223,27 +242,17 @@ function Inner({ opts, onReady }) {
         const keepPins = pinsRef.current.filter((p) => n.some((x) => x.id === p));  // keep the selection path across reloads
         setPins(keepPins);
         n.forEach((x) => { if (x.id === keepPins[keepPins.length - 1]) x.selected = true; });
+        const prev = o.anchor && rf.getNode(o.anchor);
+        const anchor = prev && { id:prev.id, ...prev.position };
         setNodes(n); setEdges(e);
-        const keep = o.keep && n.find((x) => x.id === o.keep);
-        requestAnimationFrame(() => requestAnimationFrame(() => {
+        cancelAnimationFrame(pending.current);
+        pending.current = requestAnimationFrame(() => {
           const changed = o.fitChanges ? n.filter((x) => x.data.delta > 0 && ["sub", "vnet", "entry"].includes(x.data.kind)) : [];
-          if (changed.length) {  // "Open changes": frame the changed subscriptions
-            const el = document.querySelector(".nm-flow");
-                    const W = (el ? el.clientWidth : 1200), H = el ? el.clientHeight : 600;
-            const b = getNodesBounds(changed);
-            const z = Math.max(0.35, Math.min(1, (W - 80) / (b.width + 80), (H - 120) / (b.height + 120)));
-            rf.setViewport({ x: 40 - b.x * z + Math.max(0, (W - 80 - b.width * z) / 2), y: 80 - b.y * z, zoom: z }, { duration: 400 });
-          } else if (keep) {  // keep the box the user just expanded at the top-left, its new children run right and down from it
-            const z = Math.min(1, Math.max(rf.getZoom(), 0.7));
-            const el = document.querySelector(".nm-flow");
-            const W = el ? el.clientWidth : 1200;
-            const left = Math.min(W * 0.3, 380);
-            rf.setViewport({ x: left - keep.position.x * z, y: 70 - keep.position.y * z, zoom: z }, { duration: 350 });
-          } else fitSmart(n);
-        }));
+          fitSmart(changed.length ? changed : n,anchor);
+        });
         return n.length;
       },
-      fit: () => fitSmart(),
+      fit: () => fitSmart(undefined,undefined,true),
       has: (id) => !!rf.getNode(id),
       focus: (id) => {
         const n = rf.getNode(id);
@@ -276,10 +285,10 @@ function Inner({ opts, onReady }) {
   const big = nodes.length > 350;
   return (
     <ReactFlow
-      className="nm-flow"
+      ref={canvas} className="nm-flow"
       nodes={viewNodes} edges={viewEdges} nodeTypes={nodeTypes}
       onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
-      nodesConnectable={false} elementsSelectable minZoom={0.04} maxZoom={2.5}
+      nodesConnectable={false} elementsSelectable minZoom={0.001} maxZoom={2.5}
       onlyRenderVisibleElements={big} proOptions={{ hideAttribution: true }}
       onNodeClick={(e, n) => {
         setSelEdge(null);
@@ -316,7 +325,7 @@ function Inner({ opts, onReady }) {
     >
       <ColumnHeads nodes={nodes} headings={opts.headings} />
       <Background gap={24} size={1.2} color="#dbe3ee" />
-      <Controls showInteractive={false} position="bottom-right" />
+      <Controls onFitView={() => fitSmart(undefined,undefined,true)} showInteractive={false} position="bottom-right" />
       <MiniMap pannable zoomable position="bottom-left" nodeStrokeWidth={2} style={{ width: 130, height: 90 }}
         nodeColor={(n) => (n.type === "hub" ? "#4338aa" : n.type === "internet" ? "#b91c1c" : ENV[n.data.env] || "#cbd5e1")} />
     </ReactFlow>

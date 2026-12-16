@@ -6,7 +6,6 @@ export const SIZE = {
   hub: [230, 92], cluster: [270, 66], envg: [200, 50], app: [250, 50], sub: [280, 52], vnet: [270, 34], entry: [250, 30],
   internet: [160, 64], onprem: [160, 58], nva: [170, 34], external: [250, 34], siblings: [250, 40], unchanged: [210, 30],
 };
-export const COLX = [0, 290, 610, 950, 1220, 1540, 1900, 2250, ...Array.from({length:36}, (_,i)=>2600+i*350)];
 export const COLNAMES = ["Internet · on-prem", "Hubs", "Spoke groups", "Environments", "Subscriptions · app groups", "Subscriptions · VNets", "VNets · exposed services", "Outside scope · unreadable"];
 const COL = { internet: 0, onprem: 0, hub: 1, nva: 1, cluster: 2, siblings: 2, envg: 3, unchanged: 4, app: 4, sub: 5, vnet: 6, entry: 6 };
 export const colOf = (kind) => COL[kind] ?? 7;
@@ -15,30 +14,33 @@ export const colOf = (kind) => COL[kind] ?? 7;
 export const colOfNode = (n) => n.col ?? (n.data.kind === "sub" && n.data.faded ? 7 : colOf(n.data.kind));
 export function assignCols(nodes) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const col = (n, depth = 0) => {
-    if (n.data.column != null) return (n.col = n.data.column);
-    if (n.col != null) return n.col;
-    const d = n.data;
-    let c = d.kind === "sub" && d.faded ? 7 : colOf(d.kind);
-    const up = d.up && byId.get(d.up);
-    if (up && depth < 8 && ["sub", "app", "vnet", "entry", "unchanged"].includes(d.kind)) {
-      const pc = col(up, depth + 1);
-      if (pc >= 2 && pc < 6) c = pc + 1;
-    }
-    return (n.col = Math.min(c, 7));
-  };
-  nodes.forEach((n) => col(n));
+  for (const n of nodes) {
+    const up = byId.get(n.data.up);
+    n.col = n.data.column ?? (up && !n.data.faded ? colOfNode(up) + 1 : colOfNode(n));
+  }
   return nodes;
 }
 export const sizeOf = (kind) => SIZE[kind] || [240, 34];
 const SEV = { Critical: 4, High: 3, Medium: 2, Low: 1 };
 const ENVR = ["prd", "pprd", "test", "dev", "sbx", "lab", "decom", "unknown"];
-const GAP = { cluster: 22, siblings: 18, envg: 14, unchanged: 8, app: 10, sub: 8, vnet: 6, entry: 6 };
+const GAP = { cluster: 26, siblings: 18, envg: 22, unchanged: 14, app: 22, sub: 22, vnet: 14, entry: 14 };
 const lab = (n) => String(n.data.label || "");
 const risk = (n) => (SEV[n.data.sev] || 0) * 10 + (SEV[n.data.exp] || 0);
 
 export function layoutLR(nodes, edges) {
   assignCols(nodes);
+  // Size each visible column to its widest card, including mixed-depth branches.
+  const widths = new Map();
+  for (const n of nodes) {
+    const c = colOfNode(n);
+    widths.set(c, Math.max(widths.get(c) || 0, sizeOf(n.data.kind)[0]));
+  }
+  const xOf = new Map();
+  let left = 0;
+  for (const c of [...widths.keys()].sort((a,b) => a-b)) {
+    xOf.set(c,left);
+    left += widths.get(c) + 86;
+  }
   const pos = {};
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const kids = {};
@@ -63,7 +65,7 @@ export function layoutLR(nodes, edges) {
     const H = measure(n);
     let cy = y;
     (kids[n.id] || []).forEach((k) => { place(k, cy); cy += measure(k) + gapOf(k); });
-    pos[n.id] = { x: COLX[colOfNode(n)], y };
+    pos[n.id] = { x: xOf.get(colOfNode(n)), y };
     return H;
   };
 
@@ -71,7 +73,7 @@ export function layoutLR(nodes, edges) {
   const hubs = nodes.filter((n) => n.data.kind === "hub")
     .sort((a, b) => String(a.data.family).localeCompare(String(b.data.family)) || lab(a).localeCompare(lab(b)));
   const hubRank = new Map(hubs.map((h, i) => [h.data.hub, i]));
-  const roots = nodes.filter((n) => !hasParent.has(n.id) && colOfNode(n) >= 2 && colOfNode(n) <= 6)
+  const roots = nodes.filter((n) => !hasParent.has(n.id) && colOfNode(n) >= 2 && (n.data.column != null || colOfNode(n) <= 6))
     .sort((a, b) => (hubRank.get(a.data.hub) ?? 99) - (hubRank.get(b.data.hub) ?? 99) || (b.data.kind === "cluster") - (a.data.kind === "cluster") ||
       (b.data.count || 0) - (a.data.count || 0) || lab(a).localeCompare(lab(b)));
   let y = 0;
@@ -84,7 +86,7 @@ export function layoutLR(nodes, edges) {
   const want = {};
   edges.forEach((e) => {
     const d = e.data;
-    if (d.kind !== "peering") return;
+    if (!["peering","dependency","attachment","added","removed"].includes(d.kind)) return;
     const [h, o] = byId.get(d.target)?.data.kind === "hub" ? [d.target, d.source] : [d.source, d.target];
     const c = centre(o);
     if (c == null || byId.get(h)?.data.kind !== "hub") return;
@@ -95,8 +97,8 @@ export function layoutLR(nodes, edges) {
   let last = 0;
   hubs.map((h) => [h, want[h.id] ? want[h.id][0] / want[h.id][1] : y]).sort((a, b) => a[1] - b[1]).forEach(([h]) => {
     const top = last;
-    pos[h.id] = { x: COLX[1], y: top };
-    (nvaOf[h.id] || []).forEach((v, i) => (pos[v.id] = { x: COLX[1] + 30, y: top + sizeOf("hub")[1] + 12 + i * 42 }));
+    pos[h.id] = { x: xOf.get(1), y: top };
+    (nvaOf[h.id] || []).forEach((v, i) => (pos[v.id] = { x: xOf.get(1) + 30, y: top + sizeOf("hub")[1] + 12 + i * 42 }));
     last = top + stackH(h) + 30;
   });
 
@@ -112,8 +114,8 @@ export function layoutLR(nodes, edges) {
   };
   let t0 = 0;  // Internet / on-prem: stacked from the top
   nodes.filter((n) => colOfNode(n) === 0).sort((a, b) => (a.data.kind === "internet" ? -1 : 1)).forEach((n) => {
-    pos[n.id] = { x: COLX[0], y: t0 }; t0 += sizeOf(n.data.kind)[1] + 40;
+    pos[n.id] = { x: xOf.get(0), y: t0 }; t0 += sizeOf(n.data.kind)[1] + 40;
   });
-  side(nodes.filter((n) => !pos[n.id]), COLX[7]);
+  side(nodes.filter((n) => !pos[n.id]), xOf.get(7) ?? left);
   return pos;
 }

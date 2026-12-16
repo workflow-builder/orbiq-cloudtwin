@@ -70,18 +70,12 @@ try {
   await page.setViewportSize({ width: 1536, height: 938 });
   const legend = page.locator("#legendBody");
   await legend.getByText("Boxes", { exact: true }).waitFor();
-  for (const section of [
-    "Environment",
-    "Worst finding (border / badge)",
-    "Badges",
-    "Lines",
-  ]) {
-    assert.equal(
-      await legend.locator(".lsec").getByText(section, { exact: true }).count(),
-      1,
-    );
-  }
-  assert.equal(await legend.locator("svg").count(), 12);
+  await legend.getByText("Group membership", { exact: true }).waitFor();
+  assert.equal(
+    await legend.getByText("On-prem link", { exact: true }).count(),
+    0,
+  );
+  assert.equal(await legend.locator(".nm-flag.egress").count(), 0);
   const canvasWidth = async () =>
     (await page.locator("#cy").boundingBox()).width;
   const beforeLegend = await canvasWidth();
@@ -94,7 +88,7 @@ try {
   await legend.waitFor();
   assert.equal(await canvasWidth(), beforeLegend);
   await legend
-    .getByText("On-prem link", { exact: true })
+    .getByText("Group membership", { exact: true })
     .scrollIntoViewIfNeeded();
   await legend.evaluate((el) => (el.scrollTop = 0));
   for (const [cloud, file] of [
@@ -120,7 +114,11 @@ try {
       const toggle = (label) =>
         page.getByRole("checkbox", { name: label, exact: true });
       await page.locator(".nm-internet").waitFor();
+      await legend.getByText("Internet", { exact: true }).waitFor();
       await toggle("Internet exposure").uncheck();
+      await legend
+        .getByText("Internet", { exact: true })
+        .waitFor({ state: "hidden" });
       await page.locator(".nm-internet").waitFor({ state: "hidden" });
       await toggle("Internet exposure").check();
       await page.locator(".nm-internet").click();
@@ -140,6 +138,8 @@ try {
         await toggle(label).check();
         await page.locator(selector).first().waitFor();
       }
+      for (const name of ["pe", "gateway", "egress"])
+        await legend.locator(".nm-flag." + name).waitFor();
       await click("View Cross-subscription PE");
       await page.locator("#tablePane td").getByText("pe-analytics").waitFor();
       await page.getByLabel("Investigate App Service").fill("checkout");
@@ -191,6 +191,37 @@ try {
   assert.deepEqual(errors, []);
   await click("Hide panel");
   await click("Show panel");
+  await click("Resources");
+  const bar = page.locator("#tbar");
+  const tableHeight = (await bar.boundingBox()).height;
+  const cells = page.locator("#tablePane tbody tr");
+  const before = await cells.count();
+  await bar.getByRole("button", { name: /^Columns/ }).click();
+  const columns = page.getByRole("dialog", { name: "Columns and order" });
+  const first = columns.locator("label").first();
+  const initial = await first.innerText();
+  await columns
+    .getByRole("button", { name: / down$/ })
+    .first()
+    .click();
+  assert.notEqual(await first.innerText(), initial);
+  assert.equal((await bar.boundingBox()).height, tableHeight);
+  await click("Reset columns");
+  assert.equal(await first.innerText(), initial);
+  await page.keyboard.press("Escape");
+  await columns.waitFor({ state: "hidden" });
+  await page
+    .locator("#gbar")
+    .getByRole("button", { name: /^Resources/ })
+    .click();
+  const resources = page.getByRole("dialog", { name: "Diagram resources" });
+  await resources.getByRole("button", { name: "None" }).click();
+  await page.locator("#cy p").waitFor();
+  assert.equal(await cells.count(), before);
+  await resources.getByRole("button", { name: "All" }).click();
+  await page.locator(".nm-flow .nm-chip").first().waitFor();
+  await click("Fit");
+  await resources.waitFor({ state: "hidden" });
   const splitter = page.getByRole("separator", { name: "Resize table" });
   await splitter.press("ArrowUp");
   assert.equal(await splitter.getAttribute("aria-valuenow"), "55");
@@ -204,6 +235,9 @@ try {
   await click("Drift");
   await page.getByText("Paused").waitFor();
   await click("Collapse all");
+  await legend
+    .getByText("Resource", { exact: true })
+    .waitFor({ state: "hidden" });
   await page.locator(".nm-chip").first().waitFor({ state: "hidden" });
   await click("Expand all");
   await page.locator(".nm-chip").filter({ hasText: "storefront" }).click();

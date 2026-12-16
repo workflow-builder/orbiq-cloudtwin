@@ -125,8 +125,37 @@ print(json.dumps(data))
           .locator(".nm-chip")
           .getByText(workload, { exact: true })
           .waitFor();
+        await click(p, "Expand all");
+        await p.waitForFunction(() => {
+          const pane = document.querySelector("#cy").getBoundingClientRect();
+          const boxes = [...document.querySelectorAll(".react-flow__node")].map(
+            (n) => n.getBoundingClientRect(),
+          );
+          return (
+            boxes.length > 2 &&
+            boxes.every(
+              (a, i) =>
+                a.width > 0 &&
+                a.left >= pane.left &&
+                a.right <= pane.right &&
+                a.top >= pane.top &&
+                a.bottom <= pane.bottom &&
+                boxes
+                  .slice(i + 1)
+                  .every(
+                    (b) =>
+                      a.right < b.left ||
+                      a.left > b.right ||
+                      a.top > b.bottom ||
+                      a.bottom < b.top,
+                  ),
+            )
+          );
+        });
         return p.locator("#tablePane tbody tr").allTextContents();
       };
+      await page.locator(".nm-sub").getByText(leaf, { exact: true }).waitFor();
+      await page.reload();
       const local = await inspect(page);
       if (hosted) {
         const history = await (
@@ -156,6 +185,20 @@ print(json.dumps(data))
         hosted ? "with publish" : "locally",
       );
       await click(page, "Read cloud metadata");
+    }
+    if (hosted) {
+      const target = hosted.page.getByLabel("Cloud source");
+      const options = await target.locator("option").allTextContents();
+      await target.selectOption({
+        index: options.findIndex((name) => name.startsWith("Google Cloud")),
+      });
+      const choice = await target.inputValue();
+      await hosted.page.reload();
+      await hosted.page
+        .locator(".nm-chip")
+        .getByText("Orders workload", { exact: true })
+        .waitFor();
+      assert.equal(await target.inputValue(), choice);
     }
     assert.deepEqual(errors, []);
   } finally {

@@ -36,18 +36,42 @@ export function ScopeTree({
       if (!r.management && !r.subscription) continue;
       const id = branchId(r);
       let parent = root;
-      for (const part of (r.management || "Unassigned")
-        .split(" / ")
-        .slice(0, 32)) {
+      for (const part of (r.management || "Unassigned").split(" / ")) {
         if (!parent.children.has(part)) parent.children.set(part, branch());
         parent = parent.children.get(part)!;
         parent.ids.add(id);
       }
+      root.ids.add(id);
       if (!isDirectory(r) && r.subscription)
         parent.leaves.set(id, r.subscription);
     }
     return root;
   }, [resources]);
+  const [query, setQuery] = React.useState("");
+  const needle = query.trim().toLowerCase();
+  // Search only this picker. Keep each match's ancestors and never tick hidden leaves.
+  const matching = React.useMemo(() => {
+    if (!needle) return tree;
+    function filter(node: Branch): Branch {
+      const out = branch();
+      for (const [name, child] of node.children) {
+        const next = name.toLowerCase().includes(needle)
+          ? child
+          : filter(child);
+        if (next.ids.size) {
+          out.children.set(name, next);
+          for (const id of next.ids) out.ids.add(id);
+        }
+      }
+      for (const [id, name] of node.leaves)
+        if (name.toLowerCase().includes(needle)) {
+          out.leaves.set(id, name);
+          out.ids.add(id);
+        }
+      return out;
+    }
+    return filter(tree);
+  }, [tree, needle]);
   const selected = new Set(view.branches);
   if (!resources.some((r) => r.management)) return null;
   function checkbox(label: string, ids: Set<string>) {
@@ -102,7 +126,22 @@ export function ScopeTree({
           Show entire hierarchy
         </button>
       )}
-      {render(tree)}
+      {tree.ids.size > 12 && (
+        <input
+          type="search"
+          placeholder="Find in hierarchy"
+          aria-label="Find in hierarchy"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      )}
+      {needle && !matching.ids.size ? (
+        <div className="muted">No matches</div>
+      ) : (
+        <div className="ct-branches" key={needle}>
+          {render(matching)}
+        </div>
+      )}
     </details>
   );
 }

@@ -4,6 +4,8 @@ import { createRoot } from "react-dom/client";
 import { Cloud, RefreshCw, ArrowRight, ShieldCheck } from "lucide-react";
 import { CloudTwin } from "./Console";
 import { labels, type Snapshot, type Library } from "./model";
+const resumeKey = "cloudtwin-local-snapshot";
+if (location.hash) sessionStorage.removeItem(resumeKey);
 const token = location.hash.slice(1) || sessionStorage.getItem("ct") || "";
 sessionStorage.setItem("ct", token);
 history.replaceState(null, "", "/");
@@ -546,7 +548,7 @@ function Start({
 function Local() {
   const [progress, setProgress] = useState("");
   const [data, setData] = useState<Data>(),
-    [id, setId] = useState(""),
+    [id, setId] = useState(() => sessionStorage.getItem(resumeKey) ?? ""),
     [prior, keep] = useState<Snapshot>(),
     [compareTo, baseline] = useState<string>(),
     [offline, stop] = useState(false);
@@ -557,6 +559,10 @@ function Local() {
         data.history = data.history.filter(
           (s) => !(s.scope === "sample" && s.account === "demo"),
         );
+      if (!data.history.length) {
+        sessionStorage.removeItem(resumeKey);
+        setId("");
+      }
       setData(data);
     } catch {
       stop(true);
@@ -602,6 +608,7 @@ function Local() {
         open={async (next, fresh) => {
           baseline(fresh ? prior?.id : undefined);
           await refresh();
+          sessionStorage.setItem(resumeKey, next);
           setId(next);
         }}
       />
@@ -610,12 +617,14 @@ function Local() {
     <CloudTwin
       history={data.history}
       initialId={id}
+      resumeKey={resumeKey}
       compareTo={compareTo}
       connect={
         data.demo
           ? undefined
           : (s) => {
               keep(s);
+              sessionStorage.removeItem(resumeKey);
               setId("");
             }
       }

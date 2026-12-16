@@ -114,6 +114,7 @@ export function topology(
   outline = false,
   overlay?: Overlay,
   provider: Snapshot["provider"] = "azure",
+  identify?: (value: string) => string,
 ) {
   const nodes: { data: Box; classes: string }[] = [],
     edges: {
@@ -129,9 +130,13 @@ export function topology(
     branches: string[] = [];
   const byId = new Map(rows.map((r) => [r.id, r]));
   const roots = new Map<string, string>();
-  const hubs = new Map<string, string>(),
-    incoming = new Set(links.map((l) => l.target));
-  const ids = new Map(rows.map((r, i) => [r.id, "r" + i]));
+  const hubs = new Map<string, string>();
+  const ids = new Map(
+    rows.map((r, i) => [r.id, identify?.("r" + r.id) ?? "r" + i]),
+  );
+  let serial = 0;
+  const groupId = (parent: string, field: string, name: string) =>
+    identify?.(JSON.stringify([parent, field, name])) ?? "g" + serial++;
   const tier =
     levels && group !== "environment" && rows.some((r) => r.environment);
   const subscriptions =
@@ -144,27 +149,31 @@ export function topology(
   const hierarchy = hierarchyLabels[provider];
   const nested = group === "management";
   const segments = new Map<string, string[]>();
-  let depthCount = 1;
+
   if (nested)
     for (const r of rows) {
-      const path = (r.management || "Unassigned").split(" / ").slice(0, 32);
+      const path = (r.management || "Unassigned").split(" / ");
       segments.set(r.id, path);
-      depthCount = Math.max(depthCount, path.length);
     }
-  let hasApps = false;
-  const headings = [
-    "",
-    rows.some((r) => r.role?.toLowerCase() === "hub")
-      ? "Hubs"
-      : "Connection sources",
-    ...(nested
-      ? Array.from({ length: depthCount }, () => hierarchy.groups)
-      : [group === "subscription" ? hierarchy.leaves : columns[group]]),
-    ...(tier ? ["Environments"] : []),
-    ...(subscriptions ? [hierarchy.leaves] : []),
-    "Resources",
-  ];
+  const groupLabel = nested
+    ? hierarchy.groups
+    : group === "subscription"
+      ? hierarchy.leaves
+      : columns[group];
+  const captions: Record<string, string> = {
+    cluster: groupLabel,
+    app: "Applications",
+    sub: hierarchy.leaves,
+    envg: "Environments",
+    vnet: "Resources",
+    unchanged: "Resources",
+  };
+  const titles = new Map<number, Set<string>>();
   function add(data: Box) {
+    if (typeof data.column === "number") {
+      if (!titles.has(data.column)) titles.set(data.column, new Set());
+      titles.get(data.column)!.add(captions[data.kind]);
+    }
     const delta = data.members.reduce(
       (n, r) => n + Number(changed.has(r.id)),
       0,
@@ -237,7 +246,6 @@ export function topology(
     });
     boxes.set(id, key);
   }
-  let serial = 0;
   const types = (rs: Resource[]) => new Set(rs.map((r) => r.type)).size;
   function walk(
     rs: Resource[],
@@ -265,8 +273,7 @@ export function topology(
           rest.push(...members);
           continue;
         }
-        hasApps = true;
-        const id = "g" + serial++;
+        const id = groupId(parent, "app", stem);
         branches.push(id);
         const open = !folded.has(id);
         if (visible) {
@@ -280,7 +287,7 @@ export function topology(
             members,
             env: members[0].environment,
             is_open: open,
-            column: depth + 1 + depthCount,
+            column: parents.length + 2,
           });
           link(parent, id, members);
         }
@@ -299,7 +306,7 @@ export function topology(
             label: unchanged.length + " unchanged",
             members: unchanged,
             up: parent,
-            column: depth + 1 + depthCount,
+            column: parents.length + 2,
           });
           link(parent, id, unchanged);
           for (const r of unchanged) {
@@ -322,7 +329,7 @@ export function topology(
           up: parent,
           members: [r],
           prefixes: r.state,
-          column: depth + 1 + depthCount,
+          column: parents.length + 2,
         });
         link(parent, id, [r]);
       }
@@ -332,7 +339,7 @@ export function topology(
       rs,
       (r) => r[field] || "Unreported",
     )) {
-      const id = "g" + serial++;
+      const id = groupId(parent, field, label);
       branches.push(id);
       const open = !folded.has(id);
       if (visible) {
@@ -352,13 +359,15 @@ export function topology(
           kind,
           up: parent,
           members,
+          expandable:
+            field !== "subscription" || !nested || !members.every(isOwner),
           envs,
           env,
           unit: "items",
           count: members.length,
           n_apps: types(members),
           is_open: open,
-          column: depth + 1 + depthCount,
+          column: parents.length + 2,
         });
         if (parent) link(parent, id, members);
       }
@@ -382,13 +391,13 @@ export function topology(
       rs,
       (r) => segments.get(r.id)![depth],
     )) {
-      const id = "g" + serial++;
+      const id = groupId(parent, "management", label);
       const childPath = [...parents, id];
       const children: Resource[] = [],
         direct: Resource[] = [];
       for (const r of members) {
         if (visible) {
-          roots.set(r.id, id);
+          if (depth === 0) roots.set(r.id, id);
           boxes.set(r.id, id);
         }
         if (segments.get(r.id)!.length > depth + 1) children.push(r);
@@ -405,6 +414,7 @@ export function topology(
           up: parent,
           members,
           is_open: open,
+          expandable: !!(children.length || direct.length),
           column: depth + 2,
           count: members.length,
           unit: "records",
@@ -417,11 +427,8 @@ export function topology(
       if (direct.length) walk(direct, 1, id, childPath, visible && open);
     }
   }
-  const visibleRows = rows.filter(
-    (r) => nested || !hubs.has(r.id) || incoming.has(r.id),
-  );
-  if (nested) groups(visibleRows, 0, "", [], true);
-  else walk(visibleRows, 0, "", [], true);
+  if (nested) groups(rows, 0, "", [], true);
+  else walk(rows, 0, "", [], true);
   // Bundle connections at the group boundary. The Selection table retains the exact endpoints.
   const bundles = new Map<string, Link[]>();
   for (const l of links) {
@@ -441,14 +448,14 @@ export function topology(
       hubs.get(first.source)!,
       dest,
       [byId.get(first.source)!, ...bundle.map((l) => byId.get(l.target)!)],
-      first.delta || "peering",
+      first.delta || first.kind,
       first.kind + (bundle.length > 1 ? " × " + bundle.length : ""),
     );
   }
   // These are scope totals. Drawing a path here would imply connectivity the snapshot does not establish.
   if (overlay) {
     const { active, data } = overlay;
-    headings[0] = "Scope totals";
+
     if (active.includes("public") && data.exposure)
       add({
         id: "layer-public",
@@ -464,13 +471,13 @@ export function topology(
         members: data.gateways,
       });
   }
-  if (hasApps)
-    headings.splice(
-      headings.length - 2,
-      2,
-      "Subscriptions · apps",
-      "Subscriptions · resources",
-      "Resources",
-    );
+  const headings = [
+    "Scope totals",
+    rows.some((r) => r.role?.toLowerCase() === "hub")
+      ? "Hubs"
+      : "Connection sources",
+  ];
+  for (const [column, labels] of titles)
+    headings[column] = [...labels].join(" · ");
   return { nodes, edges, headings, paths, boxes, branches };
 }

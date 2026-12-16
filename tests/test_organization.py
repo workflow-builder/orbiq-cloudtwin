@@ -91,6 +91,11 @@ class Organization(unittest.TestCase):
         self.assertNotIn("PRIVATE",str(s))
         self.assertIn("--scope=organizations/1",run.call_args.args[1])
 
+    def test_nested_groups(self):
+        groups={str(i):("Operations",str(i+1) if i<60 else "") for i in range(61)}
+        data=organization.finish("a","b",groups,{"p":("Store","0","Listed")},[],"Folder","Project")
+        self.assertEqual(data["rows"][-1]["management"].split(" / "),["Operations"]*61)
+
     def test_cycles_rejected(self):
         with self.assertRaises(providers.ReadError):
             organization.finish("a","b",{"n":("N","n")},{},[],"Folder","Project")
