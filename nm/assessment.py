@@ -22,7 +22,7 @@ TYPES.update(paas=set(queries.PAAS_TYPES), infra=set(queries.INFRA_TYPES))
 
 
 def config():
-    if __package__ in ("nm","cli") or (not __package__ and Path(__file__).is_file()):
+    if __package__ in ("nm","cli","packages.cloudtwin.cli") or (not __package__ and Path(__file__).is_file()):
         file = Path(__file__).resolve().parents[1]/"config"/"scoring.json"
     else:
         file = importlib.resources.files((__package__+"." if __package__ else "")+"assets")/"scoring.json"
@@ -91,6 +91,7 @@ def project(review, index, owners, exposures, findings):
         row = add("Findings", f, "resource", title, rating=f.get("severity"), confidence=f.get("confidence"),
                   code=code, environment=f.get("env"), recommendation=advice)
         facts.evidence(review[-1], f)
+        facts.fields(review[-1], f, "fid first_seen new")
         if row and analyze.SEV_RANK.get(f.get("severity"),-1)>analyze.SEV_RANK.get(row.get("severity"),-1):
             row["severity"] = f["severity"]
 
@@ -120,15 +121,21 @@ def apply(result, index, owners, review):
         if d["id"] in index:
             index[d["id"]]["settings"]=str(d["n_settings"]) if d["status"]=="ok" else "Unavailable"
     project(review, index, owners, result.exposure, result.findings)
-    for (sub,direction,access),count in Counter((r["sub"],r["direction"],r["access"]) for r in result.nsg_rules).items():
-        item=dict(table="NSG rules",name=clean(f"{direction} · {access}"),count=count)
-        if sub in owners:
-            item["owner"]=owners[sub]
-        review.append(item)
     for family,count in Counter(n.get("family") or "Unclassified" for n in result.nva.values()).items():
         review.append(dict(table="NVA next hops",name=clean(family),count=count))
-    for area,count in Counter(r["area"] for r in result.coverage).items():
-        review.append(dict(table="Coverage",name=clean(area),count=count))
+    hubs = 0
+    for note in result.coverage:
+        area = clean(note["area"])
+        item, detail = clean(note["item"]),clean(note["detail"])
+        if area=="Hub":
+            hubs += 1
+            continue
+        if area=="Peering":
+            detail = "The remote side is outside the readable inventory."
+        review.append(dict(table="Coverage",name=area,category=item,detail=detail,count=note["count"] or 1))
+    if hubs:
+        review.append(dict(table="Coverage",name="Hub",count=hubs,category="Inferred",
+                           detail="Spokes reference unreadable hub networks. Firewall and appliance rules are unknown."))
 
 
 class Coverage:

@@ -132,6 +132,21 @@ print(json.dumps(data))
             .getByTitle("Show or hide resources")
             .click();
           await p.locator(".nm-entry").getByText(/×1/).first().waitFor();
+          await p.locator(".nm-sub").getByText(leaf, { exact: true }).click();
+          await p
+            .locator("#tabs .on")
+            .filter({ hasText: "Selection" })
+            .waitFor();
+          await p
+            .locator("#tabs button")
+            .filter({ hasText: "Public exposure" })
+            .click();
+          await p.getByText("1–1 of 1 records").waitFor();
+          await p
+            .getByLabel("Filter column Subscription", { exact: true })
+            .fill(leaf);
+          await p.getByText("1–1 of 1 records").waitFor();
+          await p.locator("#tbar .chip").click();
           await click(p, "Inventory workspace");
         }
         await p

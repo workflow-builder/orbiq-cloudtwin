@@ -2,7 +2,7 @@ import React from "react";
 import { createContext, memo, useContext } from "react";
 import { Handle, Position } from "@xyflow/react";
 
-export const ENV = { Production: "#5946df", Staging: "#0d9488", prd: "#5946df", pprd: "#7c3aed", test: "#0d9488", dev: "#16a34a", sbx: "#9ca3af", lab: "#a8a29e", decom: "#6b7280", unknown: "#cbd5e1" };
+export const ENV = { Production: "#5946df", Staging: "#0d9488", prd: "#5946df", pprd: "#7c3aed", test: "#0d9488", dev: "#16a34a", dit: "#15803d", sbx: "#9ca3af", lab: "#a8a29e", decom: "#6b7280", unknown: "#cbd5e1" };
 export const SEVC = { Critical: "#c00000", High: "#b54708", Medium: "#88620c", Low: "#25629a" };
 export const Cb = createContext({});
 

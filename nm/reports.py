@@ -290,6 +290,50 @@ def read_inventory(path, *, with_review=False):
             owners={key:digest("subs",key) for key in subscriptions}
             def related(table, keys):
                 return select_fields(table,keys) if "id" in fields_for(table) else []
+            # Use canonical hub order and declared VNet → hub associations in completed files.
+            # Keep identifiers pseudonymous for references, just as for inventory records.
+            if {"id","n_spokes","readable","location","er"} <= fields_for("hubs"):
+                for order,h in enumerate(sorted(select_fields("hubs",("id","n_spokes","readable","location","er")),key=lambda h:h["id"])):
+                    r=networks.get(h["id"].lower())
+                    if r:
+                        review.append(dict(table="Hubs",name=r["name"],count=1,hubId=r["id"],
+                            family=r.get("family") or "Unclassified",hubOrder=str(order),
+                            region=clean(h.get("location")) or "Unreported",spokes=str(int(h["n_spokes"])),
+                            er="Yes" if h["er"] else "No",state="Readable" if h["readable"] else "Inferred"))
+            if {"id","hub"} <= fields_for("vnets"):
+                for v in select_fields("vnets",("id","hub","n_peerings","n_workload_subnets","n_subnets_no_nsg","use_remote_gw","egress_detail")):
+                    r=networks.get(v["id"].lower())
+                    hub=networks.get(str(v.get("hub") or "").lower())
+                    if r:
+                        if hub:
+                            r.update(hubId=hub["id"],hub_name=hub["name"])
+                        for k in ("n_peerings","n_workload_subnets","n_subnets_no_nsg","use_remote_gw","egress_detail"):
+                            if v.get(k) is not None and clean(v[k]):
+                                r[k]=clean(v[k])
+            if {"sub","env_src","score","exposure_rating"} <= fields_for("subs"):
+                for r in select_fields("subs",("sub","name","env_src","env","score","exposure_rating","max_sev","role","region","hub_family","egress")):
+                    item=dict(table="Subscription risk",name=clean(r["name"]),count=1,owner=owners[str(r["sub"]).lower()],score=str(int(r["score"] or 0)))
+                    for key,value in (("env_src","env_src"),("environment","env"),("severity","max_sev"),("role","role"),("region","region"),("rating","exposure_rating"),("family","hub_family"),("egress","egress")):
+                        if r.get(value) and clean(r[value]):
+                            item[key]=clean(r[value])
+                    review.append(item)
+            if {"vnet","remote_id","state","cls"} <= fields_for("peerings"):
+                for p in select_fields("peerings",("vnet","remote_id","cls","state","flags","sync","remote_readable","gw_transit","use_remote_gw","fwd")):
+                    left=networks.get(str(p["vnet"]).lower())
+                    right=networks.get(str(p["remote_id"]).lower())
+                    if not left or not p["remote_id"]:
+                        continue
+                    item=dict(table="Peerings",count=1,resourceId=left["id"],name=left["name"],
+                              remoteId=digest("vnets",p["remote_id"]),resource=right["name"] if right else "Unreadable",
+                              state=clean(p["state"] or "Unknown"),category=clean(p["cls"] or "Unknown"))
+                    if left.get("owner"):
+                        item["owner"]=left["owner"]
+                    if right and right.get("owner"):
+                        item["targetOwner"]=right["owner"]
+                    for k in ("flags","sync","remote_readable","gw_transit","use_remote_gw","fwd"):
+                        if p.get(k) is not None and clean(p[k]):
+                            item[k]=clean(p[k])
+                    review.append(item)
             # Imported identities stay hashed, including network references.
             for rid,row in index.items():
                 if row.get("category")=="Virtual network":
@@ -338,7 +382,7 @@ def read_inventory(path, *, with_review=False):
                 detailed.add("exposure")
                 review.append(dict(table="Coverage",name="Azure configuration review",category="Imported review",count=1))
             if {"resource","resource_name","code","sub"} <= fields_for("findings"):
-                findings=select_fields("findings",("resource","resource_name","code","severity","confidence","env","sub"))
+                findings=select_fields("findings",("resource","resource_name","code","severity","confidence","env","sub","fid","first_seen","new"))
                 # NSGs can have a finding without being in a standalone inventory table.
                 for f in findings:
                     rid=str(f["resource"] or "").lower()

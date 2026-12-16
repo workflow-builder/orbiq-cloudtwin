@@ -72,6 +72,10 @@ Both the connector and the command run the same Python collector. It reuses HTTP
 
 Azure reads remove repeated Resource Graph IDs before counting resources and report the total in **Coverage**. If a resource changes between pages, CloudTwin keeps the first version and counts the change separately. Inactive subscriptions stay in the directory. Unfinished queries and missing details are flagged as coverage gaps. A failed read with no usable inventory leaves the previous snapshot intact. Large maps open in expandable ranges. Choose **Load older sources** to bring earlier snapshots into memory.
 
+In the saved map, **Scope** filters subscription and VNet names. Save a scope or use **More filters** to narrow the list. Click a box, line or subscription to open **Selection**. The chip above the tables clears the selection filter. Right-click a box for its neighbourhood.
+
+**KPIs** and **Export Excel** use the sidebar scope. **Snapshot bundle** downloads the whole saved snapshot, including hidden branches. Older captures can lack hub references or detailed columns. Choose **New snapshot** to refresh them.
+
 Local Azure inventory supports up to 250,000 records including the directory and subnets. Large snapshots publish in batches. The local and hosted maps share the same controls.
 
 If Azure rejects Resource Graph, check the subscription and sign-in, then try **Subscription · Resource list** for basic inventory. It has separate history and skips peerings and policy totals.
@@ -177,7 +181,7 @@ From the repository root on macOS or Linux with OpenSSL 3, run `python3 tests/be
 
 ## Publish to ORBIQ
 
-1. Choose **Publish to ORBIQ** locally and review the full snapshot, including resource names, IDs, IP addresses, network prefixes, ports, target tenant IDs, listener hosts, workspaces and finding evidence. Filters do not limit uploads.
+1. Choose **Publish to ORBIQ** locally and review the full snapshot, including resource names, IDs, IP addresses, network prefixes, ports, target tenant IDs, listener hosts, gateway backends, DNS records, NSG rules, workspaces and finding evidence. Filters do not limit uploads.
 2. Follow the sign-in link to **Infrastructure → CloudTwin**. Choose **Connect CLI → Generate upload code**.
 3. Paste the single-use code locally and confirm within five minutes. Refresh the hosted console to see your snapshot.
 

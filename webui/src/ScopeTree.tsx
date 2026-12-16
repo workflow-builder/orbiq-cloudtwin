@@ -27,11 +27,13 @@ export function ScopeTree({
   provider,
   view,
   update,
+  map,
 }: {
   resources: Resource[];
   provider: Snapshot["provider"];
   view: View;
   update: (v: View) => void;
+  map?: boolean;
 }) {
   const tree = React.useMemo(() => {
     const root = branch();
@@ -165,12 +167,18 @@ export function ScopeTree({
         {names.groups} and {names.leaves.toLowerCase()}{" "}
         <span className="ct-owner-count">{tree.count.toLocaleString()}</span>
       </summary>
-      {selected.size > 0 && (
+      {map ? (
         <button onClick={() => update({ ...view, branches: [] })}>
-          Show entire hierarchy
+          clear ticks
         </button>
+      ) : (
+        selected.size > 0 && (
+          <button onClick={() => update({ ...view, branches: [] })}>
+            Show entire hierarchy
+          </button>
+        )
       )}
-      {tree.ids.size > 12 && (
+      {!map && tree.ids.size > 12 && (
         <input
           type="search"
           placeholder="Find in hierarchy"

@@ -1,17 +1,18 @@
 """Indexed, read-only views over immutable CloudTwin snapshots."""
 from collections import defaultdict, Counter
 import json
+import re
 import uuid
 import threading
 if __package__:
-    from . import graph
+    from . import graph, analyze, assessment
 else:
-    import graph
+    import graph, analyze, assessment
 
 OWNERS = {"Subscription", "Account", "Project"}
 NETWORKS = {"virtual network", "vnet", "vpc", "vpc network", "microsoft.network/virtualnetworks",
             "aws::ec2::vpc", "compute.googleapis.com/network"}
-GRAPH = ("Owners", "Subscription risk", "Networks", "Hubs", "Peerings", "Peering links",
+GRAPH = ("Owners", "Referenced hub", "Subscription risk", "Networks", "Hubs", "Peerings", "Peering links",
          "Next hops", "Gateways", "Egress", "Public exposure", "Endpoints", "Findings")
 RANK = {"Critical": 4, "High": 3, "Medium": 2, "Low": 1}
 
@@ -35,6 +36,10 @@ def schema(conn):
 def category(row):
     if row.get("category") in OWNERS:
         return "Owners"
+    if row.get("category")=="Public IP" or row["type"].lower()=="microsoft.network/publicipaddresses":
+        return "Public IPs"
+    if row.get("category") == "Hub":
+        return "Referenced hub"
     if row["type"].lower() in NETWORKS or row.get("category") == "Virtual network":
         return "Networks"
     if row.get("endpointScope") or row.get("category") == "Private endpoint":
@@ -99,7 +104,9 @@ class Model:
         self.egress_ips = defaultdict(Counter)
         legacy, risks, endpoints, findings = [], {}, [], Counter()
         sql = "SELECT kind,owner,body FROM view_rows WHERE sid=? AND kind IN ("+",".join("?" for _ in GRAPH)+")"
-        for kind, sub, body in conn.execute(sql, (sid, *GRAPH)):
+        # v0.13 imports indexed referenced hubs as unowned inventory.
+        sql += " UNION ALL SELECT 'Referenced hub',owner,body FROM view_rows WHERE sid=? AND owner=? AND kind='Inventory' AND json_extract(body,'$.category')='Hub'"
+        for kind, sub, body in conn.execute(sql, (sid, *GRAPH, sid, account)):
             r = json.loads(body)
             if kind == "Owners":
                 self.subs[sub] = self.subscription(r, sub)
@@ -107,14 +114,18 @@ class Model:
                 risks[sub] = r
             elif kind == "Findings":
                 findings[sub] += r["count"]
+                findings[sub,r.get("rating","")] += r["count"]
                 if RANK.get(r.get("rating"), 0) > RANK.get(findings[sub,"sev"], 0):
                     findings[sub,"sev"] = r["rating"]
+            elif kind == "Referenced hub" and r["id"] not in self.hubs:
+                self.hubs[r["id"]] = dict(name=r["name"], family=r.get("family",""), location=r["region"],
+                                           n_spokes=0, er=False, gateways="", readable=False)
             elif kind == "Hubs":
                 self.hubs[r["hubId"]] = dict(order=int(r.get("hubOrder",0)), name=r["name"], family=r.get("family", ""), location=r.get("region", ""),
-                    n_spokes=int(r.get("spokes", 0)), er=bool(r.get("gateway")), gateways=r.get("gateway", ""), readable=r.get("state")=="Readable")
+                    n_spokes=int(r.get("spokes", 0)), er=(r["er"]=="Yes" if "er" in r else bool(r.get("gateway"))), gateways=r.get("gateway", ""), readable=r.get("state")=="Readable")
             elif kind == "Networks":
                 v = dict(id=r["id"], name=r["name"], sub=sub, role=r.get("role", ""), hub=r.get("hubId", ""),
-                         prefixes=r.get("prefixes", ""), egress=r.get("egress",""), n_subnets=r.get("subnets","?"), n_subnets_no_nsg="?")
+                         prefixes=r.get("prefixes", ""), egress=r.get("egress",""), n_subnets=r.get("subnets","?"), n_subnets_no_nsg=r.get("n_subnets_no_nsg","?"), region=r.get("region",""), env=r.get("environment",""))
                 self.vnets[r["id"]] = v
                 self.vnets_by_sub[sub].append(v)
                 if v["role"] == "hub" and r["id"] not in self.hubs:
@@ -142,7 +153,7 @@ class Model:
                 endpoints.append((sub,r["targetOwner"],r.get("targetTenant","unknown"),r.get("flags")))
             elif kind == "Public exposure" and r.get("mechanism") not in ("Infrastructure public IP","PaaS public-vnet-only"):
                 self.exp_by_sub[sub].append(dict(type=r["name"], name=r.get("resource",r["name"]),
-                    mechanism=r.get("mechanism",""), rating=r["rating"] if r.get("rating") in RANK else ""))
+                    category=r.get("category",""), mechanism=r.get("mechanism",""), rating=r["rating"] if r.get("rating") in RANK else ""))
         if not self.subs:
             self.subs[account] = self.subscription({}, account)
         for sub, target, tenant, flag in endpoints:
@@ -153,22 +164,48 @@ class Model:
         for n in self.nvas.values():
             n["hub_name"] = self.hubs.get(n["hub"],{}).get("name","")
         known = {(p["vnet"], p["remote_id"]) for p in self.peerings}
+        for p in self.peerings:
+            if p["cls"] == "spoke-hub" and p["vnet"] in self.vnets and p["remote_id"] in self.hubs:
+                v = self.vnets[p["vnet"]]
+                v["hub"] = v["hub"] or p["remote_id"]
         for l in legacy:
             a, b = l["source"], l["target"]
-            if (a,b) in known or a not in self.vnets or b not in self.vnets:
+            if (a,b) in known or (b,a) in known:
                 continue
-            v, w = self.vnets[a], self.vnets[b]
+            if a in self.hubs and b not in self.hubs:
+                a,b = b,a
+            if a not in self.vnets or (b not in self.vnets and b not in self.hubs):
+                continue
+            v, w = self.vnets[a], self.vnets.get(b) or dict(self.hubs[b], sub="")
             if b in self.hubs and a not in self.hubs:
-                v["hub"] = b
-                self.hubs[b]["n_spokes"] += 1
+                v["hub"] = v["hub"] or b
+                if "order" not in self.hubs[b]:
+                    self.hubs[b]["n_spokes"] += 1
+            known.add((a,b))
             self.peerings.append(dict(id=a+"|"+b, sub=v["sub"], vnet=a, vnet_name=v["name"], remote_id=b,
                 remote_name=w["name"], remote_sub=w["sub"], remote_tenant="", state="Unknown", flags="State not recorded",
                 cls=("hub" if a in self.hubs else "spoke")+"-"+("hub" if b in self.hubs else "spoke")))
+        tokens = assessment.config()["environment_tokens"]
         for sub, s in self.subs.items():
             vs, risk = self.vnets_by_sub[sub], risks.get(sub,{})
             ids = sorted({v["hub"] for v in vs if v["role"] != "hub" and v["hub"] in self.hubs}, key=lambda h:(self.hubs[h].get("order",0),h))
-            s.update(hub_ids=ids, hubs=", ".join(self.hubs[h]["name"] for h in ids), n_vnets=len(vs),
-                     env=risk.get("environment",s["env"]), role=risk.get("role",s["role"]), region=risk.get("region",s["region"]),
+            recorded = next((e for e in [risk.get("environment"),s["env"],*(v["env"] for v in vs)] if e and e!="unknown"), "")
+            env, src = analyze.infer_environment(s["name"], {}, s["mg_path"], tokens)
+            if risk.get("env_src"):
+                env, src = risk.get("environment","unknown"), risk["env_src"]
+            elif recorded and (src!="name" or risk.get("environment")==recorded):
+                env, src = recorded, src if env==recorded else "recorded"
+            region = Counter(v["region"] for v in vs if v["region"]).most_common(1)
+            roles = {v["role"] for v in vs}
+            role = next((k for k in ("hub","spoke","peered-no-hub","isolated") if k in roles),"no-vnet" if not vs else "")
+            s.update(n_exp=len(self.exp_by_sub[sub]),env_src=src, n_critical=findings[sub,"Critical"], n_high=findings[sub,"High"],
+                     prefixes=", ".join(v["prefixes"] for v in vs if v["prefixes"])[:300],
+                     n_public=sum(e["category"]=="network" for e in self.exp_by_sub[sub]),
+                     n_paas_public=sum(e["category"]=="paas" for e in self.exp_by_sub[sub]),
+                     exposure_rating=s["exposure_rating"] or risk.get("rating",""),
+                     hub_ids=ids, hubs=", ".join(self.hubs[h]["name"] for h in ids), n_vnets=len(vs),
+                     env=env, role=risk.get("role") or s["role"] or role,
+                     region=risk.get("region") or (region[0][0] if region else "" if s["region"]=="Global" else s["region"]),
                      hub_family=risk.get("family",s["hub_family"]), egress=risk.get("egress",s["egress"]),
                      n_findings=findings[sub], max_sev=risk.get("severity") or findings[sub,"sev"] or s["max_sev"],
                      score=s["score"] or int(risk.get("score","0")))
@@ -179,7 +216,7 @@ class Model:
     def subscription(r, key):
         path = r.get("management","")
         sev = r.get("severity","")
-        return dict(sub=key, name=r.get("name",key), mg_path=path, mg_name=path.split(" / ")[-1], env=r.get("environment","unknown"),
+        return dict(sub=key, name=r.get("name",key), state=r.get("state",""), exposure_rating=r.get("exposure",""), mg_path=path, mg_name=path.split(" / ")[-1], env=r.get("environment","unknown"),
                     role=r.get("role",""), hub_family=r.get("family",""), region=r.get("region",""), egress=r.get("egress",""),
                     max_sev=sev if sev in RANK else "", score=int(r.get("exposureScore",0)))
 
@@ -190,8 +227,10 @@ def scope_filter(branches):
     if not branches:
         return "", ()
     data = json.dumps(branches)
-    return (" AND (section='Coverage' OR (owner IN (SELECT value FROM json_each(?)) "
-            "AND (section!='Connections' OR peer IN (SELECT value FROM json_each(?)))))", (data, data))
+    return (" AND (section IN ('Coverage','Hubs','Next hops','NVA next hops') "
+            "OR (kind='Endpoints' AND json_extract(body,'$.targetOwner') IN (SELECT value FROM json_each(?))) "
+            "OR (owner IN (SELECT value FROM json_each(?)) "
+            "AND (section!='Connections' OR peer IN (SELECT value FROM json_each(?)))))", (data,data,data))
 
 
 def counts(conn, sid, branches):
@@ -200,7 +239,7 @@ def counts(conn, sid, branches):
     for section, kind, n in conn.execute("SELECT section,kind,count(*) FROM view_rows WHERE sid=?"+clause+
                                          " GROUP BY section,kind", (sid, *args)):
         out[section] += n
-        if section == "Resources" and kind not in ("Inventory","Owners"):
+        if section == "Resources" and kind not in ("Inventory","Owners","Referenced hub"):
             out[kind] += n
     return out
 
@@ -217,16 +256,34 @@ def drift_sql(sid, base):
     return sql, (base,sid,base,sid)
 
 
+def metric_rows(conn, sid, branches):
+    clause,args = scope_filter(list(branches))
+    sql = """SELECT section, json_extract(body,'$.rating'),json_extract(body,'$.code'),
+                    json_extract(body,'$.state'),json_extract(body,'$.settings'),
+                    CASE WHEN section='Log coverage' THEN count(DISTINCT rid)
+                         ELSE sum(json_extract(body,'$.count')) END
+             FROM view_rows WHERE sid=? AND section IN ('Findings','Public exposure','Log coverage')"""
+    return dict(groups=[dict(table=t,rating=r,code=c,state=s,settings=n,count=v)
+                        for t,r,c,s,n,v in conn.execute(sql+clause+" GROUP BY 1,2,3,4,5",(sid,*args))])
+
+
 def table(conn, sid, base, branches, req, model):
     name = req["table"]
     offset = req.get("offset", 0)
     term = req.get("search","").strip().lower()
     if not isinstance(name,str) or len(term)>512 or type(offset) is not int or not 0<=offset<=1000000:
         raise ValueError("Bad page")
+    take = req.get("take",100)
+    filters = req.get("where",{})
+    sort = req.get("sort","")
+    if (type(take) is not int or not 1<=take<=500 or not isinstance(filters,dict) or len(filters)>64
+            or any(not isinstance(v,str) or len(v)>512 for v in filters.values())
+            or any(not re.fullmatch("[a-zA-Z][a-zA-Z0-9_]{0,60}",k) for k in [*filters,*([sort] if sort else [])])):
+        raise ValueError("Invalid column")
     if name == "Risk":
         ids = [k for k in model.risks if (not branches or k in branches) and
                (not term or term in (model.subs[k]["name"]+" "+k).lower())]
-        return dict(rows=[{k:v for k,v in model.subs[key].items() if k!="hub_ids"} for key in ids[offset:offset+100]], total=len(ids))
+        return dict(rows=[{k:v for k,v in model.subs[key].items() if k!="hub_ids"} for key in ids[offset:offset+take]], total=len(ids))
     if name == "Drift" and base:
         sql, args = drift_sql(sid,base)
         sql = "SELECT body,change,prior FROM ("+sql+") WHERE 1=1"
@@ -234,17 +291,54 @@ def table(conn, sid, base, branches, req, model):
             sql += " AND owner IN (SELECT value FROM json_each(?))"
             args += (json.dumps(list(branches)),)
     else:
-        column = "kind" if name in ("Networks","Endpoints","Subnets","Workspaces","Managed services") else "section"
+        column = "kind" if name in ("Networks","Endpoints","Subnets","Workspaces","Managed services","Public IPs") else "section"
         clause, scope = scope_filter(list(branches))
-        sql = f"SELECT body,NULL,NULL FROM view_rows WHERE sid=? AND {column}=?"+clause
-        args = (sid,name,*scope)
+        if name == "Review rows":
+            sql = "SELECT body,NULL,NULL FROM view_rows WHERE sid=? AND section NOT IN ('Resources','Connections','Activity')"+clause
+            args = (sid,*scope)
+        else:
+            sql = f"SELECT body,NULL,NULL FROM view_rows WHERE sid=? AND {column}=?"+clause
+            args = (sid,name,*scope)
     if term:
         sql += " AND instr(lower(body),?)>0"
         args += (term,)
+    def col(key):
+        if name=="Drift" and base and key=="change":
+            return "change"
+        field = "json_extract(body,'$."+key+"')"
+        if key in ("subscription","management") and name!="Drift":
+            label="name" if key=="subscription" else "management"
+            return ("coalesce("+field+",(SELECT json_extract(o.body,'$."+label+"') FROM view_rows o "
+                "WHERE o.sid=view_rows.sid AND o.section='Resources' AND o.rid=view_rows.owner AND o.kind='Owners' LIMIT 1))")
+        return field
+    if req.get("important") and name=="Findings":
+        sql += " AND json_extract(body,'$.rating') IN ('Critical','High')"
+    if req.get("configured") and name=="Public exposure":
+        sql += " AND coalesce(json_extract(body,'$.mechanism'),'') NOT IN ('Infrastructure public IP','PaaS public-vnet-only')"
+    for key,value in filters.items():
+        if key in ("rating","severity","id","resourceId","networkId","hubId","owner","remoteId","egress_ip","entry") and not (key=="entry" and name=="Public exposure"):
+            if key=="networkId":
+                sql += " AND lower("+col(key)+")=lower(?)"
+                args += (value,)
+                continue
+            sql += " AND "+col(key)+"=?"
+            args += (value,)
+        else:
+            sql += " AND instr(lower("+col(key)+"),lower(?))>0"
+            args += (value,)
     total = conn.execute("SELECT count(*) FROM ("+sql+")", args).fetchone()[0]
     order = "rid" if name == "Drift" and base else "n"
+    if sort:
+        key = col(sort)
+        if sort in ("score","exposureScore","priority","count","settings","spokes","subnets","listeners","publicListeners","ipRules","privateEndpoints") or sort.startswith("n_"):
+            key = "CAST("+key+" AS REAL)"
+        elif sort in ("rating","severity"):
+            key = "CASE "+key+" WHEN 'Critical' THEN 4 WHEN 'High' THEN 3 WHEN 'Medium' THEN 2 WHEN 'Low' THEN 1 ELSE 0 END"
+        else:
+            key = "lower("+key+")"
+        order = key+(" DESC" if req.get("desc") else " ASC")+" NULLS LAST, "+order
     rows = []
-    for body, change, prior in conn.execute(sql+" ORDER BY "+order+" LIMIT 100 OFFSET ?", (*args,offset)):
+    for body, change, prior in conn.execute(sql+" ORDER BY "+order+" LIMIT ? OFFSET ?", (*args,take,offset)):
         row = json.loads(body)
         if change:
             old = json.loads(prior) if prior else {}
@@ -252,6 +346,9 @@ def table(conn, sid, base, branches, req, model):
             row = dict(change=change, fields=fields, **row)
             if old:
                 row["before"] = " · ".join(f"{k} = {old.get(k,'—')}" for k in fields.split(", "))
+                row["after"] = " · ".join(f"{k} = {row.get(k,'—')}" for k in fields.split(", "))
+            row["meaning"] = {"Added":"Newly present in inventory", "Removed":"No longer in inventory",
+                              "Changed":"Recorded configuration or metadata changed"}[change]
         rows.append(row)
     return dict(rows=rows,total=total)
 
@@ -330,6 +427,13 @@ class Views:
         self.lock = threading.Lock()
         self.sid = self.delta_key = None
 
+    def changes(self, conn, sid, base, branches):
+        if self.delta_key != (sid,base):
+            sql,args=drift_sql(sid,base)
+            self.delta=dict(conn.execute("SELECT owner,count(*) FROM ("+sql+") GROUP BY owner",args))
+            self.delta_key=(sid,base)
+        return sum(n for k,n in self.delta.items() if not branches or k in branches)
+
     def query(self, conn, req):
         sid = str(uuid.UUID(req["id"]))
         base = str(uuid.UUID(req["base"])) if req.get("base") else None
@@ -339,6 +443,13 @@ class Views:
             meta = ensure(conn, sid)
             if base and (base==sid or ensure(conn,base)!=meta):
                 raise ValueError("Different source")
+            if op=="metrics":
+                return metric_rows(conn,sid,branches)
+            if op=="counts":
+                tabs=dict(counts(conn,sid,list(branches)))
+                if base:
+                    tabs["Drift"]=self.changes(conn,sid,base,branches)
+                return dict(tabs=tabs)
             if op in ("chain","blast"):
                 return investigation(conn,sid,req["resource"],op)
             if op=="table" and req["table"]!="Risk":
@@ -348,6 +459,10 @@ class Views:
                 self.sid=sid
                 self.count_key=None
             m=self.model
+            if op=="directory":
+                return dict(subscriptions=[dict(s, vnames=[v["name"] for v in m.vnets_by_sub[k]]) for k,s in m.subs.items()],
+                            inferred=sum(not h["readable"] for h in m.hubs.values()),
+                            unresolved=sum(v["role"]=="spoke" and v["hub"] not in m.hubs for v in m.vnets.values()))
             if op=="table":
                 return table(conn,sid,base,branches,req,m)
             if op!="graph" or req.get("group","mg") not in ("mg","family","env","region"):
@@ -359,12 +474,8 @@ class Views:
             tabs=dict(self.counts, Risk=len(scope))
             delta=None
             if base:
-                if self.delta_key!=(sid,base):
-                    sql,args=drift_sql(sid,base)
-                    self.delta=dict(conn.execute("SELECT owner,count(*) FROM ("+sql+") GROUP BY owner",args))
-                    self.delta_key=(sid,base)
+                tabs["Drift"]=self.changes(conn,sid,base,branches)
                 delta=dict(subs=self.delta,base=base)
-                tabs["Drift"]=sum(n for k,n in self.delta.items() if not branches or k in branches)
             focus=req.get("focus")
             if focus and (not isinstance(focus,str) or len(focus)>4096):
                 raise ValueError("Invalid focus")
@@ -372,4 +483,4 @@ class Views:
                 strings(req,"open"),strings(req,"layers"),focus,min(3,max(1,int(req.get("hops",1)))),delta,
                 strings(req,"collapse"),strings(req,"hide"),req.get("changesOnly"))
             types=Counter(e["type"] for k in scope for e in m.exp_by_sub[k])
-            return dict(**result,tabs=tabs,types=types)
+            return dict(**result,tabs=tabs,types=types,changed=list(self.delta) if base else [])

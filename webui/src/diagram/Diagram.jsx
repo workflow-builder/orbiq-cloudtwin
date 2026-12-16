@@ -219,14 +219,16 @@ function Inner({ opts, onReady }) {
     // Keep the whole tree in view as branches open. Virtualize very large inventories.
     const fit = Math.min(1, width / b.width, height / b.height);
     // Keep tall directory trees readable. Fit explicitly zooms out to the entire map.
-    const minimum = opts.networkMap && !explicit ? Math.min(0.76, width / b.width) : 0.001;
+    const minimum = opts.networkMap && !explicit && fit < 0.6 ? Math.max(0.55, Math.min(0.9, width / b.width)) : 0.001;
     const z = Math.max(minimum, list.length > 350 && (!explicit || list.length > 3000) ? 0.18 : 0.001, fit);
     // In a virtualized tree, keep the branch in place when opening a card far down the page.
     if (anchor && (opts.networkMap || list.length > 350) && z > fit) {
       const node = list.find(n=>n.id===anchor.id);
       if (node) {
         const view = rf.getViewport();
-        rf.setViewport({...view, x:view.x+(anchor.x-node.position.x)*view.zoom, y:view.y+(anchor.y-node.position.y)*view.zoom});
+        const right = Math.max(node.position.x+node.width,...list.filter(x=>x.data.up===anchor.id).map(x=>x.position.x+x.width));
+        const x = Math.min(view.x+(anchor.x-node.position.x)*view.zoom,el.clientWidth-34-right*view.zoom);
+        rf.setViewport({...view, x,y:view.y+(anchor.y-node.position.y)*view.zoom});
         return;
       }
     }

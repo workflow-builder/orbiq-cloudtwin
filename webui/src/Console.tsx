@@ -218,6 +218,14 @@ export function CloudTwin({
         <Review
           key={snap.id}
           browse={browse}
+          authorizeSnapshot={
+            issue
+              ? () => {
+                  status("");
+                  open(true);
+                }
+              : undefined
+          }
           sketch={() => draw(true)}
           lookup={lookup}
           attach={attach}
@@ -315,8 +323,9 @@ export function CloudTwin({
                     The entire saved snapshot, including all branches, goes to
                     the account that created the code. Review names, resource
                     IDs, network addresses, listeners, workspace names, target
-                    tenant IDs, finding evidence and ratings before publishing.
-                    Local history and CLI credentials stay on this device.
+                    tenant IDs, NSG rules, DNS records, gateway backends,
+                    finding evidence and ratings before publishing. Local
+                    history and CLI credentials stay on this device.
                   </p>
                   <a href={lab} rel="noreferrer" target="_blank">
                     Sign in at {new URL(lab!).host} and select Connect CLI ↗

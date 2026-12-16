@@ -22,6 +22,18 @@ class Review(unittest.TestCase):
         home.start()
         self.addCleanup(home.stop)
 
+    def test_finding_dates_are_scoped_to_the_previous_capture(self):
+        def snap(account,day,*codes):
+            review=[dict(table="Subscription risk",name="Test",count=1)]
+            review.extend(dict(table="Findings",name="Finding",fid=k,count=1) for k in codes)
+            return cli.save("azure",account,"tenant",[],captured=f"2026-01-0{day}T00:00:00Z",review=review)
+        first=snap("demo",1,"x")
+        other=snap("other",2,"y")
+        now=snap("demo",3,"x","y")
+        self.assertEqual(now["review"][1]["first_seen"],first["capturedAt"])
+        self.assertEqual(now["review"][2]["first_seen"],now["capturedAt"])
+        self.assertEqual([item["new"] for item in now["review"][1:]],["No","Yes"])
+
     def test_azure_errors_are_actionable_and_redacted(self):
         for raw, message in [("AADSTS700082","Sign in again"),("AuthorizationFailed","Reader access"),
                              ("ResourceGroupNotFound","group was not found"),("InvalidQuery","Resource list"),

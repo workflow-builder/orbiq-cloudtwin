@@ -106,17 +106,22 @@ print(len(app["payload"](snap)))
     0,
   );
   await page.locator(".nm-cluster").first().waitFor();
+  await page.locator("#tabs .on").filter({ hasText: "Selection" }).waitFor();
+  await page
+    .locator("#tabs button")
+    .filter({ hasText: "Subscriptions" })
+    .click();
   await page.getByText(/1–100 of 1,099 records/).waitFor();
   const initial = await Promise.all(pages);
   assert.equal(
-    initial[0].nodes.filter((n) => n.data.kind === "cluster").length,
+    initial[1].nodes.filter((n) => n.data.kind === "cluster").length,
     29,
   );
-  assert.equal(initial[0].tabs.Resources, 172243);
-  assert.equal(initial[0].tabs.Connections, 63651);
-  assert.equal(initial[1].rows.length, 100);
+  assert.equal(initial[1].tabs.Resources, 172243);
+  assert.equal(initial[1].tabs.Connections, 63651);
+  assert.equal(initial[0].subscriptions.length, 1099);
   console.log(
-    "Visible graph + first risk page",
+    "Subscription directory and visible graph",
     JSON.stringify(initial).length,
     "bytes",
   );

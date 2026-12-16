@@ -1221,3 +1221,57 @@
 .ct-workspace .ct-table td button {font-size:11px;padding:2px 5px;margin-right:3px}
 .ct-workspace .ct-side-open{display:none}
 @media(max-width:900px){.ct-workspace .ct-side-open{display:block}}
+
+/* Indexed network review. Keep the directory and tables independently scrollable. */
+.ct-workspace #top.ct-map-top{gap:6px; font-size:12px;flex-wrap:wrap;height:auto;min-height:44px;padding:6px 10px}
+.ct-workspace:has(> .ct-map-top){display:flex;flex-direction:column}
+.ct-workspace #top.ct-map-top .ct-connector{position:static;box-shadow:none}
+.ct-workspace #top.ct-map-top select{max-width:clamp(104px,9vw,160px)}
+.ct-workspace #top.ct-map-top .scope-label{max-width:13vw;background:var(--bg);border-radius:5px}
+.ct-workspace #app.ct-map{flex:1;min-height:0;height:auto}
+.ct-workspace #app.ct-map #side{font-size:12px}
+.ct-workspace #app.ct-map #side .ct-tree{position:relative}
+.ct-workspace #app.ct-map #side .ct-tree>button{display:block;margin-left:auto;padding:0;border:0;color:var(--accent);font-size:11px}
+.ct-workspace #app.ct-map #side .ct-tree>.ct-branches{max-height:230px;border:1px solid var(--line);border-radius:5px;padding:3px}
+.ct-workspace #app.ct-map #side .ct-tree .ct-branches summary{color:var(--ink)}
+.ct-workspace #app.ct-map #side .ct-tree .ct-branches li{min-width:max-content}
+.ct-workspace #app.ct-map #side .ct-tree>summary{font-weight:600;color:var(--muted)}
+.ct-workspace #app.ct-map #side .ct-sublist{height:150px;overflow:auto;overscroll-behavior:contain;border-radius:5px;border:1px solid var(--line)}
+.ct-workspace #app.ct-map #side .ct-sublist button{position:absolute;left:0;display:flex;align-items:center;gap:6px;border:0;width:100%;height:25px;text-align:left;padding:2px 6px}
+.ct-workspace #app.ct-map #side .ct-sublist button:hover,.ct-workspace #app.ct-map #side .ct-sublist button[aria-pressed=true]{background:#edeaff;color:var(--navy)}
+.ct-workspace .ct-sublist button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.ct-workspace .ct-sublist i{height:8px;width:8px;border-radius:50%}
+.ct-workspace .ct-map .pill{font-size:10px;font-weight:600;border-radius:4px;padding:1px 4px;background:#e0e7ff;color:var(--low)}
+.ct-workspace .ct-map .pill.Critical{background:#fee2e2;color:var(--crit)}
+.ct-workspace .ct-map .pill.High{background:#ffedd5;color:var(--high)}
+.ct-workspace .ct-map .pill.Medium{background:#fef3c7;color:var(--med)}
+.ct-workspace .ct-map .ct-hint{font-size:11px;color:var(--muted);padding:4px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+.ct-workspace .ct-map #tablePane{min-height:33px}
+.ct-workspace .ct-map #tabs button:first-child{background:#ede9fe;color:var(--navy)}
+.ct-workspace .ct-map .ct-tabrow{display:flex;align-items:center;position:sticky;top:0;z-index:4;background:var(--panel)}
+.ct-workspace .ct-map #tablePane .ct-tabrow #tabs{position:static;flex:1;min-width:0}
+.ct-workspace .ct-map .ct-fold{flex:none;background:var(--panel);color:var(--accent);padding:4px 8px;font-size:12px}
+.ct-workspace .ct-map #tbar:empty{display:none}
+.ct-workspace .ct-map #tbar .chip{max-width:370px;white-space:normal}
+.ct-workspace .ct-map #tbar>input{max-width:200px}
+.ct-workspace .ct-map #selPane{padding:12px;min-width:0;overflow:auto;flex:1 1 auto}
+.ct-workspace .ct-map #selPane h3{margin:0 8px 0 0;font-size:15px;overflow-wrap:anywhere}
+.ct-workspace .ct-map #selPane .row{flex-wrap:wrap;font-size:12px}
+.ct-workspace .ct-map #selPane input{width:auto;vertical-align:middle;accent-color:var(--accent)}
+.ct-workspace .ct-map .ct-props{display:flex;flex-wrap:wrap;gap:10px;background:var(--bg);padding:8px;font-size:12px;overflow-wrap:anywhere}
+.ct-workspace .ct-map .ct-props b{text-transform:capitalize}
+.ct-workspace .ct-map .ct-section{border-top:1px solid var(--line);padding:6px 0}
+.ct-workspace .ct-map .ct-section summary{font-weight:600;color:var(--navy);cursor:pointer}
+.ct-workspace .ct-map .ct-section button{font-size:11px;margin:4px 0}
+.ct-workspace .ct-map .ct-preview-grid{overflow:auto;max-height:245px}
+.ct-workspace .ct-map .ct-reveal{cursor:pointer}
+.ct-workspace .ct-map .ct-table th{vertical-align:top;background:#f4f5f9}
+.ct-workspace .ct-map .ct-table th button.ct-sort{font-weight:600;padding:2px 0;border:0;background:transparent}
+.ct-workspace .ct-map .ct-table th :is(input,select){display:block;width:100%;min-width:95px;font-weight:400;font-size:11px;margin:3px 0}
+.ct-toolbar-menu .ct-move{display:flex;align-items:center;gap:3px}
+.ct-toolbar-menu .ct-move label{flex:1}
+.ct-toolbar-menu .ct-pop-list label small{margin-left:auto;font-variant-numeric:tabular-nums}
+.ct-workspace .ct-kpis{color:var(--ink);background:var(--panel);max-width:92vw;border:1px solid var(--line);border-radius:8px}
+.ct-workspace .ct-kpis::backdrop{background:#17173666}
+.ct-workspace .ct-kpis pre{white-space:pre-wrap}
+@container (max-width:850px){.ct-workspace #app.ct-map .ct-side-open{display:block}.ct-workspace #app.ct-map #side{top:0}.ct-workspace #app.ct-map{position:relative}}

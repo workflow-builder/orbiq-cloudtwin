@@ -57,6 +57,28 @@ def db():
     return conn
 
 
+def finding_history(conn, snap):
+    """Carry first-seen dates only across captures of the same source."""
+    findings = [r for r in snap.get("review", ()) if r.get("fid") and r["table"]=="Findings"]
+    if not findings:
+        return
+    previous = conn.execute("""SELECT m.sid FROM view_meta m JOIN snapshots s ON s.id=m.sid
+            WHERE m.account=? AND m.provider=? AND m.scope=? AND s.captured<?
+            AND EXISTS(SELECT 1 FROM view_rows r WHERE r.sid=m.sid AND r.section='Subscription risk')
+            ORDER BY s.captured DESC,s.rowid DESC LIMIT 1""",
+            (snap["account"],snap["provider"],snap["scope"],snap["capturedAt"])).fetchone()
+    prior = {}
+    if previous:
+        prior = dict(conn.execute("""SELECT json_extract(body,'$.fid'),json_extract(body,'$.first_seen')
+             FROM view_rows WHERE sid=? AND section='Findings' AND json_extract(body,'$.fid') IS NOT NULL""",previous))
+    for item in findings:
+        if item.get("first_seen"):
+            continue
+        item["first_seen"] = prior.get(item["fid"]) or snap["capturedAt"]
+        if prior:
+            item["new"] = "No" if item["fid"] in prior else "Yes"
+
+
 def save(provider, account, scope, rows, captured=None, missing=None, checks=None, connections=None, review=None, label="", collection=None, settings=None, activity_data=None):
     stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     snap = dict(version=1, id=str(uuid.uuid4()), capturedAt=captured or stamp, provider=provider,
@@ -92,10 +114,13 @@ def save(provider, account, scope, rows, captured=None, missing=None, checks=Non
     if missing is not None:
         snap["missing"] = missing
     with closing(db()) as conn, conn:
+        finding_history(conn, snap)
         raw = payload(snap)
         conn.execute("INSERT INTO snapshots VALUES(?,?,?)", (snap["id"], snap["capturedAt"], raw.decode()))
         if needs_index(snap, len(raw)):
             cache_summary(conn, snap)
+            views.index(conn, snap)
+        elif any(r["table"]=="Subscription risk" for r in review or []):
             views.index(conn, snap)
         if label.strip():
             conn.execute("INSERT INTO labels VALUES(?,?)", (snap["id"], label.strip()))
@@ -797,7 +822,7 @@ def main():
             print("Checking local CLI settings…", flush=True)
             sessions()
         else:
-            print("ORBIQ CloudTwin 0.13.0 · Local console", flush=True)
+            print("ORBIQ CloudTwin 0.14.0 · Local console", flush=True)
             console(args.port, not args.no_browser)
         return
     if args.cmd == "prune":

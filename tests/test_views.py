@@ -83,6 +83,36 @@ class ServerViews(unittest.TestCase):
         with self.assertRaises(KeyError):
             self.query()
 
+    def test_legacy_import_hub_first_and_environment_precedence(self):
+        s=fixture()
+        s["resources"][0].update(name="Billing-preprod",environment="dev")
+        s["resources"][1].update(name="PLATFORM",management="Root / Sandbox")
+        s["resources"][2].update(category="Hub",type="Hub",state="Referenced only")
+        s["resources"][2].pop("owner")
+        s["resources"][3].pop("hubId")
+        s["review"]=[]
+        s["connections"]=[dict(kind="peering",source="hub",target="v1")]
+        self.insert(s)
+        directory=self.viewer.query(self.conn,dict(id=s["id"],op="directory"))
+        self.assertEqual(directory["inferred"],1)
+        subs={i["sub"]:i for i in directory["subscriptions"]}
+        self.assertEqual(subs["retail"]["hub_ids"],["hub"])
+        self.assertEqual(subs["retail"]["env"],"pprd")
+        self.assertEqual(subs["platform"]["env"],"sbx")
+        g=self.viewer.query(self.conn,dict(id=s["id"],op="graph",all=False))
+        self.assertEqual([i["data"]["count"] for i in g["nodes"] if i["data"]["kind"]=="hub"],[1])
+
+    def test_map_filters_and_exports(self):
+        r=self.query("table",table="Public exposure",where={"subscription":"retail","rating":"Critical"},sort="score",take=1)
+        self.assertEqual((r["total"],len(r["rows"])),(2,1))
+        self.assertEqual(self.query("table",table="Review rows")["total"],6)
+        self.assertEqual(self.query("metrics",branches=["retail"])["groups"][0]["count"],2)
+        self.assertEqual(self.query("counts",branches=["retail"])["tabs"]["Networks"],1)
+        with self.assertRaises(ValueError):
+            self.query("table",table="Resources",sort="bad sort")
+        with self.assertRaises(ValueError):
+            self.query("table",table="Resources",take=99999)
+
     def test_compare_requires_same_source(self):
         other = fixture()
         other["account"]="unrelated"

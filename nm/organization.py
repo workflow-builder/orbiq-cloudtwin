@@ -97,6 +97,11 @@ def azure(context, progress=print, deep=False, preview=None, network=False):
 def _tenant(client, tenant, progress, deep, preview, network):
     sid = client.sid
     groups, owners, notices, environments = {}, {}, [], {}
+    if __package__:
+        from . import assessment
+    else:
+        import assessment
+    tokens=assessment.config()["environment_tokens"]
     progress("Reading management groups and subscription ancestry")
     base=f"ResourceContainers | where tenantId =~ '{tenant}' "
     query=base+("| where type =~ 'microsoft.management/managementgroups' "
@@ -111,7 +116,7 @@ def _tenant(client, tenant, progress, deep, preview, network):
         notices.append(("Group directory","Only groups in subscription ancestry are available."))
     query=base+("| where type =~ 'microsoft.resources/subscriptions' "
                 "| project id, subscriptionId, name, tenantId, state=tostring(properties.state), "
-                "environment=coalesce(tostring(tags.Environment),tostring(tags.environment),tostring(tags.env)), "
+                "environment=coalesce(tostring(tags.Environment),tostring(tags.environment),tostring(tags.env),tostring(tags.Env),tostring(tags.ENV),tostring(tags.ENVIRONMENT),tostring(tags.environnement),tostring(tags.Environnement),tostring(tags.stage),tostring(tags.Stage)), "
                 "chain=properties.managementGroupAncestorsChain | order by id asc")
     directory={}
     displayed = set()
@@ -135,15 +140,18 @@ def _tenant(client, tenant, progress, deep, preview, network):
             raise Error("Resource Graph returned another tenant. No data saved.")
         key=api.check(sub["subscriptionId"]).lower()
         # Keep only a recognized environment classification, never the tag collection.
-        env=text(sub.get("environment")).lower()
-        environments[key]={"production":"prd","prod":"prd","prd":"prd","preprod":"pprd",
-                           "pprd":"pprd","development":"dev","dev":"dev","sandbox":"sbx",
-                           "sbx":"sbx","test":"test","lab":"lab","staging":"Staging"}.get(env)
+        tags={k:v for k,v in (sub.get("tags") or {}).items()
+              if k.lower() in ("environment","env","environnement","stage")}
+        if sub.get("environment"):
+            tags["environment"]=sub["environment"]
         chain=sub.get("chain") or []
         if isinstance(chain,str):
             chain=json.loads(chain)
+        mg_path=" / ".join(c.get("displayName") or c.get("name") or "" for c in reversed(chain))
+        env,_=assessment.analyze.infer_environment(sub.get("name") or "",tags,mg_path,tokens)
+        environments[key]=env
         directory[key]=dict(subscriptionId=key, name=sub.get("name"), tenantId=tenant, state=sub.get("state"),
-                            tags={"environment":env},chain=chain)
+                            tags=tags,chain=chain)
         parent=""
         for item in reversed(chain):
             group=item["name"].lower()
@@ -205,7 +213,7 @@ def _tenant(client, tenant, progress, deep, preview, network):
                   links,review,notices=notices)
     for row in result["rows"]:
         env=environments.get(row.get("owner",row["id"]))
-        if env:
+        if env and env!="unknown":
             row["environment"]=env
     return result
 

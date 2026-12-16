@@ -1,6 +1,22 @@
 import React, { useState, useEffect, useRef } from "react";
 import { CloudTwinBrand } from "./CloudMark";
-import { ScopeTree } from "./ScopeTree";
+import {
+  MapScope,
+  resolve,
+  path,
+  severity,
+  type Directory,
+  type Subscription,
+} from "./MapScope";
+import {
+  catalog,
+  columnsFor,
+  title,
+  rowValues,
+  type Row,
+} from "./reviewColumns";
+import { activeFile, bundle, excel, kpi } from "./MapReports";
+import { ResourcesMenu } from "./ToolbarMenu";
 import { Legend, initialLegend } from "./Hierarchy";
 import Diagram, { type CanvasAPI } from "./diagram/Diagram";
 import { ToolbarMenu } from "./ToolbarMenu";
@@ -17,10 +33,10 @@ import {
   type Browse,
   type Snapshot,
 } from "./model";
-import { csv, download, workbook } from "./reports";
+import { download } from "./reports";
+import type { View } from "./model";
 import type { Props } from "./Review";
 
-type Row = Record<string, string | number | string[] | boolean>;
 type Card = {
   id: string;
   kind: string;
@@ -35,17 +51,18 @@ type Card = {
 };
 type Graph = {
   nodes: { data: Card }[];
-  edges: { data: { kind: string } }[];
+  edges: { data: Card }[];
+  changed: string[];
   notes: string[];
   tabs: Record<string, number>;
   types: Record<string, number>;
-  stats: { expanded: boolean };
+  stats: { expanded: boolean; nodes: number; edges: number };
 };
 type Result = { rows: Row[]; total: number; limited?: boolean };
 const layers = {
   public: "Internet exposure",
-  pe: "Private endpoints",
-  egress: "Egress",
+  egress: "Egress (NVA / direct internet)",
+  pe: "Private endpoints across subscriptions",
   onprem: "On-prem / gateways",
 };
 const groups = {
@@ -66,23 +83,6 @@ const reset = {
 const toggle = (a: string[], v: string) =>
   a.includes(v) ? a.filter((x) => x !== v) : [...a, v];
 const format = (n: number) => n.toLocaleString();
-const title = (k: string) =>
-  ({
-    sub: "ID",
-    mg_path: "Management path",
-    mg_name: "Group",
-    max_sev: "Highest severity",
-    n_findings: "Findings",
-    n_vnets: "Networks",
-    env: "Environment",
-    hub_family: "Hub family",
-    id: "ID",
-    resourceId: "Resource ID",
-    targetTenant: "Target tenant",
-    entry: "Entry IP",
-    remoteId: "Remote ID",
-    clientIp: "Client IP",
-  })[k] ?? k.replace(/([A-Z])/g, " $1").replace(/^./, (x) => x.toUpperCase());
 function guidance(r: Row) {
   const type = String(r.type).toLowerCase();
   if (type.includes("applicationgateway"))
@@ -114,7 +114,7 @@ function useView<T>(browse: Browse, body: Record<string, unknown> | null) {
             if (!ac.signal.aborted) set({ key, error: true });
           });
       },
-      body.search ? 240 : 0,
+      body.search || Object.keys(body.where ?? {}).length ? 200 : 0,
     );
     return () => {
       clearTimeout(timer);
@@ -166,7 +166,8 @@ export function Explorer(
     try {
       if (hash.has("ct"))
         return JSON.parse(sessionStorage.getItem(stateKey) ?? "null") as {
-          branches: string[];
+          view?: View;
+          branches?: string[];
           hide: string[];
           tree: typeof reset;
         } | null;
@@ -177,8 +178,10 @@ export function Explorer(
   const [tree, update] = useState(savedView?.tree ?? reset);
   const [api, ready] = useState<CanvasAPI>();
   const [legend, toggleLegend] = useState(initialLegend);
-  const [selected, pick] = useState<Card>();
-  const [tab, changeTab] = useState(hash.get("tab") || "Risk");
+  const [choice, pick] = useState<Card>();
+  const [tab, changeTab] = useState(
+    hash.get("tab") || (props.compareTo ? "Drift" : "Selection"),
+  );
   const [offset, page] = useState(0),
     [search, find] = useState(""),
     [resource, inspect] = useState("");
@@ -187,10 +190,41 @@ export function Explorer(
     older.find((s) => s.id === (props.compareTo || hash.get("compare")))?.id ??
       "",
   );
-  const [changesOnly, changes] = useState(false);
-  const [branches, scope] = useState<string[]>(savedView?.branches ?? []);
-  const [saved, name] = useState(""),
-    [error, warn] = useState("");
+  const [changesOnly, changes] = useState(!!base);
+  const [view, scope] = useState<View>(
+    savedView?.view ?? { ...emptyView, branches: savedView?.branches ?? [] },
+  );
+  const [error, warn] = useState("");
+  const [order, sort] = useState({ sort: "", desc: false }),
+    [where, filterBy] = useState<Record<string, string>>({});
+  const [blind, conceal] = useState<Record<string, string[]>>({}),
+    [moved, reorder] = useState<Record<string, string[]>>({});
+  const [job, working] = useState(""),
+    [report, reportText] = useState("");
+  const stop = useRef<AbortController>();
+  const [folded, fold] = useState(false),
+    [released, release] = useState(false);
+  const [blast, setBlast] = useState(""),
+    [chain, setChain] = useState(""),
+    [candidates, matches] = useState<Row[]>([]);
+  const [investigation, mode] = useState("");
+  const directory = useView<Directory>(browse, { id, op: "directory" });
+  const dir = directory.data;
+  const owners = React.useMemo(
+    () => new Map(dir?.subscriptions.map((s) => [s.sub, s])),
+    [dir],
+  );
+  const scoped = React.useMemo(
+    () =>
+      resolve(
+        dir,
+        view,
+        names.leaves,
+        snap.scope.startsWith("azure-tenant") ? "Whole tenant" : snap.scope,
+      ),
+    [dir, view],
+  );
+  const branches = scoped.ids;
   const [side, sidebar] = useState(false);
   const [height, resize] = useState(57);
   const [exporting, wait] = useState(false);
@@ -205,15 +239,20 @@ export function Explorer(
       .filter(Boolean)
       .join(" · ");
   const common = { id, branches, base };
-  const graph = useView<Graph>(browse, {
-    ...common,
-    op: "graph",
-    ...tree,
-    group,
-    layers: active,
-    hide,
-    changesOnly,
-  });
+  const graph = useView<Graph>(
+    browse,
+    !dir
+      ? null
+      : {
+          ...common,
+          op: "graph",
+          ...tree,
+          group,
+          layers: active,
+          hide,
+          changesOnly,
+        },
+  );
   const data = graph.data;
   const query =
     tab === "Blast radius"
@@ -221,29 +260,121 @@ export function Explorer(
       : tab === "Front chain"
         ? "chain"
         : "table";
-  const [opened, markOpen] = useState(false);
-  useEffect(() => {
-    if (data) markOpen(true);
-  }, [data]);
+  const selected =
+    (choice && data?.nodes.find((n) => n.data.id === choice.id)?.data) ||
+    choice;
+  function members(d?: Card): string[] | undefined {
+    if (!d) return;
+    if (d.sub) return [d.sub];
+    if (Array.isArray(d.members)) return d.members;
+    if (d.kind === "hub")
+      return scoped.list
+        .filter((s) => s.hub_ids.includes(String(d.hub)))
+        .map((s) => s.sub);
+    if (["cluster", "envg", "app"].includes(d.kind))
+      return scoped.list
+        .filter((s) => path(s, group).includes(d.id))
+        .map((s) => s.sub);
+  }
+  const endpoint = (id: unknown) =>
+    data?.nodes.find((n) => n.data.id === id)?.data;
+  const edgeA = endpoint(selected?.source),
+    edgeB = endpoint(selected?.target);
+  const picked = React.useMemo(() => {
+    const a = members(edgeA),
+      b = members(edgeB);
+    if (a && b) {
+      if (selected?.kind === "peering" || selected?.kind === "contains") {
+        const other = new Set(b);
+        return a.filter((s) => other.has(s));
+      }
+      return [...new Set([...a, ...b])];
+    }
+    return a || b || members(selected);
+  }, [selected, edgeA, edgeB, scoped, group]);
+  const activeIds =
+    !released && picked ? (picked.length ? picked : ["\u0001"]) : branches;
+  const subset = React.useMemo(() => {
+    const ids = new Set(activeIds);
+    return ids.size ? scoped.list.filter((s) => ids.has(s.sub)) : scoped.list;
+  }, [scoped, JSON.stringify(activeIds)]);
+  const scopedCounts = useView<{ tabs: Record<string, number> }>(
+    browse,
+    !released && picked
+      ? { op: "counts", ...common, branches: activeIds }
+      : null,
+  );
+  const tableBody = {
+    ...common,
+    branches: activeIds,
+    op: query,
+    table: tab,
+    search,
+    resource,
+    where,
+    ...order,
+  };
   const result = useView<Result>(
     browse,
-    tab === "Snapshots" || !opened || (query !== "table" && !resource)
+    !dir ||
+      ["Selection", "Snapshots", "Risk"].includes(tab) ||
+      (query !== "table" && !resource)
       ? null
-      : {
-          ...common,
-          branches: tab === "Networks" && resource ? [resource] : branches,
-          op: query,
-          table: tab,
-          offset,
-          search,
-          resource,
-        },
+      : { ...tableBody, offset },
   );
+  const risk = React.useMemo(() => {
+    if (tab !== "Risk") return [];
+    const key = order.sort || "score",
+      sign = order.sort ? (order.desc ? -1 : 1) : -1;
+    return subset
+      .filter(
+        (s) =>
+          (!search ||
+            Object.values(s)
+              .join(" ")
+              .toLowerCase()
+              .includes(search.toLowerCase())) &&
+          Object.entries(where).every(([k, q]) =>
+            String(s[k] ?? "")
+              .toLowerCase()
+              .includes(q.toLowerCase()),
+          ),
+      )
+      .sort((a, b) => {
+        const n =
+          key === "max_sev" || key === "exposure_rating"
+            ? severity(String(a[key])) - severity(String(b[key]))
+            : String(a[key]).localeCompare(String(b[key]), undefined, {
+                numeric: true,
+              });
+        return sign * n || a.name.localeCompare(b.name);
+      });
+  }, [subset, search, where, order, tab]);
+  const pageData =
+    tab === "Risk"
+      ? { rows: risk.slice(offset, offset + 100), total: risk.length }
+      : result.data;
+  const pending = useRef<string>();
+  const pane = useRef<HTMLDivElement>(null);
+  useEffect(() => () => stop.current?.abort(), []);
+  useEffect(() => {
+    pane.current
+      ?.querySelector("#tabs .on")
+      ?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, [tab]);
   const anchor = useRef<string>();
   useEffect(() => {
     if (api && data) {
       api.setData(data, { anchor: anchor.current, changes: changesOnly });
       anchor.current = undefined;
+      const target = pending.current;
+      if (target && data.nodes.some((n) => n.data.id === target)) {
+        pending.current = undefined;
+        const first = requestAnimationFrame(() =>
+          requestAnimationFrame(() => api.focus(target)),
+        );
+        return () => cancelAnimationFrame(first);
+      }
     }
   }, [api, data]);
   useEffect(() => {
@@ -262,25 +393,67 @@ export function Explorer(
   }, [id, group, active, tab, base]);
   useEffect(() => {
     try {
-      sessionStorage.setItem(
-        stateKey,
-        JSON.stringify({ branches, tree, hide }),
-      );
+      sessionStorage.setItem(stateKey, JSON.stringify({ view, tree, hide }));
     } catch {}
-  }, [branches, tree, hide]);
-  function table(t: string, r = "") {
+  }, [view, tree, hide]);
+  function table(t: string, r = "", filters: Record<string, string> = {}) {
     changeTab(t);
+    fold(false);
     page(0);
     find("");
     inspect(r);
+    filterBy(filters);
+    sort({
+      sort:
+        (
+          {
+            "Public exposure": "score",
+            Findings: "rating",
+            Hubs: "spokes",
+            "Next hops": "subnets",
+          } as Record<string, string>
+        )[t] ?? "",
+      desc: true,
+    });
   }
-  function setScope(ids: string[]) {
-    scope(ids);
-    inspect("");
-    update(reset);
+  function clear() {
     pick(undefined);
+    release(false);
+    api?.clear();
     page(0);
-    if (query !== "table") table("Risk");
+    filterBy({});
+    pending.current = undefined;
+  }
+  function setScope(next: View) {
+    scope(next);
+    clear();
+    inspect("");
+    update({ ...reset, hops: tree.hops });
+    matches([]);
+    find("");
+    if (query !== "table") table("Selection");
+  }
+  function selectCard(d: Card) {
+    pick(d);
+    release(false);
+    table("Selection");
+  }
+  function reveal(s: Subscription) {
+    const key = "sub:" + s.sub;
+    pending.current = key;
+    changes(false);
+    update({
+      ...tree,
+      focus: "",
+      expand: [...new Set([...tree.expand, ...path(s, group).filter(Boolean)])],
+      collapse: tree.collapse.filter((x) => !path(s, group).includes(x)),
+    });
+    selectCard({ id: key, kind: "sub", sub: s.sub, label: s.name });
+    if (api?.focus(key)) pending.current = undefined;
+  }
+  function focus(d: Card) {
+    selectCard(d);
+    update({ ...reset, focus: d.id, hops: tree.hops });
   }
   function flip(d: Card) {
     anchor.current = d.id;
@@ -314,82 +487,167 @@ export function Explorer(
     }
   }
   const totals = data?.tabs ?? {};
-  const tabs = Array.from(
-    new Set([
-      "Risk",
+  const counts =
+    !released && picked
+      ? ({ ...scopedCounts.data?.tabs, Risk: subset.length } as Record<
+          string,
+          number
+        >)
+      : totals;
+  const tabs = [
+    ...new Set([
+      "Selection",
+      ...Object.keys(catalog).filter(
+        (k) =>
+          (k !== "Drift" || base) &&
+          (provider === "azure" ||
+            k === "Coverage" ||
+            k === "Drift" ||
+            k === "Risk" ||
+            k === "Networks" ||
+            totals[k]),
+      ),
       "Resources",
-      "Networks",
       "Connections",
-      "Public exposure",
-      "Findings",
-      ...(base ? ["Drift"] : []),
       ...Object.keys(totals)
         .filter((k) => k !== "Subscription risk")
         .sort(),
-      "Coverage",
       "Snapshots",
     ]),
-  );
-  const rows = (result.data?.rows ?? []).map(
-    (row): Row =>
-      query === "chain" ? { ...row, clientIp: guidance(row) } : row,
-  );
-  const keys = Array.from(new Set(rows.flatMap((r) => Object.keys(r)))).filter(
-    (k) => !["table", "factors", "fixedBase"].includes(k),
-  );
-  const priority = [
-    "change",
-    "hop",
-    "name",
-    "score",
-    "max_sev",
-    "rating",
-    "resource",
-    "mechanism",
-    "type",
-    "state",
-    "clientIp",
-    "via",
-    "owner",
-    "region",
   ];
-  keys.sort(
-    (a, b) => (priority.indexOf(a) + 1 || 99) - (priority.indexOf(b) + 1 || 99),
+  const rows = (pageData?.rows ?? []).map(
+    (r): Row =>
+      query === "chain"
+        ? { ...r, clientIp: guidance(r) }
+        : rowValues(r, owners),
   );
-  const total = result.data?.total ?? 0;
-  const grid = [
-    keys.map(title),
-    ...rows.map((r) => keys.map((k) => String(r[k] ?? ""))),
-  ];
+  const cols = columnsFor(tab, rows, provider);
+  const arranged = [
+    ...new Set([...(moved[tab] ?? []), ...Object.keys(cols)]),
+  ].filter((k) => Object.hasOwn(cols, k));
+  const keys = arranged.filter((k) => !blind[tab]?.includes(k));
+  const total = pageData?.total ?? 0;
   const partial = partialReview(snap) || inventoryGaps(snap).length > 0;
-  const hasOwners = snap.resources.some(isOwner);
-  const scopeName = branches.length
-    ? format(branches.filter((k) => !k.startsWith("group:")).length) +
-      " selected"
-    : "Directory";
-  const showNetworks = (s: string) => {
-    update({ ...tree, open: Array.from(new Set([...tree.open, s])) });
-    table("Networks", s);
-  };
-  async function saveScope() {
+  const inferred =
+    dir &&
+    Math.max(
+      dir.inferred,
+      snap.review?.find((r) => r.table === "Coverage" && r.name === "Hub")
+        ?.count ?? 0,
+    );
+  const detailed = snap.collection?.detailed;
+  const canExport = !!dir && !job;
+  async function run(
+    task: (c: {
+      browse: Browse;
+      signal: AbortSignal;
+      progress: (s: string) => void;
+    }) => Promise<void>,
+  ) {
+    if (stop.current) return;
+    const ac = (stop.current = new AbortController());
+    working("Preparing…");
     try {
-      await edit({
-        action: "views",
-        id,
-        views: [
-          ...views.filter((v) => v.name !== saved.trim()),
-          { ...emptyView, branches, name: saved.trim() },
-        ],
-      });
-      name("");
+      await task({ browse, signal: ac.signal, progress: working });
     } catch {
-      warn("Could not save scope.");
+      if (!ac.signal.aborted)
+        warn(
+          "Could not finish the request. Retry or check the snapshot coverage.",
+        );
+    } finally {
+      stop.current = undefined;
+      working("");
     }
   }
+  async function investigate(t: string, q: string) {
+    const text = q.trim();
+    if (!text) return;
+    await run(async (c) => {
+      mode(t);
+      matches([]);
+      const app = provider === "azure" && t === "Front chain",
+        name = app
+          ? text
+              .replace(/^https?:\/\//i, "")
+              .split("/")[0]
+              .replace(/\.azurewebsites\.net$/i, "")
+          : text;
+      const res = await browse<Result>(
+        {
+          op: "table",
+          id,
+          branches,
+          table: "Resources",
+          search: name,
+          where: app ? { type: "microsoft.web/sites" } : {},
+        },
+        c.signal,
+      );
+      const exact = res.rows.filter((r) =>
+        [r.name, r.id, r.fqdn].some(
+          (x) => String(x ?? "").toLowerCase() === name.toLowerCase(),
+        ),
+      );
+      const choices = exact.length ? exact : res.rows;
+      if (!choices.length)
+        warn(
+          "No matching " + (app ? "App Service" : "resource") + " in scope.",
+        );
+      else if (choices.length === 1 && res.total <= 100)
+        table(t, String(choices[0].id));
+      else {
+        matches(choices);
+        if (res.total > 100)
+          warn(
+            "Showing candidates from the first 100 matches. Narrow the search or scope.",
+          );
+      }
+    });
+  }
+  const titleOf = (t: string) => title(t, provider);
+  const nameOf = (d: Card) =>
+    d.source
+      ? [edgeA?.label, d.kind, edgeB?.label].filter(Boolean).join(" → ")
+      : d.label || d.kind;
+  function sectionFilters(t: string): Record<string, string> {
+    const d = [selected, edgeA, edgeB].find(
+      (x) =>
+        x?.kind === "entry" ||
+        x?.kind === "vnet" ||
+        x?.kind === "hub" ||
+        x?.kind === "nva",
+    );
+    if (d?.kind === "entry" && t === "Public exposure")
+      return { name: d.id.slice(("pub:" + d.sub + ":").length) };
+    if (d?.vnet) {
+      if (t === "Networks") return { id: d.vnet };
+      if (t === "Subnets" || t === "Endpoints") return { networkId: d.vnet };
+      if (t === "Peerings" || t === "Findings") return { resourceId: d.vnet };
+    }
+    if (d?.kind === "hub" && ["Next hops", "Hubs"].includes(t))
+      return { hubId: String(d.hub) };
+    if (d?.kind === "hub" && t === "Peerings")
+      return { remoteId: String(d.hub) };
+    if (d?.kind === "nva") {
+      if (t === "Next hops") return { name: d.id.slice(4) };
+      if (t === "Subnets") return { egress_ip: d.id.slice(4) };
+      if (t === "Egress") return { entry: d.id.slice(4) };
+    }
+    if (selected?.kind === "direct" && t === "Egress")
+      return { name: "direct-internet" };
+    if (selected?.kind === "onprem" && t === "Hubs") return { er: "Yes" };
+    return {};
+  }
+  const [hiddenSections, sectionsOff] = useState<string[]>([]);
+  function setSections(value: boolean) {
+    pane.current
+      ?.querySelectorAll<HTMLDetailsElement>(".ct-section")
+      .forEach((el) => (el.open = value));
+  }
+  const sections = selected ? detailSections(selected, !!base) : [];
   return (
     <>
-      <div id="top">
-        {props.connector}
+      <div id="top" className="ct-map-top">
         <CloudTwinBrand />
         <label>
           Snapshot{" "}
@@ -412,9 +670,10 @@ export function Explorer(
             value={base}
             onChange={(e) => {
               compare(e.target.value);
-              changes(false);
+              changes(!!e.target.value);
+              clear();
               props.attach(undefined);
-              if (!e.target.value && tab === "Drift") table("Risk");
+              table(e.target.value ? "Drift" : "Selection");
             }}
           >
             <option value="">— none —</option>
@@ -429,15 +688,238 @@ export function Explorer(
           className={partial ? "chip warn" : "chip"}
           onClick={() => table("Coverage")}
         >
-          {partial ? "Coverage gaps" : "Coverage"}
+          Coverage:{" "}
+          {provider === "azure" ? (
+            <>
+              {inferred ?? "…"} hub{inferred === 1 ? "" : "s"} inferred · deep
+              scan:{" "}
+              {detailed == null ? "unrecorded" : detailed ? "yes" : "not run"}
+            </>
+          ) : partial ? (
+            "gaps"
+          ) : (
+            "details"
+          )}
+          {partial && " · Partial"}
         </button>
+        <span className="scope-label" title={scoped.name}>
+          Scope: {scoped.name}
+        </span>
         <span className="spacer" />
-        {props.controls}
+        <button
+          disabled={!canExport}
+          onClick={() =>
+            run(async (c) =>
+              reportText(
+                await kpi(c, snap, branches, scoped.name, before, totals.Drift),
+              ),
+            )
+          }
+        >
+          KPIs
+        </button>
+        <button
+          className="primary"
+          disabled={!canExport}
+          onClick={() =>
+            run((c) =>
+              excel(
+                c,
+                snap,
+                branches,
+                scoped.name,
+                scoped.list,
+                owners,
+                before,
+                totals.Drift,
+              ),
+            )
+          }
+        >
+          Export Excel
+        </button>
+        {props.connector || (
+          <button
+            onClick={props.authorizeSnapshot}
+            title="Use the local connector to take a new snapshot, then publish it here"
+          >
+            New snapshot
+          </button>
+        )}
+        <button
+          disabled={!canExport}
+          title="Download the entire snapshot, including all scopes"
+          onClick={() => run((c) => bundle(c, snap))}
+        >
+          Snapshot bundle
+        </button>
       </div>
-      <div id="app" className={side ? "side-open" : ""}>
+      {report && (
+        <dialog
+          className="ct-kpis"
+          ref={(el) => {
+            if (el && !el.open) el.showModal();
+          }}
+          onClose={() => reportText("")}
+        >
+          <div className="row">
+            <button onClick={() => navigator.clipboard.writeText(report)}>
+              Copy as text
+            </button>
+            <button onClick={() => download("KPIs.md", report)}>
+              Download
+            </button>
+            <span className="spacer" />
+            <button onClick={() => reportText("")}>Close</button>
+          </div>
+          <pre>{report}</pre>
+        </dialog>
+      )}
+      <div id="app" className={"ct-map " + (side ? "side-open" : "")}>
         <aside id="side">
+          <MapScope
+            snap={snap}
+            dir={dir}
+            view={view}
+            list={scoped.list}
+            update={setScope}
+            reveal={reveal}
+            selected={selected?.sub}
+            views={views}
+            save={async (views) => {
+              try {
+                await edit({ action: "views", id, views });
+                return true;
+              } catch {
+                warn("Could not save scopes.");
+                return false;
+              }
+            }}
+          />
           <section>
-            <h3>Scope</h3>
+            <h3>Diagram</h3>
+            <label>
+              Group spokes by{" "}
+              <select
+                aria-label="Group by"
+                value={group}
+                onChange={(e) => {
+                  groupBy(e.target.value as Group);
+                  clear();
+                  update({ ...reset, hops: tree.hops });
+                }}
+              >
+                <option value="mg">{names.group}</option>
+                <option value="env">Environment</option>
+                <option value="region">Region</option>
+                <option value="family">Hub family</option>
+              </select>
+            </label>
+            <div className="sub-h">Layers</div>
+            {Object.entries(layers).map(([k, v]) => (
+              <label className="cb" key={k}>
+                <input
+                  type="checkbox"
+                  checked={active.includes(k)}
+                  onChange={() => {
+                    clear();
+                    showLayers(toggle(active, k));
+                  }}
+                />
+                {k === "pe" && provider !== "azure"
+                  ? "Private endpoints across " + names.leaves.toLowerCase()
+                  : v}
+              </label>
+            ))}
+          </section>
+          <section>
+            <h3>Investigate</h3>
+            <div className="sub-h">Blast radius from a resource</div>
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                investigate("Blast radius", blast);
+              }}
+            >
+              <input
+                aria-label="Blast radius from a resource"
+                placeholder="resource name, e.g. a key vault"
+                value={blast}
+                onChange={(e) => setBlast(e.target.value)}
+                maxLength={512}
+              />
+              <button>Go</button>
+            </form>
+            <div className="sub-h">
+              Front chain {provider === "azure" && "for an App Service"}
+            </div>
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                investigate("Front chain", chain);
+              }}
+            >
+              <input
+                aria-label="Front chain"
+                placeholder="app name or host"
+                value={chain}
+                onChange={(e) => setChain(e.target.value)}
+                maxLength={512}
+              />
+              <button>Go</button>
+            </form>
+            {candidates.length > 0 && (
+              <select
+                aria-label="Matching resources"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) {
+                    table(investigation, e.target.value);
+                    matches([]);
+                  }
+                }}
+              >
+                <option value="">Choose a resource…</option>
+                {candidates.map((r) => (
+                  <option key={String(r.id)} value={String(r.id)}>
+                    {r.name} · {r.subscription} · {r.group} · {r.id}
+                  </option>
+                ))}
+              </select>
+            )}
+            <label className="sub-h">
+              Neighbourhood hops{" "}
+              <select
+                value={tree.hops}
+                onChange={(e) => update({ ...tree, hops: +e.target.value })}
+              >
+                {[1, 2, 3].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <div className="row">
+              <button onClick={() => table("Log coverage")}>
+                Log coverage
+              </button>
+              <button
+                onClick={() => {
+                  clear();
+                  update(reset);
+                  matches([]);
+                  setBlast("");
+                  setChain("");
+                  table("Selection");
+                }}
+              >
+                Clear investigation
+              </button>
+            </div>
+          </section>
+          <section>
+            <h3>Cloud source</h3>
             <select
               aria-label="Cloud source"
               value={source(snap)}
@@ -456,85 +938,7 @@ export function Explorer(
             {props.loadMore && (
               <button onClick={props.loadMore}>Load older sources</button>
             )}
-            <p>
-              <b>{format(snap.summary?.resources ?? snap.resources.length)}</b>{" "}
-              records ·{" "}
-              {format(
-                snap.summary?.connections ?? snap.connections?.length ?? 0,
-              )}{" "}
-              connections
-            </p>
-            {hasOwners && (
-              <>
-                <button
-                  onClick={() => setScope([])}
-                  aria-pressed={!branches.length}
-                >
-                  Directory
-                </button>{" "}
-                <span className="muted">
-                  {branches.length
-                    ? scopeName
-                    : "All " + names.leaves.toLowerCase()}
-                </span>
-                <ScopeTree
-                  resources={snap.resources}
-                  view={{ ...emptyView, branches }}
-                  provider={provider}
-                  update={(v) => setScope(v.branches ?? [])}
-                />
-                <details>
-                  <summary>Saved scopes</summary>
-                  {views.map((v) => (
-                    <button
-                      key={v.name}
-                      onClick={() => setScope(v.branches ?? [])}
-                    >
-                      {v.name}
-                    </button>
-                  ))}
-                  <input
-                    placeholder="Scope name"
-                    value={saved}
-                    maxLength={60}
-                    onChange={(e) => name(e.target.value)}
-                  />
-                  <button disabled={!saved.trim()} onClick={saveScope}>
-                    Save scope
-                  </button>
-                </details>
-              </>
-            )}
-          </section>
-          <section>
-            <h3>Group by</h3>
-            <select
-              aria-label="Group by"
-              value={group}
-              onChange={(e) => {
-                groupBy(e.target.value as Group);
-                update(reset);
-                pick(undefined);
-              }}
-            >
-              <option value="mg">{names.group}</option>
-              <option value="family">Hub family</option>
-              <option value="env">Environment</option>
-              <option value="region">Region</option>
-            </select>
-            <h3>Layers</h3>
-            {Object.entries(layers).map(([k, v]) => (
-              <label className="cb" key={k}>
-                <input
-                  type="checkbox"
-                  checked={active.includes(k)}
-                  onChange={() => showLayers(toggle(active, k))}
-                />
-                {v}
-              </label>
-            ))}
-          </section>
-          <section>
+            <div className="row">{props.controls}</div>
             <button onClick={props.sketch}>Sketch a network</button>{" "}
             {props.compact && (
               <button onClick={props.compact}>Inventory workspace</button>
@@ -550,7 +954,10 @@ export function Explorer(
             )}
         </aside>
         <div id="main">
-          <div id="graphPane" style={{ height: height + "%" }}>
+          <div
+            id="graphPane"
+            style={{ height: folded ? "calc(100% - 40px)" : height + "%" }}
+          >
             <div id="gbar">
               <button className="ct-side-open" onClick={() => sidebar(!side)}>
                 Scope
@@ -566,41 +973,46 @@ export function Explorer(
                 onClick={() => {
                   update(reset);
                   filter([]);
-                  pick(undefined);
-                  api?.clear();
+                  clear();
                   changes(false);
                 }}
               >
                 Reset
               </button>
-              <ToolbarMenu
-                title="Filter exposed resource types"
-                label="Resources"
-                active={!!hide.length}
-              >
-                <button onClick={() => filter([])}>Show all</button>
-                {Object.entries(data?.types ?? {}).map(([k, n]) => (
-                  <label key={k}>
-                    <input
-                      type="checkbox"
-                      checked={!hide.includes(k)}
-                      onChange={() => filter(toggle(hide, k))}
-                    />{" "}
-                    {k} · {format(n)}
-                  </label>
-                ))}
-                {data && !Object.keys(data.types).length && (
-                  <p>No exposures in scope</p>
-                )}
-              </ToolbarMenu>
               {base && (
-                <button
-                  aria-pressed={changesOnly}
-                  onClick={() => changes(!changesOnly)}
-                >
-                  Changes only
-                </button>
+                <>
+                  <button
+                    aria-pressed={changesOnly}
+                    onClick={() => changes(!changesOnly)}
+                  >
+                    Changes only
+                  </button>
+                  <button
+                    onClick={() => {
+                      const changed = new Set(data?.changed);
+                      changes(true);
+                      update({
+                        ...reset,
+                        all: false,
+                        expand: [
+                          ...new Set(
+                            scoped.list
+                              .filter((s) => changed.has(s.sub))
+                              .flatMap((s) => path(s, group).filter(Boolean)),
+                          ),
+                        ],
+                      });
+                    }}
+                  >
+                    Open changes
+                  </button>
+                </>
               )}
+              <ResourcesMenu
+                counts={new Map(Object.entries(data?.types ?? {}))}
+                hidden={hide}
+                change={filter}
+              />
               {tree.focus && (
                 <>
                   <button onClick={() => update(reset)}>Exit focus</button>
@@ -645,6 +1057,24 @@ export function Explorer(
                 </button>
               ))}
             </div>
+            {job && (
+              <div role="status" className="ct-map-note">
+                {job}{" "}
+                <button onClick={() => stop.current?.abort()}>Cancel</button>
+              </div>
+            )}
+            {directory.error && (
+              <div role="alert">
+                Could not load the directory.{" "}
+                <button onClick={directory.retry}>Retry</button>
+              </div>
+            )}
+            {dir && !!dir.unresolved && (
+              <div className="ct-map-note">
+                {format(dir.unresolved)} spoke networks have no saved hub
+                reference. A new network snapshot can refresh these links.
+              </div>
+            )}
             {graph.error && (
               <div role="alert">
                 Could not open the saved map.{" "}
@@ -677,13 +1107,18 @@ export function Explorer(
                     net.plural + " · exposed services",
                     "Outside scope · unreadable",
                   ],
-                  onNodeClick: pick,
-                  onEdgeClick: pick,
-                  onDeselect: () => pick(undefined),
+                  onNodeClick: selectCard,
+                  onEdgeClick: selectCard,
+                  onDeselect: clear,
                   onToggle: flip,
                   onExpand: flip,
                   onNodeDoubleClick: flip,
-                  onNodeContext: pick,
+                  onNodeContext: (d: Card) =>
+                    ["cluster", "envg", "app", "hub", "sub", "vnet"].includes(
+                      d.kind,
+                    )
+                      ? focus(d)
+                      : selectCard(d),
                 }}
               />
             </div>
@@ -696,39 +1131,17 @@ export function Explorer(
                 provider={provider}
               />
             )}
-            {selected && (
-              <div className="ct-map-note">
-                <button onClick={() => pick(undefined)}>Close</button>{" "}
-                <b>{selected.label || selected.kind}</b> {selected.info}
-                {["cluster", "envg", "app", "hub", "sub", "vnet"].includes(
-                  selected.kind,
-                ) && (
-                  <button
-                    onClick={() => update({ ...reset, focus: selected.id })}
-                  >
-                    Focus
-                  </button>
-                )}
-                {selected.sub && (
-                  <button onClick={() => showNetworks(selected.sub!)}>
-                    Show {net.plural}
-                  </button>
-                )}
-                {(selected.vnet || (selected.sub && hasOwners)) && (
-                  <button
-                    onClick={() =>
-                      table("Blast radius", selected.vnet || selected.sub!)
-                    }
-                  >
-                    Blast radius
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="ct-hint">
+              Click a box or line to select it · Click again to deselect ·
+              Expand ▸ opens a level · Hover highlights links · Right-click for
+              neighbourhood
+            </div>
           </div>
           <div
             id="splitter"
             role="separator"
+            onDoubleClick={() => fold(!folded)}
+            title="Drag to resize or double-click to toggle tables"
             onPointerDown={(e) =>
               e.currentTarget.setPointerCapture(e.pointerId)
             }
@@ -745,184 +1158,905 @@ export function Explorer(
               }
             }}
           />
-          <div id="tablePane">
-            <div id="tabs">
-              {tabs.map((k) => (
-                <button
-                  key={k}
-                  className={tab === k ? "on" : ""}
-                  onClick={() => table(k)}
-                >
-                  {k === "Risk"
-                    ? names.leaves
-                    : k === "Networks"
-                      ? net.plural
-                      : k}{" "}
-                  {k !== "Snapshots" && (
-                    <span className="n">{format(totals[k] ?? 0)}</span>
-                  )}
-                </button>
-              ))}
+          <div id="tablePane" ref={pane}>
+            <div className="ct-tabrow">
+              <div id="tabs">
+                {tabs.map((k) => (
+                  <button
+                    key={k}
+                    className={tab === k ? "on" : ""}
+                    onClick={() => table(k)}
+                  >
+                    {titleOf(k)}
+                    {!["Snapshots", "Selection"].includes(k) && (
+                      <span className="n">
+                        {(!released && picked && !scopedCounts.data) || !data
+                          ? "…"
+                          : format(counts[k] ?? 0)}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+              <button className="ct-fold" onClick={() => fold(!folded)}>
+                {folded ? "Show tables" : "Hide tables"}
+              </button>
             </div>
-            {tab === "Snapshots" ? (
-              props.historyPanel
-            ) : (
+            {!folded && (
               <>
-                <div id="tbar">
-                  {tab === "Networks" && resource && (
-                    <button onClick={() => table("Networks")}>
-                      Show all {net.plural}
-                    </button>
-                  )}
-                  {query === "table" ? (
-                    <input
-                      type="search"
-                      placeholder={
-                        tab === "Resources"
-                          ? "Filter resources"
-                          : "Filter " + tab.toLowerCase()
-                      }
-                      value={search}
-                      maxLength={512}
-                      onChange={(e) => {
-                        page(0);
-                        find(e.target.value);
-                      }}
-                    />
-                  ) : (
-                    <>
-                      <button onClick={() => table("Resources")}>
-                        ← Resources
-                      </button>
-                      <b>{tab}</b>
-                    </>
-                  )}
-                  {result.error ? (
-                    <span role="alert">
-                      Could not open this table.{" "}
-                      <button onClick={result.retry}>Retry</button>
-                    </span>
-                  ) : !result.data ? (
-                    <span>Loading…</span>
-                  ) : (
-                    <span>
-                      {total
-                        ? format(offset + 1) +
-                          "–" +
-                          format(offset + rows.length)
-                        : 0}{" "}
-                      of {format(total)} records
-                    </span>
-                  )}
-                  {query === "table" && (
-                    <>
-                      <button
-                        disabled={!offset}
-                        onClick={() => page(offset - 100)}
-                      >
-                        Previous
-                      </button>
-                      <button
-                        disabled={offset + 100 >= total}
-                        onClick={() => page(offset + 100)}
-                      >
-                        Next
-                      </button>
-                    </>
-                  )}
-                  <span className="spacer" />
-                  <button
-                    disabled={!rows.length}
-                    onClick={() => download(tab + ".csv", csv(grid))}
-                  >
-                    Page CSV
-                  </button>
-                  <button
-                    disabled={!rows.length}
-                    onClick={() =>
-                      download(tab + ".xlsx", workbook({ [tab]: grid }))
-                    }
-                  >
-                    Page Excel
-                  </button>
-                </div>
-                {tab === "Drift" && before && (
-                  <ActivityTools
-                    snap={snap}
-                    previous={before}
-                    lookup={props.lookup}
-                    attach={props.attach}
-                    activity={props.attachment?.report}
-                  />
-                )}
-                {tab === "Coverage" &&
-                  inventoryGaps(snap).map((g) => <p key={g}>{g}</p>)}
-                {query !== "table" && (
-                  <div className="ct-map-note">
-                    {query === "blast"
-                      ? "Recorded links within four hops, including peerings. Routing and firewall policy determine actual reachability."
-                      : "Hop 0 is the application. Later hops are upstream references. Verify any additional proxies with logs."}{" "}
-                    {result.data?.limited &&
-                      "First 300 related resources shown."}
-                  </div>
-                )}
-                <div className="ct-table">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Explore</th>
-                        {keys.map((k) => (
-                          <th key={k}>{title(k)}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((r, i) => {
-                        const rid = String(r.id || r.resourceId || r.sub || "");
-                        return (
-                          <tr key={i}>
-                            <td>
-                              {tab === "Risk" && (
+                {tab === "Snapshots" ? (
+                  props.historyPanel
+                ) : (
+                  <>
+                    <div id="tbar">
+                      {selected && picked && !released && (
+                        <button
+                          className="chip"
+                          title="Clear table selection"
+                          onClick={() => {
+                            release(true);
+                            filterBy({});
+                            page(0);
+                          }}
+                        >
+                          Tabs filtered to: {nameOf(selected)} ({picked.length}{" "}
+                          {names.leaf.toLowerCase()}
+                          {picked.length === 1 ? "" : "s"}) ✕
+                        </button>
+                      )}
+                      {tab !== "Selection" && (
+                        <>
+                          {query === "table" ? (
+                            <input
+                              type="search"
+                              placeholder={
+                                "Filter " + titleOf(tab).toLowerCase()
+                              }
+                              value={search}
+                              maxLength={512}
+                              onChange={(e) => {
+                                page(0);
+                                find(e.target.value);
+                              }}
+                            />
+                          ) : (
+                            <>
+                              <button onClick={() => table("Resources")}>
+                                ← Resources
+                              </button>
+                              <b>{tab}</b>
+                            </>
+                          )}
+                          {result.error ? (
+                            <span role="alert">
+                              Could not open this table.{" "}
+                              <button onClick={result.retry}>Retry</button>
+                            </span>
+                          ) : !pageData ? (
+                            <span>Loading…</span>
+                          ) : (
+                            <span>
+                              {total
+                                ? format(offset + 1) +
+                                  "–" +
+                                  format(offset + rows.length)
+                                : 0}{" "}
+                              of {format(total)} records
+                            </span>
+                          )}
+                          {query === "table" && (
+                            <>
+                              <button
+                                disabled={!offset}
+                                onClick={() => page(offset - 100)}
+                              >
+                                Previous
+                              </button>
+                              <button
+                                disabled={offset + 100 >= total}
+                                onClick={() => page(offset + 100)}
+                              >
+                                Next
+                              </button>
+                              {(Object.keys(where).length > 0 || search) && (
                                 <button
-                                  onClick={() => showNetworks(String(r.sub))}
+                                  onClick={() => {
+                                    filterBy({});
+                                    find("");
+                                    page(0);
+                                  }}
                                 >
-                                  Show {net.plural}
+                                  Clear filters
                                 </button>
                               )}
-                              {rid && (
+                            </>
+                          )}
+                          <span className="spacer" />
+                          <ToolbarMenu
+                            label="Columns"
+                            title="Show and reorder columns"
+                          >
+                            <div className="ct-pop-head">
+                              <b>{titleOf(tab)}</b>
+                              <button
+                                onClick={() => {
+                                  conceal({ ...blind, [tab]: [] });
+                                  reorder({ ...moved, [tab]: [] });
+                                }}
+                              >
+                                Restore
+                              </button>
+                            </div>
+                            <div className="ct-pop-list">
+                              {arranged.map((k, i) => (
+                                <div className="ct-move" key={k}>
+                                  <label>
+                                    <input
+                                      type="checkbox"
+                                      checked={keys.includes(k)}
+                                      disabled={
+                                        keys.length === 1 && keys[0] === k
+                                      }
+                                      onChange={() =>
+                                        conceal({
+                                          ...blind,
+                                          [tab]: toggle(blind[tab] ?? [], k),
+                                        })
+                                      }
+                                    />
+                                    <span>{cols[k]}</span>
+                                  </label>
+                                  {[-1, 1].map((by) => (
+                                    <button
+                                      key={by}
+                                      title={
+                                        "Move " +
+                                        cols[k] +
+                                        (by < 0 ? " left" : " right")
+                                      }
+                                      disabled={!arranged[i + by]}
+                                      onClick={() => {
+                                        const a = arranged.slice();
+                                        [a[i], a[i + by]] = [a[i + by], a[i]];
+                                        reorder({ ...moved, [tab]: a });
+                                      }}
+                                    >
+                                      {by < 0 ? "↑" : "↓"}
+                                    </button>
+                                  ))}
+                                </div>
+                              ))}
+                            </div>
+                          </ToolbarMenu>
+                          {(["csv", "json"] as const).map((fmt) => (
+                            <button
+                              key={fmt}
+                              disabled={!rows.length || !canExport}
+                              onClick={() =>
+                                run((c) =>
+                                  activeFile(
+                                    c,
+                                    tableBody,
+                                    tab === "Risk"
+                                      ? risk
+                                      : query === "table"
+                                        ? undefined
+                                        : rows,
+                                    Object.fromEntries(
+                                      keys.map((k) => [k, cols[k]]),
+                                    ),
+                                    owners,
+                                    fmt,
+                                  ),
+                                )
+                              }
+                            >
+                              {fmt.toUpperCase()}
+                            </button>
+                          ))}
+                        </>
+                      )}
+                    </div>
+                    {tab === "Selection" ? (
+                      <div id="selPane" key={selected?.id}>
+                        {!selected ? (
+                          <div className="muted">
+                            Click a box or line in the diagram, or a{" "}
+                            {names.leaf.toLowerCase()} in the left panel, to see
+                            its details here.
+                          </div>
+                        ) : (
+                          <>
+                            <div className="row ct-actions">
+                              <h3>{nameOf(selected)}</h3>
+                              {["cluster", "envg", "app"].includes(
+                                selected.kind,
+                              ) && (
                                 <button
-                                  onClick={() => table("Blast radius", rid)}
+                                  className="primary"
+                                  onClick={() => flip(selected)}
+                                >
+                                  {selected.is_open
+                                    ? "Collapse in diagram"
+                                    : selected.kind === "cluster" &&
+                                        group !== "env"
+                                      ? "Show its environments"
+                                      : "Show its " +
+                                        names.leaves.toLowerCase()}
+                                </button>
+                              )}
+                              {selected.kind === "sub" && selected.sub && (
+                                <button
+                                  className="primary"
+                                  onClick={() => flip(selected)}
+                                >
+                                  {tree.open.includes(selected.sub)
+                                    ? "Hide " + net.plural
+                                    : "Show " +
+                                      net.plural +
+                                      " & exposed services"}
+                                </button>
+                              )}
+                              {selected.kind === "hub" && (
+                                <button
+                                  className="primary"
+                                  onClick={() =>
+                                    update({
+                                      ...tree,
+                                      expand: [
+                                        ...new Set([
+                                          ...tree.expand,
+                                          ...subset.map(
+                                            (s) => path(s, group)[0],
+                                          ),
+                                        ]),
+                                      ],
+                                      collapse: tree.collapse.filter(
+                                        (k) =>
+                                          !subset.some(
+                                            (s) => path(s, group)[0] === k,
+                                          ),
+                                      ),
+                                    })
+                                  }
+                                >
+                                  Expand the spoke groups of this hub
+                                </button>
+                              )}
+                              {[
+                                "hub",
+                                "sub",
+                                "vnet",
+                                "envg",
+                                "cluster",
+                                "app",
+                              ].includes(selected.kind) && (
+                                <button onClick={() => focus(selected)}>
+                                  Neighbourhood
+                                </button>
+                              )}
+                              {selected.kind === "sub" &&
+                                !!selected.cluster && (
+                                  <button
+                                    onClick={() => {
+                                      flip({
+                                        id: String(selected.cluster),
+                                        kind: "cluster",
+                                        label: "",
+                                        is_open: true,
+                                      });
+                                      clear();
+                                    }}
+                                  >
+                                    Collapse its spoke group
+                                  </button>
+                                )}
+                              {(selected.vnet || selected.kind === "sub") && (
+                                <button
+                                  onClick={() =>
+                                    table(
+                                      "Blast radius",
+                                      selected.vnet || selected.sub,
+                                    )
+                                  }
                                 >
                                   Blast radius
                                 </button>
                               )}
-                              {rid && tab !== "Risk" && (
+                              {picked && !!picked.length && (
                                 <button
-                                  onClick={() => table("Front chain", rid)}
+                                  onClick={() => {
+                                    release(false);
+                                    table("Findings");
+                                  }}
                                 >
-                                  Front chain
+                                  Open in tables ({picked.length}{" "}
+                                  {(picked.length === 1
+                                    ? names.leaf
+                                    : names.leaves
+                                  ).toLowerCase()}
+                                  )
                                 </button>
                               )}
-                            </td>
-                            {keys.map((k) => (
-                              <td key={k} title={String(r[k] ?? "")}>
-                                {String(r[k] ?? "")}
-                              </td>
-                            ))}
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                  {result.data && !total && (
-                    <p>No matching records in this scope.</p>
-                  )}
-                </div>
+                              <button
+                                onClick={() =>
+                                  navigator.clipboard
+                                    .writeText(
+                                      pane.current?.querySelector<HTMLElement>(
+                                        "#selPane",
+                                      )?.innerText ?? "",
+                                    )
+                                    .catch(() => warn("Clipboard unavailable."))
+                                }
+                              >
+                                Copy as text
+                              </button>
+                              <button onClick={clear}>Clear selection</button>
+                            </div>
+                            <div className="ct-props">
+                              {selected.kind === "sub" &&
+                              selected.sub &&
+                              owners.has(selected.sub) ? (
+                                <SubscriptionProps
+                                  s={owners.get(selected.sub)!}
+                                />
+                              ) : (
+                                selected.info
+                              )}{" "}
+                              {selected.kind !== "sub" &&
+                                [
+                                  "role",
+                                  "env",
+                                  "region",
+                                  "family",
+                                  "prefixes",
+                                  "egress",
+                                  "readable",
+                                  "count",
+                                  "n_findings",
+                                  "n_exp",
+                                  "n_apps",
+                                  "n_hubs",
+                                  "rating",
+                                  "sev",
+                                ].map(
+                                  (k) =>
+                                    !(
+                                      k === "env" && selected.kind === "cluster"
+                                    ) &&
+                                    selected[k] !== undefined &&
+                                    selected[k] !== "" && (
+                                      <span key={k}>
+                                        <b>
+                                          {(
+                                            {
+                                              n_findings: "Findings",
+                                              n_exp: "Exposed",
+                                              n_apps: "Apps",
+                                              n_hubs: "Hubs",
+                                              sev: "Severity",
+                                              env: "Environment",
+                                            } as Record<string, string>
+                                          )[k] ?? k}
+                                        </b>{" "}
+                                        {String(selected[k])}
+                                      </span>
+                                    ),
+                                )}
+                            </div>
+                            <div className="ct-actions row">
+                              <span>Show</span>
+                              {sections.map((k) => (
+                                <label key={k}>
+                                  <input
+                                    type="checkbox"
+                                    checked={!hiddenSections.includes(k)}
+                                    onChange={() =>
+                                      sectionsOff(toggle(hiddenSections, k))
+                                    }
+                                  />
+                                  {titleOf(k)}
+                                </label>
+                              ))}
+                              <span className="spacer" />
+                              <button onClick={() => setSections(true)}>
+                                Expand all
+                              </button>
+                              <button onClick={() => setSections(false)}>
+                                Collapse all
+                              </button>
+                            </div>
+                            {["cluster", "envg", "hub"].includes(
+                              selected.kind,
+                            ) && (
+                              <ApplicationGroups
+                                subs={subset}
+                                select={(s) => {
+                                  setScope({ ...emptyView, branches: s });
+                                }}
+                              />
+                            )}
+                            {sections
+                              .filter((k) => !hiddenSections.includes(k))
+                              .map((t, i) => (
+                                <DetailSection
+                                  important={
+                                    t === "Findings" &&
+                                    ["cluster", "app", "envg"].includes(
+                                      selected.kind,
+                                    )
+                                  }
+                                  configured={
+                                    t === "Public exposure" &&
+                                    ["public", "internet"].includes(
+                                      selected.kind,
+                                    )
+                                  }
+                                  key={t}
+                                  initial={i === 0}
+                                  t={t}
+                                  provider={provider}
+                                  owners={owners}
+                                  browse={browse}
+                                  subset={subset}
+                                  body={{
+                                    ...common,
+                                    branches: activeIds,
+                                    where: sectionFilters(t),
+                                  }}
+                                  open={() => table(t, "", sectionFilters(t))}
+                                  reveal={reveal}
+                                />
+                              ))}
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        {tab === "Drift" && before && (
+                          <ActivityTools
+                            snap={snap}
+                            previous={before}
+                            lookup={props.lookup}
+                            attach={props.attach}
+                            activity={props.attachment?.report}
+                          />
+                        )}
+                        {tab === "Coverage" &&
+                          inventoryGaps(snap).map((g) => <p key={g}>{g}</p>)}
+                        {query !== "table" && (
+                          <div className="ct-map-note">
+                            {query === "blast"
+                              ? "Recorded links within four hops, including peerings. Routing and firewall policy determine actual reachability."
+                              : "Hop 0 is the application. Later hops are upstream references. Verify additional proxies with logs."}{" "}
+                            {result.data?.limited &&
+                              "First 300 related resources shown."}
+                          </div>
+                        )}
+                        <div className="ct-table" key={tab}>
+                          <table>
+                            <thead>
+                              <tr>
+                                {keys.map((k) => (
+                                  <th
+                                    key={k}
+                                    aria-sort={
+                                      order.sort === k
+                                        ? order.desc
+                                          ? "descending"
+                                          : "ascending"
+                                        : "none"
+                                    }
+                                  >
+                                    <button
+                                      className="ct-sort"
+                                      disabled={
+                                        query !== "table" ||
+                                        [
+                                          "fields",
+                                          "before",
+                                          "meaning",
+                                          "after",
+                                        ].includes(k)
+                                      }
+                                      onClick={() => {
+                                        page(0);
+                                        sort({
+                                          sort: k,
+                                          desc:
+                                            order.sort === k
+                                              ? !order.desc
+                                              : false,
+                                        });
+                                      }}
+                                    >
+                                      {cols[k]}
+                                      {order.sort === k
+                                        ? order.desc
+                                          ? " ↓"
+                                          : " ↑"
+                                        : ""}
+                                    </button>
+                                    {query === "table" &&
+                                      ![
+                                        "fields",
+                                        "before",
+                                        "meaning",
+                                        "after",
+                                      ].includes(k) && (
+                                        <ColumnFilter
+                                          k={k}
+                                          title={cols[k]}
+                                          value={where[k] ?? ""}
+                                          change={(q) => {
+                                            const w = { ...where };
+                                            if (q) w[k] = q;
+                                            else delete w[k];
+                                            page(0);
+                                            filterBy(w);
+                                          }}
+                                        />
+                                      )}
+                                  </th>
+                                ))}
+                                <th>Explore</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {rows.map((r, i) => {
+                                const rid = String(
+                                  r.id || r.resourceId || r.sub || "",
+                                );
+                                const owner = owners.get(
+                                  String(r.owner || r.sub || r.id),
+                                );
+                                return (
+                                  <tr
+                                    key={i}
+                                    className={owner ? "ct-reveal" : ""}
+                                    onClick={() => {
+                                      if (owner) reveal(owner);
+                                      else if (r.hubId) {
+                                        const d = endpoint("hub:" + r.hubId);
+                                        if (d) {
+                                          selectCard(d);
+                                          api?.focus(d.id);
+                                        }
+                                      }
+                                    }}
+                                  >
+                                    {keys.map((k) => (
+                                      <Cell key={k} v={r[k]} />
+                                    ))}
+                                    <td onClick={(e) => e.stopPropagation()}>
+                                      {rid && (
+                                        <button
+                                          onClick={() =>
+                                            table("Blast radius", rid)
+                                          }
+                                        >
+                                          Blast radius
+                                        </button>
+                                      )}{" "}
+                                      {rid && tab !== "Risk" && (
+                                        <button
+                                          onClick={() =>
+                                            table("Front chain", rid)
+                                          }
+                                        >
+                                          Front chain
+                                        </button>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                          {pageData && !total && (
+                            <p>
+                              {tab === "Log coverage" && detailed !== true
+                                ? "Diagnostic settings were not recorded. Choose New snapshot and include diagnostic settings."
+                                : "No matching records in this scope."}
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
               </>
             )}
           </div>
         </div>
       </div>
     </>
+  );
+}
+function ColumnFilter({
+  k,
+  title,
+  value,
+  change,
+}: {
+  k: string;
+  title: string;
+  value: string;
+  change: (q: string) => void;
+}) {
+  const props = {
+    "aria-label": "Filter column " + title,
+    value,
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+      change(e.target.value),
+  };
+  return ["rating", "severity", "max_sev", "exposure_rating"].includes(k) ? (
+    <select {...props}>
+      <option value="">All</option>
+      {["Critical", "High", "Medium", "Low", "Info"].map((v) => (
+        <option key={v}>{v}</option>
+      ))}
+    </select>
+  ) : (
+    <input {...props} type="search" placeholder="Filter…" maxLength={512} />
+  );
+}
+function Cell({ v }: { v: Row[string] }) {
+  const text = String(v ?? "");
+  return (
+    <td title={text || "Not recorded or not applicable"}>
+      {["Critical", "High", "Medium", "Low"].includes(text) ? (
+        <span className={"pill " + text}>{text}</span>
+      ) : (
+        text || "—"
+      )}
+    </td>
+  );
+}
+function detailSections(d: Card, base: boolean) {
+  const byKind: Record<string, string[]> = {
+    sub: [
+      "Findings",
+      "Public exposure",
+      "Networks",
+      "Peerings",
+      "Endpoints",
+      "Managed services",
+    ],
+    vnet: ["Subnets", "Peerings", "Endpoints", "Findings"],
+    hub: ["Risk", "Hubs", "Next hops", "Peerings"],
+    internet: ["Public exposure", "Public IPs"],
+    entry: ["Public exposure", "Findings"],
+    public: ["Public exposure"],
+    onprem: ["Gateways", "Hubs"],
+    nva: ["Next hops", "Subnets", "Egress"],
+    nvalink: ["Next hops"],
+    direct: ["Egress"],
+    egress: ["Egress", "Next hops"],
+    pe: ["Endpoints"],
+    peering: ["Peerings", "Risk"],
+    bypass: ["Peerings", "Risk"],
+    external: ["Peerings", "Endpoints"],
+  };
+  return [
+    ...(byKind[d.kind] ?? ["Risk", "Findings", "Public exposure", "Networks"]),
+    ...(base ? ["Drift"] : []),
+  ];
+}
+function SubscriptionProps({ s }: { s: Subscription }) {
+  return (
+    <>
+      {[
+        "sub",
+        "mg_path",
+        "env",
+        "env_src",
+        "role",
+        "hubs",
+        "egress",
+        "region",
+        "prefixes",
+        "score",
+        "exposure_rating",
+        "n_findings",
+        "max_sev",
+      ].map((k) => (
+        <span key={k}>
+          <b>{catalog.Risk.cols[k]}</b> {String(s[k] ?? "") || "—"}
+        </span>
+      ))}
+    </>
+  );
+}
+function ApplicationGroups({
+  subs,
+  select,
+}: {
+  subs: Subscription[];
+  select: (ids: string[]) => void;
+}) {
+  const [showAll, expand] = useState(false);
+  const apps = React.useMemo(() => {
+    const groups = new Map<string, Subscription[]>();
+    for (const s of subs) {
+      if (!groups.has(s.app)) groups.set(s.app, []);
+      groups.get(s.app)!.push(s);
+    }
+    return Array.from(groups, ([key, items]) => {
+      const names = items.map((s) => s.name).sort();
+      const worst = items.reduce(
+        (a, s) => (severity(a) > severity(s.max_sev) ? a : s.max_sev),
+        "",
+      );
+      return {
+        app: items.length === 1 ? names[0] : key,
+        items,
+        worst,
+        names: names.join(", "),
+        envs: [...new Set(items.map((s) => s.env))].join(", "),
+        findings: items.reduce((n, s) => n + Number(s.n_findings), 0),
+        exposure: items.reduce((n, s) => n + Number(s.n_exp), 0),
+      };
+    }).sort(
+      (a, b) =>
+        severity(b.worst) - severity(a.worst) ||
+        b.items.length - a.items.length ||
+        a.app.localeCompare(b.app),
+    );
+  }, [subs]);
+  return (
+    <details className="ct-section">
+      <summary>Application groups ({apps.length})</summary>
+      <div className="ct-preview-grid">
+        <table>
+          <thead>
+            <tr>
+              {[
+                "Application group",
+                "#Subs",
+                "Environments",
+                "Worst finding",
+                "#Findings",
+                "#Exposed items",
+                "Subscriptions",
+              ].map((x) => (
+                <th key={x}>{x}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {apps.slice(0, showAll ? undefined : 12).map((a) => (
+              <tr key={a.items[0].sub}>
+                <td>
+                  <button onClick={() => select(a.items.map((s) => s.sub))}>
+                    {a.app}
+                  </button>
+                </td>
+                <td>{a.items.length}</td>
+                <td>{a.envs}</td>
+                <Cell v={a.worst} />
+                <td>{a.findings}</td>
+                <td>{a.exposure}</td>
+                <td>{a.names}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {apps.length > 12 && (
+        <button onClick={() => expand(!showAll)}>
+          {showAll ? "Show first 12" : "Show all groups"}
+        </button>
+      )}
+    </details>
+  );
+}
+function DetailSection({
+  initial,
+  important,
+  configured,
+  t,
+  provider,
+  owners,
+  browse,
+  subset,
+  body,
+  open,
+  reveal,
+}: {
+  initial: boolean;
+  important: boolean;
+  configured: boolean;
+  t: string;
+  provider: Snapshot["provider"];
+  owners: Map<string, Subscription>;
+  browse: Browse;
+  subset: Subscription[];
+  body: Record<string, unknown>;
+  open: () => void;
+  reveal: (s: Subscription) => void;
+}) {
+  const [expanded, show] = useState(initial);
+  const result = useView<Result>(
+    browse,
+    expanded && t !== "Risk"
+      ? {
+          ...body,
+          op: "table",
+          table: t,
+          take: 12,
+          important,
+          configured,
+          sort:
+            t === "Findings"
+              ? "rating"
+              : t === "Public exposure"
+                ? "score"
+                : "",
+          desc: true,
+        }
+      : null,
+  );
+  const data =
+    t === "Risk"
+      ? { rows: subset.slice(0, 12), total: subset.length }
+      : result.data;
+  const rows = (data?.rows ?? []).map((r) => rowValues(r, owners));
+  const cols = columnsFor(t, rows, provider),
+    keys = Object.keys(cols);
+  return (
+    <details
+      className="ct-section"
+      open={expanded}
+      onToggle={(e) => show(e.currentTarget.open)}
+    >
+      <summary>
+        {title(t, provider)} {important && "· Critical / High "}
+        {data && "(" + format(data.total) + ")"}
+      </summary>
+      {expanded && (
+        <>
+          {result.error ? (
+            <button onClick={result.retry}>Retry</button>
+          ) : !data ? (
+            "Loading…"
+          ) : (
+            <>
+              <button onClick={open}>Open {title(t, provider)} table</button>{" "}
+              {data.total > 12 && "Showing the first 12 records"}
+              {rows.length > 0 && (
+                <div className="ct-preview-grid">
+                  <table>
+                    <thead>
+                      <tr>
+                        {keys.map((k) => (
+                          <th key={k}>{cols[k]}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((r, i) => {
+                        const owner = owners.get(String(r.owner || r.sub));
+                        return (
+                          <tr
+                            key={i}
+                            onClick={() => owner && reveal(owner)}
+                            className={owner ? "ct-reveal" : ""}
+                          >
+                            {keys.map((k) => (
+                              <Cell key={k} v={r[k]} />
+                            ))}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </details>
   );
 }

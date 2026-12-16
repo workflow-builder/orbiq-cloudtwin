@@ -78,6 +78,7 @@ export type Props = {
   series: Snapshot[];
   snap: Snapshot;
   connector?: React.ReactNode;
+  authorizeSnapshot?: () => void;
   controls: React.ReactNode;
   connect?: () => void;
   sources: Snapshot[];
@@ -463,6 +464,9 @@ export function Review(props: Props) {
   const large = !!snap.summary;
   const [map, setMap] = useState(
     large ||
+      (snap.provider === "azure" &&
+        !props.demo &&
+        !!snap.resources.some(isOwner)) ||
       !!snap.review?.some((r) => r.table === "Subscription risk") ||
       !!series.find((r) => r.id === props.compareTo)?.summary,
   );

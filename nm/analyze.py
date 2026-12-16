@@ -241,20 +241,7 @@ class Analysis:
         self.tenants = {d["sub"]: lo(d.get("tenant")) for d in store.raw(self.con, "tenants")}
 
     def infer_env(self, name, tags, mgpath):
-        n = name.lower()
-        for env, rx in self.cfg["environment_tokens"]:
-            if re.search(rx, n):
-                return env, "name"
-        for k, v in (tags or {}).items():
-            if k.lower() in ("environment", "env", "environnement", "stage"):
-                for env, rx in self.cfg["environment_tokens"]:
-                    if re.search(rx, str(v).lower()):
-                        return env, "tag"
-        mp = mgpath.lower()
-        for token, env in (("sandbox", "sbx"), ("evaluation", "lab"), ("decommission", "decom"), ("labs", "lab")):
-            if token in mp:
-                return env, "mg"
-        return "unknown", ""
+        return infer_environment(name, tags, mgpath, self.cfg["environment_tokens"])
 
     def tenant_of(self, sub):
         if sub in self.subs:
@@ -1224,3 +1211,20 @@ class Analysis:
             s["max_sev"] = max((f["severity"] for f in fs), key=lambda x: SEV_RANK[x]) if fs else ""
             s["n_critical"] = sum(1 for f in fs if f["severity"] == "Critical")
             s["n_high"] = sum(1 for f in fs if f["severity"] == "High")
+
+
+def infer_environment(name, tags, mgpath, tokens):
+    n = name.lower()
+    for env, rx in tokens:
+        if re.search(rx, n):
+            return env, "name"
+    for k, v in (tags or {}).items():
+        if k.lower() in ("environment", "env", "environnement", "stage"):
+            for env, rx in tokens:
+                if re.search(rx, str(v).lower()):
+                    return env, "tag"
+    mp = mgpath.lower()
+    for token, env in (("sandbox", "sbx"), ("evaluation", "lab"), ("decommission", "decom"), ("labs", "lab")):
+        if token in mp:
+            return env, "mg"
+    return "unknown", ""
