@@ -90,6 +90,12 @@ def azure(context, progress=print, deep=False, preview=None):
                               "--query","{id:id,tenant:tenantId}","-o","json"])
     sid=api.check(current["id"]).lower()
     tenant=api.check(current["tenant"]).lower()
+    with api.azure_session(sid, progress) as client:
+        return _tenant(client, tenant, progress, deep, preview)
+
+
+def _tenant(client, tenant, progress, deep, preview):
+    sid = client.sid
     groups, owners, notices, environments = {}, {}, [], {}
     progress("Reading management groups and subscription ancestry")
     base=f"ResourceContainers | where tenantId =~ '{tenant}' "
@@ -97,7 +103,7 @@ def azure(context, progress=print, deep=False, preview=None):
                 "| project id, name, displayName=tostring(properties.displayName), "
                 "parent=tostring(properties.details.parent.name) | order by id asc")
     try:
-        for g in api.graph_rows(sid,query):
+        for g in api.graph_rows(client,query):
             key=g["name"].lower()
             groups[key]=(name(g.get("displayName") or key),(g.get("parent") or "").lower())
     except Error:
@@ -136,7 +142,7 @@ def azure(context, progress=print, deep=False, preview=None):
         owners[key]=(name(sub.get("name") or key),parent,text(sub.get("state")))
     # Compare the tenant query with the selected tenant's enabled CLI accounts.
     # A broad Resource Graph query may omit subscriptions in large estates.
-    for sub in api.graph_rows(sid,query):
+    for sub in api.graph_rows(client,query):
         add_subscription(sub)
     cached=api.run("azure",["account","list","--query",
         "[?state=='Enabled'].{id:id,tenant:tenantId}","-o","json"])
@@ -145,7 +151,7 @@ def azure(context, progress=print, deep=False, preview=None):
     missing=sorted(expected-set(owners))
     for offset in range(0,len(missing),500):
         batch=missing[offset:offset+500]
-        for sub in api.graph_rows(sid,query,batch):
+        for sub in api.graph_rows(client,query,batch):
             if sub["subscriptionId"].lower() not in batch:
                 raise Error("Unexpected subscription in tenant reconciliation.")
             add_subscription(sub)
@@ -159,7 +165,7 @@ def azure(context, progress=print, deep=False, preview=None):
     if preview:
         preview(finish(tenant,"azure-tenant",groups,owners,[],"Management group","Subscription")["rows"])
     _,resources,links,review=api.azure_resources(sid,enabled,hierarchy=True,progress=progress,deep=deep,
-                                                directory=directory,preview=preview)
+                                                directory=directory,preview=preview,client=client)
     if len(enabled)!=len(owners):
         notices.append(("Inactive subscriptions",f"{len(owners)-len(enabled)} listed without resource inventory."))
     result=finish(tenant,"azure-tenant",groups,owners,resources,"Management group","Subscription",

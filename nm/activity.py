@@ -46,9 +46,14 @@ def azure(rows, start, end):
   actorType=tostring(properties.changeAttributes.changedByType),client=tostring(properties.changeAttributes.clientType),
   changes=properties.changes
 | order by t asc, id asc"""
+    with api.azure_session(subs[0]) as client:
+        yield from azure_events(client, subs, query, ids, imported, rows)
+
+
+def azure_events(client, subs, query, ids, imported, rows):
     for offset in range(0,len(subs),200):
         batch = subs[offset:offset+200]
-        for event in api.graph_rows(batch[0], query, batch):
+        for event in api.graph_rows(client, query, batch):
             target = str(event.get("target") or "").lower()
             if not target.startswith("/subscriptions/") or target.split("/")[2] not in batch:
                 continue

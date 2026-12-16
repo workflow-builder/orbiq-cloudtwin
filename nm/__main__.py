@@ -166,7 +166,8 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
     kind = {"azure":"Resource group members","aws":"Stack resources","gcp":"Compute instance"}[provider]
     if provider=="azure":
         review,links=[],[]
-        assessment.collect(providers,account,{account:account},rows,review,False,progress,deep,{},links,group=scope)
+        with providers.azure_session(account, progress) as client:
+            assessment.collect(providers,client,{account:account},rows,review,False,progress,deep,{},links,group=scope)
         return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label,
                     connections=links,review=review,collection=dict(version="2026-12-15.2",detailed=bool(deep)))
     review = policies.review(rows) if provider=="gcp" else policies.stack(providers,account,scope,profile,rows) if deep else None

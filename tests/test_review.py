@@ -12,6 +12,7 @@ from nm import __main__ as cli
 from nm import providers, reports
 
 
+@patch.dict("os.environ", {"ORBIQ_AZURE_TRANSPORT": "cli"})
 class Review(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

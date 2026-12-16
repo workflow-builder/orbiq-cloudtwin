@@ -129,7 +129,8 @@ def apply(result, index, owners, review):
         review.append(dict(table="Coverage",name=clean(area),count=count))
 
 
-def collect(api, sid, subscriptions, rows, review, hierarchy, progress, deep, directory, links, group=None):
+def collect(api, client, subscriptions, rows, review, hierarchy, progress, deep, directory, links, group=None):
+    sid = client.sid
     index={r["id"].lower():r for r in rows}
     if group and any(not key.startswith(f"/subscriptions/{sid.lower()}/resourcegroups/{group.lower()}/") for key in index if "/providers/" in key):
         raise api.ReadError("Unexpected resource group in inventory.")
@@ -155,7 +156,7 @@ def collect(api, sid, subscriptions, rows, review, hierarchy, progress, deep, di
         for offset in range(0,len(selected),500):
             batch=selected[offset:offset+500]
             try:
-                for r in api.graph_rows(sid,query,batch,top):
+                for r in api.graph_rows(client,query,batch,top):
                     rid=str(r["id"]).lower()
                     sub=r["subscriptionId"].lower()
                     if sub not in batch or not rid.startswith("/subscriptions/"+sub+"/"):
@@ -192,7 +193,7 @@ def collect(api, sid, subscriptions, rows, review, hierarchy, progress, deep, di
                     x in (".","..","") or "\\" in x for x in parts[1:]):
                     raise ValueError("Unexpected resource path")
                 url=quote(base,safe="/-._~")+"?"+query
-                body=api.run("azure",["rest","--method","get","--subscription",parts[2],"--url",url,"-o","json"])
+                body=client.get(url,parts[2])
                 if body.get("nextLink"):
                     raise ValueError("Incomplete policy data")
                 return 200,body

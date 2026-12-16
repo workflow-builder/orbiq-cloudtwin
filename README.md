@@ -51,6 +51,8 @@ For an Azure tenant, **Live preview** shows the directory first and adds searcha
 
 The first snapshot opens automatically. If you already have one open, choose **Open snapshot** when the new one is ready. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. After stopping CloudTwin, restart the same command to reopen saved snapshots. Failed reads leave history unchanged.
 
+Azure Resource Graph reuses an HTTPS connection across pages. CloudTwin gets an ARM token from the signed-in Azure CLI and refreshes it in memory during the read. It never saves or publishes that token. Custom clouds, HTTPS proxies and custom CLI certificate bundles use `az rest`. To force this mode, set `ORBIQ_AZURE_TRANSPORT=cli` before launch.
+
 Azure reads remove repeated Resource Graph IDs before counting resources and report the total in **Coverage**. If a resource changes between pages, CloudTwin keeps the first version and flags the conflict. Large maps open in expandable ranges. Choose **Load older sources** to bring earlier snapshots into memory.
 
 Local Azure inventory supports up to 250,000 records including the directory and subnets. Large snapshots publish in batches and open as a single map in ORBIQ.
@@ -147,6 +149,10 @@ For custom links, run `python3 orbiq-cloudtwin.pyz connections SNAPSHOT_ID links
 ```json
 [{"source":"consumer-id","target":"provider-id","kind":"dependency"}]
 ```
+
+## Test a large Azure read
+
+From the repository root on macOS or Linux with OpenSSL 3, run `python3 tests/benchmark_azure.py`. It compares CLI and HTTPS reads of 248,000 fictional resources across 620 subscriptions on localhost, including the SQLite save. Add `--paced` to test HTTPS with a simulated quota of 15 requests per five seconds. Neither test uses your Azure account.
 
 ## Publish to ORBIQ
 

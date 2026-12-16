@@ -1,17 +1,17 @@
-"""Scoped configuration inventory. Only provider CLIs handle cloud credentials."""
+"""Scoped configuration inventory. Provider CLIs supply local authentication."""
 import hashlib
 import json
 import time
 import sys
 if __package__:
-    from . import assessment, policies, networks as placement
+    from . import assessment, azure_http, policies, networks as placement
 else:
-    import assessment, policies, networks as placement
+    import assessment, azure_http, policies, networks as placement
 import re
 import shutil
 import subprocess
 import tempfile
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
 MAX_RECORDS = 250_000
@@ -342,7 +342,11 @@ def azure_basic_inventory(subscription):
     return sid, rows
 
 
-def graph_rows(sid, query, subscriptions=None, top=1000):
+def azure_session(sid, progress=None):
+    return azure_http.Session(sys.modules[__name__], sid, progress)
+
+
+def graph_rows(client, query, subscriptions=None, top=1000):
     options = {"resultFormat":"objectArray","$top":top}
     tokens = set()
     count = 0
@@ -350,15 +354,10 @@ def graph_rows(sid, query, subscriptions=None, top=1000):
         request = {"query":query, "options":options}
         if subscriptions is not None:
             request["subscriptions"] = subscriptions
-        # az rest resolves the relative path against the CLI's configured cloud.
+        # CLI compatibility mode reports throttling via stderr. HTTPS handles it directly.
         for delay in (2, 5, 15, None):
             try:
-                page = run("azure", [
-                    "rest", "--method", "post", "--url",
-                    "/providers/Microsoft.ResourceGraph/resources?api-version=2024-04-01",
-                    "--headers", "Content-Type=application/json",
-                    "--subscription", sid, "--body", json.dumps(request), "-o", "json",
-                ])
+                page = client.graph(request)
                 break
             except TransientGraphError:
                 if delay is None:
@@ -390,7 +389,12 @@ def azure_inventory(subscription, deep=False, progress=print, preview=None):
     return azure_resources(sid, {sid.lower():account["name"]}, deep=deep, progress=progress, preview=preview)
 
 
-def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=False, directory=None, preview=None):
+def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=False, directory=None, preview=None, client=None):
+    with nullcontext(client) if client else azure_session(sid, progress) as session:
+        return _resources(session, subscriptions, hierarchy, progress, deep, directory, preview)
+
+
+def _resources(client, subscriptions, hierarchy, progress, deep, directory, preview):
     rows, fingerprints = [], {}
     duplicates = conflicts = streamed = 0
     networks, peers, policies = {}, set(), {}
@@ -406,7 +410,7 @@ def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=Fal
             scope = "1 subscription" if len(subscription_ids)==1 else f"subscriptions {start+1}–{start+len(batch)} of {len(subscription_ids)}"
             progress(f"Resource Graph · {scope} · {len(rows):,} records")
         allowed = set(batch)
-        for item in graph_rows(sid, query, batch):
+        for item in graph_rows(client, query, batch):
             row = {k: item.get(k) or "Unreported" for k in ("id", "name", "type", "region", "state")}
             parts = str(row["id"]).lower().split("/")
             if len(parts)<4 or parts[:2]!=["","subscriptions"] or parts[2] not in allowed:
@@ -469,7 +473,7 @@ def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=Fal
     review = [dict(table="Access policies", name=kind, policy=label, count=count,
                    **({"owner":owner} if hierarchy else {}))
               for (owner,kind,label),count in sorted(policies.items())]
-    assessment.collect(sys.modules[__name__],sid,subscriptions,rows,review,hierarchy,progress or print,deep,directory or {},links)
+    assessment.collect(sys.modules[__name__],client,subscriptions,rows,review,hierarchy,progress or print,deep,directory or {},links)
     if duplicates:
         review.append(dict(table="Coverage",name="Repeated Resource Graph rows removed",count=duplicates))
     if conflicts:
@@ -478,4 +482,4 @@ def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=Fal
         for entry in review:
             if entry["table"]=="Coverage" and entry["name"]=="Azure configuration review":
                 entry["category"]="Partial"
-    return sid.lower(), rows, links, review
+    return client.sid.lower(), rows, links, review

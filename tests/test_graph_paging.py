@@ -14,6 +14,7 @@ def resource(n):
                 type="Example/service",publicPolicy="Enabled")
 
 
+@patch.dict("os.environ", {"ORBIQ_AZURE_TRANSPORT": "cli"})
 class GraphPaging(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

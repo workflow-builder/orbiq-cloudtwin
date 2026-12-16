@@ -14,6 +14,7 @@ def service(kind, name, **net):
                 type=kind, location="test", net=net)
 
 
+@patch.dict("os.environ", {"ORBIQ_AZURE_TRANSPORT": "cli"})
 class AssessmentTests(unittest.TestCase):
     def test_catalog(self):
         self.assertEqual(len(queries.PAAS_TYPES), 39)

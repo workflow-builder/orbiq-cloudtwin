@@ -7,6 +7,7 @@ from unittest.mock import patch
 from nm import __main__ as cli, providers, organization
 
 
+@patch.dict("os.environ", {"ORBIQ_AZURE_TRANSPORT": "cli"})
 class Organization(unittest.TestCase):
     def setUp(self):
         folder=tempfile.TemporaryDirectory()
