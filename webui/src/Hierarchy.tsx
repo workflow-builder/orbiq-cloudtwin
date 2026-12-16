@@ -1,5 +1,12 @@
 import React, { useMemo, useState, useEffect, useRef } from "react";
-import Diagram, { type CanvasAPI } from "./diagram/Diagram";
+import Diagram, {
+  type CanvasAPI,
+  EC,
+  DASH,
+  ENV,
+  SEVC,
+  ARROW,
+} from "./diagram/Diagram";
 import "@xyflow/react/dist/style.css";
 import "./diagram/diagram.css";
 import { topology, type Overlay, type Item } from "./topology";
@@ -37,7 +44,7 @@ export function Hierarchy({
   reset: () => void;
 }) {
   const [api, ready] = useState<CanvasAPI>(),
-    [legend, toggle] = useState(false),
+    [legend, toggle] = useState(initialLegend),
     [error, warn] = useState("");
   const next = useRef<{ keep?: string; fitChanges?: boolean }>({});
   const large = rows.length > 350;
@@ -114,6 +121,11 @@ export function Hierarchy({
       return () => clearTimeout(timer);
     }
   }, [focus, api, folded, base]);
+  const priorLegend = useRef(legend);
+  useEffect(() => {
+    if (priorLegend.current !== legend) api?.fit();
+    priorLegend.current = legend;
+  }, [legend, api]);
   async function save(format: string) {
     if (!api) return;
     if (data.nodes.length > 350) {
@@ -198,7 +210,7 @@ export function Hierarchy({
           </button>
         ))}
       </div>
-      <div id="cy">
+      <div id="cy" className={legend ? "ct-with-legend" : undefined}>
         {rows.length ? (
           <Diagram
             onReady={ready}
@@ -217,26 +229,177 @@ export function Hierarchy({
           <p>No matching records. Change the scope or check Coverage.</p>
         )}
       </div>
-      <button className="ct-key" onClick={() => toggle(!legend)}>
-        Legend {legend ? "−" : "+"}
-      </button>
-      {legend && (
-        <div className="ct-legend">
-          Scope totals summarize records. They do not establish reachability.
-          <br />
-          PE · cross-subscription endpoint · GW · gateway
-          <br />
-          Hover Egress for the recorded classifications.
-          <br />
-          Gray · group membership
-          <br />
-          Violet · recorded links
-          <br />
-          Green · added · dashed gray · removed
-          <br />Δ · changed since comparison
-        </div>
-      )}
+      <Legend open={legend} change={toggle} />
       {error && <span role="alert">{error}</span>}
     </>
+  );
+}
+
+const legendPreference = "orbiq-cloudtwin-legend-hidden";
+function initialLegend() {
+  try {
+    return localStorage.getItem(legendPreference) !== "1";
+  } catch {
+    return true;
+  }
+}
+
+function Legend({
+  open,
+  change,
+}: {
+  open: boolean;
+  change: (value: boolean) => void;
+}) {
+  function swatch(text: string, style: React.CSSProperties) {
+    return (
+      <div className="li">
+        <i className="sw" style={style} aria-hidden />
+        {text}
+      </div>
+    );
+  }
+  function line(
+    kind: string,
+    text: string,
+    dash = DASH[kind],
+    arrow = ARROW.has(kind),
+  ) {
+    const color = EC[kind];
+    return (
+      <div className="li">
+        <svg aria-hidden width="30" height="10" viewBox="0 0 30 10">
+          <line
+            x1="1"
+            y1="5"
+            x2={arrow ? 22 : 29}
+            y2="5"
+            stroke={color}
+            strokeWidth={3}
+            strokeDasharray={dash}
+          />
+          {arrow && <polygon points="21,0 29,5 21,10" fill={color} />}
+        </svg>
+        {text}
+      </div>
+    );
+  }
+  return (
+    <section
+      id="legend"
+      className={open ? "" : "folded"}
+      aria-label="Diagram legend"
+    >
+      <div className="lhead">
+        <b>Legend</b>
+        <button
+          id="legendBtn"
+          type="button"
+          aria-controls="legendBody"
+          aria-expanded={open}
+          onClick={() => {
+            change(!open);
+            try {
+              localStorage.setItem(legendPreference, open ? "1" : "");
+            } catch {
+              /* Storage may be disabled. */
+            }
+          }}
+        >
+          {open ? "Hide" : "Show"}
+        </button>
+      </div>
+      <div id="legendBody" hidden={!open} tabIndex={open ? 0 : -1}>
+        <div className="lsec">Boxes</div>
+        {swatch("Internet", { background: "#b91c1c", borderRadius: 8 })}
+        {swatch("On-prem / gateways", { background: "#334155" })}
+        {swatch("Hub / connection source", { background: "#4338aa" })}
+        {swatch("Hub, referenced only", {
+          background:
+            "repeating-linear-gradient(135deg,#2b4a80,#2b4a80 4px,#335590 4px,#335590 8px)",
+          border: "1.5px dashed #a5b4fc",
+        })}
+        {swatch("NVA / firewall", {
+          background: "#ecfdf5",
+          borderColor: EC.egress,
+        })}
+        {swatch("Spoke group", { borderLeft: "7px solid #4338aa" })}
+        {swatch("Environment", { borderLeft: "7px solid " + ENV.pprd })}
+        {swatch("Application group", {
+          borderLeft: "7px solid #5946df",
+          background: "#f8fafc",
+        })}
+        {swatch("Subscription", {})}
+        {swatch("VNet / resource", { background: "#f1f5f9" })}
+        {swatch("Exposed service type", {
+          background: "#fff7f7",
+          borderLeft: "5px solid " + EC.public,
+        })}
+        {swatch("Outside scope / unreadable", {
+          borderStyle: "dashed",
+          background: "#fafafa",
+        })}
+        <div className="lsec">Environment</div>
+        <div className="envgrid">
+          {Object.entries(ENV).map(([name, color]) => (
+            <span key={name}>
+              <i style={{ background: color }} />
+              {name}
+            </span>
+          ))}
+        </div>
+        <div className="lsec">Worst finding (border / badge)</div>
+        <div className="sevs">
+          {Object.entries(SEVC).map(([name, color]) => (
+            <span
+              key={name}
+              style={{
+                background: color,
+                color: name === "Medium" ? "#312103" : "white",
+              }}
+            >
+              {name}
+            </span>
+          ))}
+        </div>
+        <div className="lsec">Badges</div>
+        <div className="li">
+          <span className="nm-flag">⚠ n exposed</span>Internet-facing items
+        </div>
+        <div className="li">
+          <span className="nm-flag bypass">⇄ n bypass</span>Spoke peerings
+        </div>
+        <div className="li">
+          <span className="nm-flag pe">⋯ n PE</span>Cross-subscription endpoints
+        </div>
+        <div className="li">
+          <span className="nm-flag gateway">n GW</span>Gateway records
+        </div>
+        <div className="li">
+          <span className="nm-flag egress">Egress</span>Hover for
+          classifications
+        </div>
+        <div className="li">
+          <span className="nm-flag delta">Δ n</span>Changed since comparison
+        </div>
+        <div className="lsec">Lines</div>
+        {line("peering", "Peering / declared link")}
+        {line("contains", "Group membership")}
+        {line("added", "Added since comparison")}
+        {line("removed", "Removed since comparison")}
+        {line("public", "Internet exposure")}
+        {line("bypass", "Hub bypass peering")}
+        {line("bypass", "Broken peering", "8 5")}
+        {line("crossTenant", "Cross-tenant", "8 5")}
+        {line("pe", "Cross-subscription endpoints")}
+        {line("egress", "Egress via NVA")}
+        {line("direct", "Direct internet egress")}
+        {line("onprem", "On-prem link")}
+        <p>
+          Reference symbols may be absent from this snapshot. Scope totals do
+          not establish connectivity.
+        </p>
+      </div>
+    </section>
   );
 }

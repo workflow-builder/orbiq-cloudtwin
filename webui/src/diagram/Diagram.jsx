@@ -8,7 +8,7 @@ import { toPng, toSvg } from "html-to-image";
 import { nodeTypes, Cb, ENV, SEVC } from "./nodes.jsx";
 import { layoutLR, assignCols, colOfNode, sizeOf, COLX, COLNAMES } from "./layout.js";
 
-const EC = { peering: "#6556d9", bypass: "#dc2626", public: "#ef4444", pe: "#0891b2", egress: "#0f766e", direct: "#ea580c",
+const EC = { crossTenant:"#7c3aed", peering: "#6556d9", bypass: "#dc2626", public: "#ef4444", pe: "#0891b2", egress: "#0f766e", direct: "#ea580c",
   nvalink: "#0f766e", onprem: "#475569", removed: "#9ca3af", added: "#16a34a", contains: "#64748b" };
 const DASH = { pe: "2 5", egress: "7 5", direct: "7 5", removed: "6 5", nvalink: "2 4" };
 const ARROW = new Set(["public", "egress", "direct"]);
@@ -36,7 +36,7 @@ export function convert(g) {
     const kind = d.kind;
     let color = EC[kind] || "#94a3b8";
     if (kind === "public" && d.rating) color = SEVC[d.rating] || color;
-    if (flag(e.classes, "xt")) color = "#7c3aed";
+    if (flag(e.classes, "xt")) color = EC.crossTenant;
     if (flag(e.classes, "bad")) color = "#dc2626";
     const faded = flag(e.classes, "faded");
     const width = kind === "contains" ? 1.6 : kind === "public" || kind === "direct" ? 1.4 :
@@ -209,7 +209,7 @@ function Inner({ opts, onReady }) {
     const el = document.querySelector(".nm-flow");
     const W = Math.max(400, (el ? el.clientWidth : 1200) - 90), H = Math.max(200, (el ? el.clientHeight : 600) - 90);
     const zFit = Math.min(W / b.width, H / b.height);
-    const z = zFit >= 0.6 ? Math.min(zFit, 1) : Math.max(0.55, Math.min(0.9, W / b.width));
+    const z = zFit >= 0.6 ? Math.min(zFit, 1) : Math.max(0.3, Math.min(0.9, W / b.width));
     rf.setViewport({ x: 24 - b.x * z, y: 70 - b.y * z, zoom: z }, { duration: 250 });
   }, [rf]);
 
@@ -330,3 +330,5 @@ export default function Diagram({ opts, onReady }) {
     </Cb.Provider>
   );
 }
+
+export { EC, DASH, ARROW, ENV, SEVC };

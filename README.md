@@ -51,6 +51,7 @@ Select the cloud, check the scope and choose **Allow read-only access**. Check *
 
 - **Scope** switches cloud sources, filters records and saves views. Try `/prod|test/` to match names.
 - **Diagram** expands groups. Click a box or line to see its records below. Right-click a group to explore recorded neighbours. Drag the divider to resize the table.
+- **Legend** shows the diagram symbols on the right. Hide or show it to resize the map. The browser remembers your choice for this site.
 - **Compare with** selects an earlier snapshot. **Drift** lists changes. **Open changes** focuses the diagram.
 - **Layers** shows recorded Internet exposure totals, egress classifications, cross-subscription private endpoints and gateways. Click a count for its table. A dash means no matching evidence in scope.
 - **Investigate** finds resources and App Services by name. Review log coverage, choose **Show on map**, then **Clear investigation** to restore the view.

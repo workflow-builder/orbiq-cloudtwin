@@ -68,6 +68,35 @@ try {
     await page.locator(".nm-flow .nm-chip").first().waitFor();
   };
   await page.setViewportSize({ width: 1536, height: 938 });
+  const legend = page.locator("#legendBody");
+  await legend.getByText("Boxes", { exact: true }).waitFor();
+  for (const section of [
+    "Environment",
+    "Worst finding (border / badge)",
+    "Badges",
+    "Lines",
+  ]) {
+    assert.equal(
+      await legend.locator(".lsec").getByText(section, { exact: true }).count(),
+      1,
+    );
+  }
+  assert.equal(await legend.locator("svg").count(), 12);
+  const canvasWidth = async () =>
+    (await page.locator("#cy").boundingBox()).width;
+  const beforeLegend = await canvasWidth();
+  await page.locator("#legendBtn").click();
+  await legend.waitFor({ state: "hidden" });
+  assert((await canvasWidth()) > beforeLegend);
+  await page.reload();
+  await page.locator("#legendBtn").filter({ hasText: "Show" }).waitFor();
+  await page.locator("#legendBtn").click();
+  await legend.waitFor();
+  assert.equal(await canvasWidth(), beforeLegend);
+  await legend
+    .getByText("On-prem link", { exact: true })
+    .scrollIntoViewIfNeeded();
+  await legend.evaluate((el) => (el.scrollTop = 0));
   for (const [cloud, file] of [
     ["Microsoft Azure", "azure"],
     ["AWS", "aws"],

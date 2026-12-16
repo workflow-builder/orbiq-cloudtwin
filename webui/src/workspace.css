@@ -432,24 +432,125 @@
 .ct-workspace #cy > p {
   padding: 20px;
 }
-.ct-workspace .ct-key,
+.ct-workspace #graphPane {
+  container-type: inline-size;
+}
+.ct-workspace #cy.ct-with-legend {
+  margin-right: 240px;
+}
 .ct-workspace .ct-restore,
-.ct-workspace .ct-legend {
+.ct-workspace #legend {
   position: absolute;
-  right: 8px;
-  top: 48px;
+  top: 46px;
+  right: 6px;
   z-index: 6;
   font-size: 11px;
 }
 .ct-workspace .ct-restore {
-  right: 90px;
+  right: 116px;
 }
-.ct-workspace .ct-legend {
-  top: 76px;
-  background: white;
-  padding: 8px;
+.ct-workspace #cy.ct-with-legend ~ .ct-restore {
+  right: 248px;
+}
+.ct-workspace #legend {
+  display: flex;
+  flex-direction: column;
+  width: 228px;
+  max-height: calc(100% - 58px);
+  background: rgba(255, 255, 255, 0.98);
+  padding: 6px 10px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
+  box-shadow: 0 2px 10px #0001;
+}
+.ct-workspace #legend.folded {
+  width: auto;
+  padding: 4px 8px;
+}
+.ct-workspace #legend .lhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--navy);
+}
+.ct-workspace #legendBtn {
+  font-size: 11px;
+  padding: 0 8px;
+}
+.ct-workspace #legendBody {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ct-workspace #legendBody[hidden] {
+  display: none;
+}
+.ct-workspace #legendBody .lsec {
+  font-weight: 700;
+  color: var(--navy);
+  margin: 7px 0 4px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.ct-workspace #legendBody .li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0;
+  line-height: 1.25;
+}
+.ct-workspace #legendBody .sw {
+  width: 26px;
+  height: 13px;
+  border-radius: 4px;
+  border: 1.5px solid #cbd5e1;
+  background: white;
+}
+.ct-workspace #legendBody .li > * {
+  flex: none;
+}
+.ct-workspace #legendBody .envgrid {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 3px 5px;
+  font-size: 10px;
+}
+.ct-workspace #legendBody .envgrid i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+}
+.ct-workspace #legendBody .sevs {
+  display: flex;
+  gap: 3px;
+}
+.ct-workspace #legendBody .sevs span {
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+.ct-workspace #legendBody p {
+  margin-top: 8px;
+  color: var(--muted);
+}
+@container (max-width:650px) {
+  .ct-workspace #cy.ct-with-legend {
+    margin-right: 0;
+  }
+  .ct-workspace #legend {
+    max-width: calc(100% - 12px);
+  }
+  .ct-workspace #cy.ct-with-legend ~ .ct-restore {
+    left: 5px;
+    right: auto;
+    top: auto;
+    bottom: 5px;
+  }
 }
 .ct-workspace #splitter {
   flex: none;
@@ -671,19 +772,21 @@
   max-width: 100%;
 }
 .ct-workspace .ct-layer {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:4px;
-  font-size:12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
 }
 .ct-workspace .ct-layer button,
 .ct-workspace #side .muted button {
-  border:0;
-  padding:1px 3px;
-  font-size:11px;
-  color:var(--accent);
-  background:transparent;
-  text-decoration:underline;
+  border: 0;
+  padding: 1px 3px;
+  font-size: 11px;
+  color: var(--accent);
+  background: transparent;
+  text-decoration: underline;
 }
-.ct-workspace #side form.row input { min-width:0; }
+.ct-workspace #side form.row input {
+  min-width: 0;
+}
