@@ -1,55 +1,59 @@
 import React from "react";
-import type { Resource, View } from "./model";
+import {
+  branchId,
+  hierarchyLabels,
+  isDirectory,
+  type Resource,
+  type View,
+  type Snapshot,
+} from "./model";
 
 type Branch = {
   children: Map<string, Branch>;
-  paths: Set<string>;
-  names: Set<string>;
+  ids: Set<string>;
+  leaves: Map<string, string>;
 };
 const branch = (): Branch => ({
   children: new Map(),
-  paths: new Set(),
-  names: new Set(),
+  ids: new Set(),
+  leaves: new Map(),
 });
 
-// A parent checkbox applies to its descendants. Use full paths for exact
-// matching so similarly named branches stay independent.
 export function ScopeTree({
   resources,
+  provider,
   view,
   update,
 }: {
   resources: Resource[];
+  provider: Snapshot["provider"];
   view: View;
   update: (v: View) => void;
 }) {
   const tree = React.useMemo(() => {
-    const tree = branch();
-    for (const row of resources) {
-      if (!row.management) continue;
-      let node = tree;
-      for (const segment of row.management.split(" / ")) {
-        let child = node.children.get(segment);
-        if (!child) {
-          child = branch();
-          node.children.set(segment, child);
-        }
-        node = child;
-        node.paths.add(row.management);
+    const root = branch();
+    for (const r of resources) {
+      if (!r.management && !r.subscription) continue;
+      const id = branchId(r);
+      let parent = root;
+      for (const part of (r.management || "Unassigned")
+        .split(" / ")
+        .slice(0, 32)) {
+        if (!parent.children.has(part)) parent.children.set(part, branch());
+        parent = parent.children.get(part)!;
+        parent.ids.add(id);
       }
-      if (row.subscription) node.names.add(row.subscription);
+      if (!isDirectory(r) && r.subscription)
+        parent.leaves.set(id, r.subscription);
     }
-    return tree;
+    return root;
   }, [resources]);
-  if (!tree.children.size) return null;
-  function checkbox(
-    label: string,
-    key: "management" | "subscription",
-    items: string[],
-  ) {
-    const values = view.filters[key] ?? [];
-    const count = items.filter((v) => values.includes(v)).length;
-    const all = count === items.length;
+  const selected = new Set(view.branches);
+  if (!resources.some((r) => r.management)) return null;
+  function checkbox(label: string, ids: Set<string>) {
+    let count = 0;
+    for (const id of ids) if (selected.has(id)) count++;
+    const all = count === ids.size;
     return (
       <label>
         <input
@@ -59,15 +63,11 @@ export function ScopeTree({
             if (el) el.indeterminate = count > 0 && !all;
           }}
           onChange={() => {
-            const next = new Set(values);
-            for (const id of items) {
+            const next = new Set(selected);
+            for (const id of ids)
               if (all) next.delete(id);
               else next.add(id);
-            }
-            update({
-              ...view,
-              filters: { ...view.filters, [key]: Array.from(next) },
-            });
+            update({ ...view, branches: Array.from(next) });
           }}
         />
         {label}
@@ -78,32 +78,30 @@ export function ScopeTree({
     return (
       <ul>
         {Array.from(node.children, ([segment, child]) => (
-          <li key={segment}>
+          <li key={"group-" + segment}>
             <details open>
-              <summary>
-                {checkbox(segment, "management", [...child.paths])}
-              </summary>
+              <summary>{checkbox(segment, child.ids)}</summary>
               {render(child)}
             </details>
           </li>
         ))}
-        {Array.from(node.names, (name) => (
-          <li key={"sub-" + name}>{checkbox(name, "subscription", [name])}</li>
+        {Array.from(node.leaves, ([key, label]) => (
+          <li key={"leaf-" + key}>{checkbox(label, new Set([key]))}</li>
         ))}
       </ul>
     );
   }
+  const names = hierarchyLabels[provider];
   return (
     <details open className="ct-tree">
       <summary>
-        {resources.some((r) => r.subscription)
-          ? "Management groups and subscriptions"
-          : "Groups"}
+        {names.groups} and {names.leaves.toLowerCase()}
       </summary>
-      <p>
-        Select a parent to include its descendants. An empty selection includes
-        all groups.
-      </p>
+      {selected.size > 0 && (
+        <button onClick={() => update({ ...view, branches: [] })}>
+          Show entire hierarchy
+        </button>
+      )}
       {render(tree)}
     </details>
   );

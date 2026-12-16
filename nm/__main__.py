@@ -23,10 +23,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 if __package__:
+    from . import organization
     from .library import library, edit
     from .providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from .reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
 else:
+    import organization
     from library import library, edit
     from providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
@@ -85,6 +87,19 @@ def save(provider, account, scope, rows, captured=None, missing=None, checks=Non
 def history():
     with closing(db()) as conn:
         return [json.loads(r[0]) for r in conn.execute("SELECT payload FROM snapshots ORDER BY captured DESC,rowid DESC")]
+
+
+def read_organization(provider,account,profile="default",aggregator="",label="",progress=print):
+    if provider=="azure":
+        result=organization.azure(account,progress)
+    elif provider=="aws":
+        result=organization.aws(account,profile,aggregator,progress)
+    elif provider=="gcp":
+        result=organization.gcp(account,progress)
+    else:
+        raise ReadError("Unsupported organization provider.")
+    progress("Saving the organization snapshot to SQLite")
+    return save(provider,label=label,**result)
 
 
 def read_scope(provider, account, scope, profile, label="", subscription_wide=False, basic=False):
@@ -212,6 +227,9 @@ def demo_data():
 
 def console(port=0, browser=True, demo=False):
     operation = threading.Lock()
+    status = {"ok":True,"progress":""}
+    def progress(message):
+        status["progress"]=message
     detected = {} if demo else sessions()
 
     token = secrets.token_urlsafe(32)
@@ -248,7 +266,7 @@ def console(port=0, browser=True, demo=False):
             if not self.authorized():
                 return self.send_error(403)
             if self.path == "/alive":
-                return self.send(b'{"ok":true}')
+                return self.send(payload(status))
             if self.path != "/history":
                 return self.send_error(403)
             with closing(db()) as conn:
@@ -282,7 +300,13 @@ def console(port=0, browser=True, demo=False):
                             detected.update(sessions())
                             return self.send(payload(detected))
                         print("Reading approved metadata via", TOOLS[provider], flush=True)
-                        snap = read_scope(provider,req["account"].strip(),req["scope"].strip(),profile,req.get("label",""),req.get("inventory")=="subscription",req.get("inventory")=="basic")
+                        if req.get("inventory")=="organization":
+                            snap = read_organization(provider,req["account"].strip(),profile,
+                                                     req.get("aggregator","").strip(),req.get("label",""),progress)
+                        else:
+                            snap = read_scope(provider,req["account"].strip(),req["scope"].strip(),profile,
+                                              req.get("label",""),req.get("inventory")=="subscription",
+                                              req.get("inventory")=="basic")
                         print("Saved",len(snap["resources"]),"records to",HOME / "history.sqlite", "·",snap["id"],flush=True)
                         return self.send(payload({"id":snap["id"]}))
                     except ReadError as exc:
@@ -293,6 +317,7 @@ def console(port=0, browser=True, demo=False):
                     except (ValueError, KeyError, AttributeError, TypeError, IndexError, OSError, subprocess.TimeoutExpired):
                         return self.send(b'{"error":"Check CLI sign-in, scope and read permissions. No data was published."}',status=400)
                     finally:
+                        progress("")
                         operation.release()
                 if self.path == "/edit":
                     with closing(db()) as conn, conn:
@@ -372,6 +397,12 @@ def main():
     cleanup.add_argument("--yes",action="store_true")
     for cmd in ("list", "login", "status"):
         commands.add_parser(cmd)
+    org=commands.add_parser("organization",help="Read an Azure tenant, AWS organization or Google Cloud organization")
+    org.add_argument("provider",choices=TOOLS)
+    org.add_argument("account",help="Azure context subscription ID, AWS region or Google organization number")
+    org.add_argument("--profile",default="default")
+    org.add_argument("--aggregator",default="",help="Optional AWS Config aggregator name")
+    org.add_argument("--label",default="")
     collect = commands.add_parser("collect",help="Read a selected Azure subscription through Resource Graph")
     collect.add_argument("subscription")
     collect.add_argument("--label",default="")
@@ -405,6 +436,9 @@ def main():
             kpi(snaps[args.id],snaps[args.compare] if args.compare else None)
     elif args.cmd == "connect":
         sign_in(args.provider, args.profile)
+    elif args.cmd == "organization":
+        snap=read_organization(args.provider,args.account,args.profile,args.aggregator,args.label)
+        print("Saved locally:",snap["id"],len(snap["resources"]),"records")
     elif args.cmd == "collect":
         snap = read_scope("azure",args.subscription,"","default",args.label,True)
         print("Saved locally:",snap["id"],len(snap["resources"]),"resources")

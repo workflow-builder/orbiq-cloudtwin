@@ -10,9 +10,15 @@ import Diagram, {
 import "@xyflow/react/dist/style.css";
 import "./diagram/diagram.css";
 import { topology, type Overlay, type Item } from "./topology";
-import { type Snapshot, type Resource, type View } from "./model";
+import {
+  hierarchyLabels,
+  type Snapshot,
+  type Resource,
+  type View,
+} from "./model";
 
 export function Hierarchy({
+  provider,
   rows,
   group,
   connections,
@@ -28,6 +34,7 @@ export function Hierarchy({
   setChanges,
   reset,
 }: {
+  provider: Snapshot["provider"];
   overlay: Overlay;
   rows: Resource[];
   group: View["group"];
@@ -60,8 +67,9 @@ export function Hierarchy({
         false,
         large,
         overlay,
+        provider,
       ),
-    [rows, group, connections, changed, levels, large, overlay],
+    [rows, group, connections, changed, levels, large, overlay, provider],
   );
   const [folded, fold] = useState(
     () =>
@@ -85,6 +93,7 @@ export function Hierarchy({
             changesOnly,
             false,
             overlay,
+            provider,
           )
         : base,
     [base, folded, changesOnly, large],
@@ -229,7 +238,7 @@ export function Hierarchy({
           <p>No matching records. Change the scope or check Coverage.</p>
         )}
       </div>
-      <Legend open={legend} change={toggle} />
+      <Legend provider={provider} open={legend} change={toggle} />
       {error && <span role="alert">{error}</span>}
     </>
   );
@@ -245,9 +254,11 @@ function initialLegend() {
 }
 
 function Legend({
+  provider,
   open,
   change,
 }: {
+  provider: Snapshot["provider"];
   open: boolean;
   change: (value: boolean) => void;
 }) {
@@ -323,13 +334,15 @@ function Legend({
           background: "#ecfdf5",
           borderColor: EC.egress,
         })}
-        {swatch("Spoke group", { borderLeft: "7px solid #4338aa" })}
+        {swatch(hierarchyLabels[provider].group, {
+          borderLeft: "7px solid #4338aa",
+        })}
         {swatch("Environment", { borderLeft: "7px solid " + ENV.pprd })}
         {swatch("Application group", {
           borderLeft: "7px solid #5946df",
           background: "#f8fafc",
         })}
-        {swatch("Subscription", {})}
+        {swatch(hierarchyLabels[provider].leaf, {})}
         {swatch("VNet / resource", { background: "#f1f5f9" })}
         {swatch("Exposed service type", {
           background: "#fff7f7",

@@ -1,0 +1,258 @@
+"""Read-only organization inventory using the operator's selected CLI session."""
+import hashlib
+import json
+from collections import Counter, deque
+
+if __package__:
+    from . import providers as api
+else:
+    import providers as api
+
+Error = api.ReadError
+
+
+def text(value, default="Unreported"):
+    return " ".join(str(value or default).split())[:256] or default
+
+
+def name(value):
+    return text(value).replace(" / ", " ∕ ")
+
+
+def inventory_record(uid, label, kind, state, region="Global"):
+    return dict(id=uid, name=text(label), type=text(kind), region=text(region), state=text(state))
+
+
+def finish(account, scope, groups, owners, resources, group_type, owner_type,
+           links=None, review=None, resource_title="Resources", notices=()):
+    """Resolve parents before rendering. Keep empty branches and disambiguate sibling names."""
+    if len(groups)+len(owners)+len(resources)>100000 or len(links or [])>100000:
+        raise Error("Organization inventory exceeds 100000 records or links. Choose a smaller scope.")
+    duplicates = Counter((parent,label) for label,parent in groups.values())
+    owner_names = Counter(label for label,_,_ in owners.values())
+    paths = {}
+
+    def path(key, chain=()):
+        if not key:
+            return ""
+        if key in paths:
+            return paths[key]
+        if key in chain or len(chain)>=32:
+            raise Error("Inconsistent organization hierarchy. No snapshot saved.")
+        if key not in groups:
+            return "Parent unavailable · "+key
+        label,parent = groups[key]
+        if duplicates[parent,label]>1:
+            label += " · "+key
+        paths[key] = " / ".join(filter(None,[path(parent,chain+(key,)),label]))
+        return paths[key]
+
+    rows, leaves = [], {}
+    for key,(label,parent) in sorted(groups.items()):
+        r=inventory_record("group:"+key,label,group_type,"Listed")
+        r.update(category=group_type,management=path(key))
+        rows.append(r)
+    for key,(label,parent,state) in sorted(owners.items()):
+        if owner_names[label]>1:
+            label = label[:max(1,253-len(key))]+" · "+key
+        r=inventory_record(key,label,owner_type,state)
+        r.update(category=owner_type,subscription=label,management=path(parent) or "Unassigned")
+        rows.append(r)
+        leaves[key]=r
+    for r in resources:
+        parent=leaves.get(r.get("owner"))
+        if parent:
+            r.update(subscription=parent["subscription"],management=parent["management"])
+        else:
+            r["management"]="Organization resources"
+        rows.append(r)
+    if not rows or len({r["id"] for r in rows})!=len(rows):
+        raise Error("Empty or ambiguous organization inventory. Check your scope and permissions.")
+    if any(len(r["management"])>4096 or len(r["id"])>1024 for r in rows):
+        raise Error("Organization path or resource ID too long. No partial snapshot saved.")
+    checks=[dict(kind=group_type,count=len(groups)),dict(kind=owner_type,count=len(owners))]
+    if resource_title:
+        checks.append(dict(kind=resource_title,count=len(resources)))
+    for kind,reason in notices:
+        checks.append(dict(kind=kind,error=reason))
+    return dict(account=api.check(account),scope=api.check(scope),rows=rows,checks=checks,
+                connections=links,review=review,missing=[k for k,_ in notices])
+
+
+def azure(context, progress=print):
+    """One tenant per snapshot. Filter both directory queries by tenant."""
+    progress("Checking the selected Azure tenant")
+    current=api.run("azure",["account","show","--subscription",api.check(context),
+                              "--query","{id:id,tenant:tenantId}","-o","json"])
+    sid=api.check(current["id"]).lower()
+    tenant=api.check(current["tenant"]).lower()
+    groups, owners, notices, environments = {}, {}, [], {}
+    progress("Reading management groups and subscription ancestry")
+    base=f"ResourceContainers | where tenantId =~ '{tenant}' "
+    query=base+("| where type =~ 'microsoft.management/managementgroups' "
+                "| project id, name, displayName=tostring(properties.displayName), "
+                "parent=tostring(properties.details.parent.name) | order by id asc")
+    try:
+        for g in api.graph_rows(sid,query):
+            key=g["name"].lower()
+            groups[key]=(name(g.get("displayName") or key),(g.get("parent") or "").lower())
+    except Error:
+        groups.clear()
+        notices.append(("Group directory","Only groups in subscription ancestry are available."))
+    query=base+("| where type =~ 'microsoft.resources/subscriptions' "
+                "| project id, subscriptionId, name, tenantId, state=tostring(properties.state), "
+                "environment=coalesce(tostring(tags.Environment),tostring(tags.environment),tostring(tags.env)), "
+                "chain=properties.managementGroupAncestorsChain | order by id asc")
+    def add_subscription(sub):
+        if sub["tenantId"].lower()!=tenant:
+            raise Error("Resource Graph returned another tenant. No data saved.")
+        key=api.check(sub["subscriptionId"]).lower()
+        # Keep only a recognized environment classification, never the tag collection.
+        env=text(sub.get("environment")).lower()
+        environments[key]={"production":"prd","prod":"prd","prd":"prd","preprod":"pprd",
+                           "pprd":"pprd","development":"dev","dev":"dev","sandbox":"sbx",
+                           "sbx":"sbx","test":"test","lab":"lab","staging":"Staging"}.get(env)
+        chain=sub.get("chain") or []
+        if isinstance(chain,str):
+            chain=json.loads(chain)
+        parent=""
+        for item in reversed(chain):
+            group=item["name"].lower()
+            if group in groups:
+                display,prior=groups[group]
+                if prior and parent and parent!=prior:
+                    raise Error("Management groups changed during capture. Retry the read.")
+                groups[group]=(display,prior or parent)
+            else:
+                groups[group]=(name(item.get("displayName") or group),parent)
+            parent=group
+        owners[key]=(name(sub.get("name") or key),parent,text(sub.get("state")))
+    # Compare the tenant query with the selected tenant's enabled CLI accounts.
+    # A broad Resource Graph query may omit subscriptions in large estates.
+    for sub in api.graph_rows(sid,query):
+        add_subscription(sub)
+    cached=api.run("azure",["account","list","--query",
+        "[?state=='Enabled'].{id:id,tenant:tenantId}","-o","json"])
+    expected={api.check(item["id"]).lower() for item in cached
+              if str(item.get("tenant","")).lower()==tenant}
+    missing=sorted(expected-set(owners))
+    for offset in range(0,len(missing),500):
+        batch=missing[offset:offset+500]
+        for sub in api.graph_rows(sid,query,batch):
+            if sub["subscriptionId"].lower() not in batch:
+                raise Error("Unexpected subscription in tenant reconciliation.")
+            add_subscription(sub)
+    unavailable=expected-set(owners)
+    if unavailable:
+        notices.append(("Subscription visibility",f"{len(unavailable)} enabled CLI subscriptions absent from Resource Graph."))
+    if not owners or sid not in owners:
+        raise Error("The selected subscription was absent from tenant inventory. Check your tenant and access.")
+    enabled={key:label for key,(label,_,state) in owners.items()
+             if state.lower() not in ("disabled","deleted","expired")}
+    _,resources,links,review=api.azure_resources(sid,enabled,hierarchy=True,progress=progress)
+    if len(enabled)!=len(owners):
+        notices.append(("Inactive subscriptions",f"{len(owners)-len(enabled)} listed without resource inventory."))
+    result=finish(tenant,"azure-tenant",groups,owners,resources,"Management group","Subscription",
+                  links,review,notices=notices)
+    for row in result["rows"]:
+        env=environments.get(row.get("owner",row["id"]))
+        if env:
+            row["environment"]=env
+    return result
+
+
+def aws(region,profile,aggregator,progress=print):
+    flags=["--profile",api.check(profile),"--region",api.check(region),"--no-cli-pager","--output","json"]
+    def org(action,query,*args):
+        return api.run("aws",["organizations",action,*args,"--query",query,*flags])
+    try:
+        account=api.check(org("describe-organization","Organization.Id"))
+        roots=org("list-roots","Roots[].{id:Id,name:Name}")
+        groups={r["id"]:(name(r["name"]), "") for r in roots}
+        owners={}
+        queue=deque(groups)
+        while queue:
+            parent=queue.popleft()
+            progress(f"Reading AWS Organizations · {len(groups)} groups · {len(owners)} accounts")
+            for unit in org("list-organizational-units-for-parent",
+                            "OrganizationalUnits[].{id:Id,name:Name}","--parent-id",parent):
+                key=unit["id"]
+                if key in groups:
+                    raise Error("Duplicate organizational unit.")
+                groups[key]=(name(unit["name"]),parent)
+                queue.append(key)
+            for a in org("list-accounts-for-parent","Accounts[].{id:Id,name:Name,state:State}",
+                         "--parent-id",parent):
+                if a["id"] in owners:
+                    raise Error("Duplicate account.")
+                owners[a["id"]]=(name(a["name"]),parent,text(a.get("state")))
+    except Error as exc:
+        raise Error("AWS Organizations could not read the directory. Check your profile and Organizations list permissions. "+str(exc)) from None
+    resources=[]
+    scope="aws-organization"
+    if aggregator:
+        progress("Reading AWS Config aggregator inventory")
+        scope="aws-config-"+hashlib.sha256((region+"/"+aggregator).encode()).hexdigest()[:16]
+        data=api.run("aws",["configservice","select-aggregate-resource-config",
+            "--configuration-aggregator-name",api.check(aggregator),
+            "--expression","SELECT accountId, awsRegion, resourceType, resourceId, resourceName",
+            "--query","Results","--max-items","100001",*flags])
+        if len(data)>100000:
+            raise Error("AWS Config returned more than 100000 resources.")
+        for raw in data:
+            item=json.loads(raw)
+            owner=item["accountId"]
+            if owner not in owners:
+                continue
+            uid=json.dumps([owner,item.get("awsRegion"),item["resourceType"],item["resourceId"]])
+            r=inventory_record("config:"+hashlib.sha256(uid.encode()).hexdigest(),
+                item.get("resourceName") or item["resourceId"],item["resourceType"],"Recorded",item.get("awsRegion"))
+            r["owner"]=owner
+            resources.append(r)
+    return finish(account,scope,groups,owners,resources,"Organizational unit","Account",
+                  resource_title="AWS Config records" if aggregator else None)
+
+
+def gcp(org,progress=print):
+    if not org.isascii() or not org.isdigit() or len(org)>32:
+        raise Error("Enter the numeric Google Cloud organization ID.")
+    progress("Reading folders, projects and resources from Cloud Asset Inventory")
+    root="organizations/"+org
+    fields="name,assetType,displayName,project,organization,parentFullResourceName,location,state"
+    try:
+        data=api.run("gcp",["asset","search-all-resources","--scope="+root,"--read-mask="+fields,
+                            "--format=json("+fields+")","--limit=100001","--quiet"])
+    except Error as exc:
+        raise Error("Check the organization ID and Cloud Asset Inventory search access. "+str(exc)) from None
+    if len(data)>100000:
+        raise Error("Google Cloud returned more than 100000 records. Select a project.")
+    groups={root:("Organization "+org,"")}
+    owners,resources={},[]
+    prefix="//cloudresourcemanager.googleapis.com/"
+    for item in data:
+        if item.get("organization") and item["organization"]!=root:
+            raise Error("Cloud Asset Inventory returned another organization.")
+        key=item["name"].removeprefix(prefix)
+        parent=(item.get("parentFullResourceName") or "").removeprefix(prefix)
+        label=name(item.get("displayName") or key.rsplit("/",1)[-1])
+        kind=item["assetType"]
+        if kind=="cloudresourcemanager.googleapis.com/Organization":
+            if key!=root:
+                raise Error("Unexpected organization.")
+            groups[root]=(label,"")
+        elif kind=="cloudresourcemanager.googleapis.com/Folder":
+            groups[key]=(label,parent or root)
+        elif kind=="cloudresourcemanager.googleapis.com/Project":
+            owners[key]=(label,parent or root,text(item.get("state")))
+        else:
+            r=inventory_record(item["name"],label,kind,item.get("state"),item.get("location"))
+            if item.get("project"):
+                r["owner"]=item["project"]
+            resources.append(r)
+    for r in resources:
+        if "owner" in r and r["owner"] not in owners:
+            owners[r["owner"]]=(name(r["owner"]),"","Referenced only")
+    if not data:
+        raise Error("No organization records returned. Verify Cloud Asset Inventory access.")
+    return finish(org,"gcp-organization",groups,owners,resources,"Folder","Project",
+                  resource_title="Cloud Asset Inventory records")

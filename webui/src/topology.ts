@@ -1,4 +1,12 @@
-import { columns, type Resource, type Snapshot, type View } from "./model";
+import {
+  hierarchyLabels,
+  isDirectory,
+  isOwner,
+  columns,
+  type Resource,
+  type Snapshot,
+  type View,
+} from "./model";
 
 export const layerNames = {
   public: "Internet exposure",
@@ -105,6 +113,7 @@ export function topology(
   compact = false,
   outline = false,
   overlay?: Overlay,
+  provider: Snapshot["provider"] = "azure",
 ) {
   const nodes: { data: Box; classes: string }[] = [],
     edges: {
@@ -132,15 +141,27 @@ export function topology(
     if (!parentLinks.has(target)) parentLinks.set(target, new Set());
     parentLinks.get(target)!.add("hub:" + ids.get(source));
   }
+  const hierarchy = hierarchyLabels[provider];
+  const nested = group === "management";
+  const segments = new Map<string, string[]>();
+  let depthCount = 1;
+  if (nested)
+    for (const r of rows) {
+      const path = (r.management || "Unassigned").split(" / ").slice(0, 32);
+      segments.set(r.id, path);
+      depthCount = Math.max(depthCount, path.length);
+    }
   let hasApps = false;
   const headings = [
     "",
     rows.some((r) => r.role?.toLowerCase() === "hub")
       ? "Hubs"
       : "Connection sources",
-    group === "management" ? "Management groups" : columns[group],
+    ...(nested
+      ? Array.from({ length: depthCount }, () => hierarchy.groups)
+      : [group === "subscription" ? hierarchy.leaves : columns[group]]),
     ...(tier ? ["Environments"] : []),
-    ...(subscriptions ? ["Subscriptions"] : []),
+    ...(subscriptions ? [hierarchy.leaves] : []),
     "Resources",
   ];
   function add(data: Box) {
@@ -235,7 +256,7 @@ export function topology(
           : depth === 1 + Number(tier) && subscriptions
             ? "subscription"
             : null;
-    if (field === "subscription" && depth > 0 && !app) {
+    if (field === "subscription" && depth > 0 && !app && provider === "azure") {
       // Only create an application group for distinct subscriptions with a shared numbered stem.
       const rest: Resource[] = [];
       for (const [stem, members] of buckets(rs, appStem)) {
@@ -259,7 +280,7 @@ export function topology(
             members,
             env: members[0].environment,
             is_open: open,
-            column: depth + 2,
+            column: depth + 1 + depthCount,
           });
           link(parent, id, members);
         }
@@ -278,7 +299,7 @@ export function topology(
             label: unchanged.length + " unchanged",
             members: unchanged,
             up: parent,
-            column: depth + 2,
+            column: depth + 1 + depthCount,
           });
           link(parent, id, unchanged);
           for (const r of unchanged) {
@@ -301,7 +322,7 @@ export function topology(
           up: parent,
           members: [r],
           prefixes: r.state,
-          column: depth + 2,
+          column: depth + 1 + depthCount,
         });
         link(parent, id, [r]);
       }
@@ -337,20 +358,70 @@ export function topology(
           count: members.length,
           n_apps: types(members),
           is_open: open,
-          column: depth + 2,
+          column: depth + 1 + depthCount,
         });
         if (parent) link(parent, id, members);
       }
-      walk(members, depth + 1, id, [...parents, id], visible && open);
+      const childRows =
+        field === "subscription" && nested
+          ? members.filter((r) => !isOwner(r))
+          : members;
+      if (childRows !== members)
+        for (const r of members) if (isOwner(r)) paths.set(r.id, parents);
+      walk(childRows, depth + 1, id, [...parents, id], visible && open);
     }
   }
-  walk(
-    rows.filter((r) => !hubs.has(r.id) || incoming.has(r.id)),
-    0,
-    "",
-    [],
-    true,
+  function groups(
+    rs: Resource[],
+    depth: number,
+    parent: string,
+    parents: string[],
+    visible: boolean,
+  ) {
+    for (const [label, members] of buckets(
+      rs,
+      (r) => segments.get(r.id)![depth],
+    )) {
+      const id = "g" + serial++;
+      const childPath = [...parents, id];
+      const children: Resource[] = [],
+        direct: Resource[] = [];
+      for (const r of members) {
+        if (visible) {
+          roots.set(r.id, id);
+          boxes.set(r.id, id);
+        }
+        if (segments.get(r.id)!.length > depth + 1) children.push(r);
+        else if (!isDirectory(r)) direct.push(r);
+        else paths.set(r.id, parents);
+      }
+      const open = !folded.has(id);
+      branches.push(id);
+      if (visible) {
+        add({
+          id,
+          kind: "cluster",
+          label,
+          up: parent,
+          members,
+          is_open: open,
+          column: depth + 2,
+          count: members.length,
+          unit: "records",
+          n_apps: types(members),
+        });
+        if (parent) link(parent, id, members);
+      }
+      if (children.length)
+        groups(children, depth + 1, id, childPath, visible && open);
+      if (direct.length) walk(direct, 1, id, childPath, visible && open);
+    }
+  }
+  const visibleRows = rows.filter(
+    (r) => nested || !hubs.has(r.id) || incoming.has(r.id),
   );
+  if (nested) groups(visibleRows, 0, "", [], true);
+  else walk(visibleRows, 0, "", [], true);
   // Bundle connections at the group boundary. The Selection table retains the exact endpoints.
   const bundles = new Map<string, Link[]>();
   for (const l of links) {

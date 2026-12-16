@@ -73,8 +73,8 @@ function ColumnHeads({ nodes, headings }) {
   }, [nodes]);
   return (
     <ViewportPortal>
-      {COLNAMES.map((t, i) => cols.used.has(i) && (
-        <div key={i} className="nm-colhead" style={{ transform: `translate(${COLX[i]}px, ${cols.minY - 46}px)` }}>{headings?.[i] || t}</div>
+      {(headings || COLNAMES).map((t, i) => cols.used.has(i) && (
+        <div key={i} className="nm-colhead" style={{ transform: `translate(${COLX[i]}px, ${cols.minY - 46}px)` }}>{t || COLNAMES[i]}</div>
       ))}
     </ViewportPortal>
   );

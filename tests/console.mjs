@@ -103,7 +103,12 @@ try {
     ["Google Cloud", "gcp"],
   ]) {
     await choose(cloud);
-    await page.locator(".react-flow__edge").first().waitFor();
+    // A horizontal relationship has a zero-height SVG bounding box.
+    await page.waitForFunction(() =>
+      Array.from(document.querySelectorAll(".react-flow__edge-path")).some(
+        (path) => path.getTotalLength() > 0,
+      ),
+    );
     const settings = page.getByText("Connection settings", { exact: true });
     await settings.click();
     await page

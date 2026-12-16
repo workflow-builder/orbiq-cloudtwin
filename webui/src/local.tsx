@@ -33,7 +33,7 @@ type Session = {
   account?: string;
   scope?: string;
   profiles?: string[];
-  subscriptions?: { id: string; name: string }[];
+  subscriptions?: { id: string; name: string; tenant?: string }[];
 };
 type Providers = Record<Provider, Session>;
 type Data = {
@@ -123,11 +123,13 @@ const coverage = {
   aws: "Resources in this stack",
 };
 function Start({
+  progress,
   data,
   open,
   prior,
   update,
 }: {
+  progress: string;
   data: Data;
   open: (id: string, fresh?: boolean) => void;
   prior?: Snapshot;
@@ -140,10 +142,18 @@ function Start({
       providers.find((k) => data.providers[k].state !== "missing") ??
       "azure",
   );
+  const [org, setOrg] = useState(
+    !!prior &&
+      (["azure-tenant", "gcp-organization", "aws-organization"].includes(
+        prior.scope,
+      ) ||
+        prior.scope.startsWith("aws-config-")),
+  );
   const [mode, setMode] = useState(
     prior?.scope === "azure-resource-list"
       ? "basic"
-      : prior?.provider === "azure" && prior.scope !== "azure-subscription"
+      : prior?.provider === "azure" &&
+          !["azure-subscription", "azure-tenant"].includes(prior.scope)
         ? "group"
         : "subscription",
   );
@@ -152,6 +162,18 @@ function Start({
   const [working, setWorking] = useState(""),
     [error, setError] = useState("");
   const session = data.providers[selected];
+  const tenants = Array.from(
+    new Map(
+      session.subscriptions?.filter((c) => c.tenant).map((c) => [c.tenant, c]),
+    ).values(),
+  );
+  const tenantContext =
+    tenants.find((c) => c.tenant === prior?.account)?.id ??
+    tenants.find(
+      (c) =>
+        c.tenant ===
+        session.subscriptions?.find((a) => a.id === session.account)?.tenant,
+    )?.id;
   async function action(
     kind: "read" | "signin" | "session",
     form?: HTMLFormElement,
@@ -207,6 +229,7 @@ function Start({
                   select(p);
                   setError("");
                   limitVM(false);
+                  setOrg(false);
                 }}
               >
                 <CloudMark provider={p} />
@@ -263,35 +286,103 @@ function Start({
               <>
                 {session.state !== "signin" && (
                   <>
-                    <div className="ct-fields">
-                      <label>
-                        {fields[selected][0]}
-                        {selected === "azure" &&
-                        session.subscriptions?.some(
-                          (c) => c.id === session.account,
-                        ) ? (
-                          <select
-                            aria-label="Subscription ID"
+                    <label className="ct-org-choice">
+                      <input
+                        type="checkbox"
+                        checked={org}
+                        onChange={(e) => {
+                          setOrg(e.target.checked);
+                          setError("");
+                        }}
+                      />
+                      {selected === "azure"
+                        ? "Entire tenant · all readable subscriptions"
+                        : selected === "aws"
+                          ? "AWS Organizations · all accounts"
+                          : "Entire organization · all visible projects"}
+                    </label>
+                    {org && (
+                      <input
+                        type="hidden"
+                        name="inventory"
+                        value="organization"
+                      />
+                    )}
+                    <div className="ct-fields" key={String(org)}>
+                      {org && selected === "gcp" ? (
+                        <label>
+                          Organization ID
+                          <input
                             name="account"
-                            defaultValue={session.account}
-                          >
-                            {session.subscriptions.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name} · {c.id}
+                            required
+                            pattern="[0-9]+"
+                            placeholder="Numeric organization ID"
+                            defaultValue={
+                              prior?.scope === "gcp-organization"
+                                ? prior.account
+                                : ""
+                            }
+                          />
+                        </label>
+                      ) : org && selected === "azure" && tenants.length > 0 ? (
+                        <label>
+                          Azure tenant
+                          <select name="account" defaultValue={tenantContext}>
+                            {tenants.map((c) => (
+                              <option key={c.tenant} value={c.id}>
+                                {c.tenant} ·{" "}
+                                {
+                                  session.subscriptions?.filter(
+                                    (s) => s.tenant === c.tenant,
+                                  ).length
+                                }{" "}
+                                in CLI
                               </option>
                             ))}
                           </select>
-                        ) : (
+                        </label>
+                      ) : (
+                        <label>
+                          {org && selected === "azure"
+                            ? "Subscription for tenant context"
+                            : fields[selected][0]}
+                          {selected === "azure" &&
+                          session.subscriptions?.some(
+                            (c) => c.id === session.account,
+                          ) ? (
+                            <select
+                              aria-label="Subscription ID"
+                              name="account"
+                              defaultValue={session.account}
+                            >
+                              {session.subscriptions.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name} · {c.id}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              required
+                              name="account"
+                              defaultValue={session.account}
+                              maxLength={128}
+                              placeholder={fields[selected][0]}
+                            />
+                          )}
+                        </label>
+                      )}
+                      {org && selected === "aws" && (
+                        <label>
+                          AWS Config aggregator
                           <input
-                            required
-                            name="account"
-                            defaultValue={session.account}
+                            name="aggregator"
+                            placeholder="Optional · directory only if blank"
                             maxLength={128}
-                            placeholder={fields[selected][0]}
                           />
-                        )}
-                      </label>
-                      {selected === "gcp" && (
+                        </label>
+                      )}
+                      {!org && selected === "gcp" && (
                         <label>
                           Inventory
                           <select
@@ -306,7 +397,7 @@ function Start({
                           </select>
                         </label>
                       )}
-                      {selected === "azure" && (
+                      {!org && selected === "azure" && (
                         <label>
                           Inventory
                           <select
@@ -325,7 +416,7 @@ function Start({
                           </select>
                         </label>
                       )}
-                      {selected === "azure" && wide ? (
+                      {org ? null : selected === "azure" && wide ? (
                         <input
                           type="hidden"
                           name="scope"
@@ -363,15 +454,24 @@ function Start({
                     </label>
                     <p className="ct-permission">
                       <ShieldCheck />{" "}
-                      {selected === "azure" && wide
-                        ? mode === "basic"
-                          ? "Basic subscription inventory without peerings or access policies"
-                          : "Subscription inventory, public access policy totals and recorded in-scope VNet peerings via Resource Graph"
-                        : selected === "gcp" && vmOnly
-                          ? "Compute Engine VMs only"
-                          : coverage[selected]}{" "}
+                      {org
+                        ? selected === "azure"
+                          ? "Reads management groups, subscriptions and resources in this tenant via Resource Graph"
+                          : selected === "aws"
+                            ? "Reads roots, organizational units and accounts. Include an aggregator to read its recorded resources in the selected region"
+                            : "Reads folders, projects and supported resources via Cloud Asset Inventory"
+                        : selected === "azure" && wide
+                          ? mode === "basic"
+                            ? "Basic subscription inventory without peerings or access policies"
+                            : "Subscription inventory, public access policy totals and recorded in-scope VNet peerings via Resource Graph"
+                          : selected === "gcp" && vmOnly
+                            ? "Compute Engine VMs only"
+                            : coverage[selected]}{" "}
                       · names, IDs, locations, resource types and status.
                     </p>
+                    {working === "read" && org && progress && (
+                      <p role="status">{progress}</p>
+                    )}
                     <button className="ct-primary" disabled={!!working}>
                       {working === "read"
                         ? "Reading metadata…"
@@ -444,6 +544,7 @@ function Start({
   );
 }
 function Local() {
+  const [progress, setProgress] = useState("");
   const [data, setData] = useState<Data>(),
     [id, setId] = useState(""),
     [prior, keep] = useState<Snapshot>(),
@@ -464,7 +565,9 @@ function Local() {
   useEffect(() => {
     void refresh();
     const timer = setInterval(() => {
-      request("/alive").catch(() => stop(true));
+      request<{ progress?: string }>("/alive")
+        .then((s) => setProgress(s.progress ?? ""))
+        .catch(() => stop(true));
     }, 4000);
     return () => clearInterval(timer);
   }, []);
@@ -492,6 +595,7 @@ function Local() {
   if (!data.demo && !id)
     return (
       <Start
+        progress={progress}
         data={data}
         update={(providers) => setData({ ...data, providers })}
         prior={prior}

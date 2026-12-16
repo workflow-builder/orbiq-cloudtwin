@@ -6,7 +6,7 @@ export const SIZE = {
   hub: [230, 92], cluster: [270, 66], envg: [200, 50], app: [250, 50], sub: [280, 52], vnet: [270, 34], entry: [250, 30],
   internet: [160, 64], onprem: [160, 58], nva: [170, 34], external: [250, 34], siblings: [250, 40], unchanged: [210, 30],
 };
-export const COLX = [0, 290, 610, 950, 1220, 1540, 1900, 2250];
+export const COLX = [0, 290, 610, 950, 1220, 1540, 1900, 2250, ...Array.from({length:36}, (_,i)=>2600+i*350)];
 export const COLNAMES = ["Internet · on-prem", "Hubs", "Spoke groups", "Environments", "Subscriptions · app groups", "Subscriptions · VNets", "VNets · exposed services", "Outside scope · unreadable"];
 const COL = { internet: 0, onprem: 0, hub: 1, nva: 1, cluster: 2, siblings: 2, envg: 3, unchanged: 4, app: 4, sub: 5, vnet: 6, entry: 6 };
 export const colOf = (kind) => COL[kind] ?? 7;

@@ -1,0 +1,167 @@
+import { chromium } from "playwright";
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+import assert from "node:assert/strict";
+
+// No real profiles or cloud endpoints. Exercise the CLI argument boundary and the portable build.
+export async function organizationChecks(file, hosted) {
+  const folder = mkdtempSync(join(tmpdir(), "ct-org-"));
+  const python = execFileSync("which", ["python3"], {
+    encoding: "utf8",
+  }).trim();
+  const fixture = `#!${python}
+import json,sys
+a=sys.argv[1:]
+if a[:2]==["account","show"]:data=dict(id="retail",tenant="tenant",state="Enabled")
+elif a[:2]==["account","list"]:data=[dict(name="Retail",id="retail",tenant="tenant")]
+elif a[0]=="rest":
+ with open(a[a.index("--body")+1][1:]) as f:request=json.load(f)
+ q=request["query"]
+ if "managementgroups" in q:rows=[dict(name="empty",displayName="Empty group",parent="root")]
+ elif "subscriptions" in q:
+  rows=[dict(subscriptionId=k,name=k,tenantId="tenant",state="Enabled",
+   chain=[dict(name=k+"-dept",displayName=k+" team"),dict(name="root",displayName="Tenant Root")]) for k in ("retail","other")]
+ else:
+  assert request["subscriptions"]==["other","retail"]
+  rows=[dict(name=k+" workload",id="/subscriptions/"+k+"/sample",type="Store") for k in request["subscriptions"]]
+ data=dict(data=rows)
+elif a[0]=="auth":data=[dict(status="ACTIVE")]
+elif a[0]=="config":data=dict(core=dict(project="demo"))
+elif a[0]=="asset":
+ assert "--scope=organizations/123" in a
+ data=[dict(assetType="cloudresourcemanager.googleapis.com/"+kind,name="//cloudresourcemanager.googleapis.com/"+key,displayName=label,parentFullResourceName="//cloudresourcemanager.googleapis.com/"+parent) for kind,key,label,parent in [("Folder","folders/1","Shopping","organizations/123"),("Project","projects/2","Orders","folders/1")]]
+ data.append(dict(assetType="Store",name="//demo/store",project="projects/2",displayName="Orders workload"))
+elif a[0]=="configure":print("demo");sys.exit(0)
+elif a[1]=="describe-organization":data="o-test"
+elif a[1]=="list-roots":data=[dict(id="r-1",name="Root")]
+elif a[1]=="list-organizational-units-for-parent":data=[dict(id="ou-2",name="Billing")] if "r-1" in a else []
+elif a[1]=="list-accounts-for-parent":data=[dict(id="123456789012",name="Receipts",state="ACTIVE")] if "ou-2" in a else []
+elif a[0]=="configservice":data=[json.dumps(dict(accountId="123456789012",resourceType="Store",resourceId="ledger"))]
+else:sys.exit(1)
+print(json.dumps(data))
+`;
+  for (const exe of ["az", "gcloud", "aws"])
+    writeFileSync(join(folder, exe), fixture, { mode: 0o700 });
+  const env = { ...process.env, PATH: folder, ORBIQ_CLOUD_HOME: folder };
+  if (hosted) env.ORBIQ_URL = hosted.url;
+  const cli = spawn(python, [file, "--no-browser"], {
+    env,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  let browser;
+  try {
+    let url;
+    for await (const line of createInterface({ input: cli.stdout }))
+      if (line.includes("/#")) {
+        url = new URL(line.split(" ").at(-1));
+        break;
+      }
+    browser = await chromium.launch({
+      channel: process.env.CT_BROWSER || "chrome",
+    });
+    const page = await browser.newPage({
+      viewport: { width: 1500, height: 910 },
+    });
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(url.href);
+    const click = (p, name) =>
+      p.getByRole("button", { name, exact: true }).first().click();
+    for (const [provider, mode, branch, leaf, workload] of [
+      [
+        "Microsoft Azure",
+        /Entire tenant/,
+        "retail team",
+        "retail",
+        "retail workload",
+      ],
+      [
+        "Google Cloud",
+        /Entire organization/,
+        "Shopping",
+        "Orders",
+        "Orders workload",
+      ],
+      ["AWS", /AWS Organizations/, "Billing", "Receipts", "ledger"],
+    ]) {
+      await page
+        .locator(".ct-choices")
+        .getByRole("button", { name: new RegExp(provider) })
+        .click();
+      await page.getByRole("checkbox", { name: mode }).check();
+      if (provider === "Google Cloud")
+        await page.getByLabel("Organization ID").fill("123");
+      if (provider === "AWS") {
+        await page.getByLabel("Region", { exact: true }).fill("us-west-2");
+        await page.getByLabel("AWS Config aggregator").fill("central");
+      }
+      await click(page, "Allow read-only access");
+      const inspect = async (p) => {
+        await p
+          .locator(".nm-cluster")
+          .getByText(branch, { exact: true })
+          .waitFor();
+        await p.locator(".nm-sub").getByText(leaf, { exact: true }).waitFor();
+        await p
+          .locator(".nm-chip")
+          .getByText(workload, { exact: true })
+          .waitFor();
+        if (provider === "Microsoft Azure")
+          await p
+            .locator(".ct-tree")
+            .getByText("Empty group", { exact: true })
+            .waitFor();
+        await p.locator(".ct-tree").getByLabel(branch, { exact: true }).check();
+        await p.getByText(/3 of \d+ records/).waitFor();
+        await p.locator(".ct-tree").getByLabel(leaf, { exact: true }).uncheck();
+        await p.getByText(/1 of \d+ records/).waitFor();
+        await click(p, "Show entire hierarchy");
+        await p
+          .locator(".nm-chip")
+          .getByText(workload, { exact: true })
+          .waitFor();
+        return p.locator("#tablePane tbody tr").allTextContents();
+      };
+      const local = await inspect(page);
+      if (hosted) {
+        const history = await (
+          await fetch(url.origin + "/history", {
+            headers: { "X-CloudTwin": url.hash.slice(1) },
+          })
+        ).json();
+        const latest = history.history[0];
+        await click(page, "Publish to ORBIQ");
+        await page.getByLabel("Single-use code").fill(await hosted.generate());
+        await click(page, "Confirm publish");
+        await page.getByText(/Published\. Refresh/).waitFor();
+        await click(page, "Close");
+        const saved = await (
+          await hosted.request("history?library=1", "alice")
+        ).json();
+        assert.deepEqual(
+          saved.history.find((s) => s.id === latest.id),
+          latest,
+        );
+        await hosted.page.reload();
+        assert.deepEqual(await inspect(hosted.page), local);
+      }
+      console.log(
+        provider,
+        "organization hierarchy and branch selection passed",
+        hosted ? "with publish" : "locally",
+      );
+      await click(page, "Read cloud metadata");
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    cli.kill();
+    await browser?.close();
+  }
+}
+if (import.meta.url === pathToFileURL(process.argv[1]).href)
+  await organizationChecks(process.argv[2] || "dist/orbiq-cloudtwin.pyz");

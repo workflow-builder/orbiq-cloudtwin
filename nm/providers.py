@@ -119,7 +119,7 @@ def session(provider):
             if not data.get("id"):
                 return {"state":"signin"}
             try:
-                choices = local("account","list","--query","[?state=='Enabled'].{name:name,id:id}","-o","json")
+                choices = local("account","list","--query","[?state=='Enabled'].{name:name,id:id,tenant:tenantId}","-o","json")
                 choices = [c for c in choices if isinstance(c,dict) and c.get("id") and c.get("name")]
             except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
                 choices = []
@@ -306,20 +306,14 @@ def azure_basic_inventory(subscription):
     return sid, rows
 
 
-def azure_inventory(subscription):
-    """Read inventory for the single subscription selected by the operator."""
-    account = run("azure", ["account", "show", "--subscription", check(subscription),
-                            "--query", "{id:id,name:name}", "-o", "json"])
-    sid = check(account["id"])
-    rows, ids, tokens = [], set(), set()
-    networks, peers, policies = {}, set(), {}
-    options = {"resultFormat": "objectArray", "$top": 1000}
-    query = ("Resources | project id, name, type, region=location, resourceGroup, "
-             "publicPolicy=tostring(properties.publicNetworkAccess), "
-             "state=tostring(properties.provisioningState), "
-             "skuName=tostring(sku.name), peers=properties.virtualNetworkPeerings | order by id asc")
+def graph_rows(sid, query, subscriptions=None):
+    options = {"resultFormat":"objectArray","$top":1000}
+    tokens = set()
+    count = 0
     while True:
-        request = {"subscriptions": [sid], "query": query, "options": options}
+        request = {"query":query, "options":options}
+        if subscriptions is not None:
+            request["subscriptions"] = subscriptions
         # az rest resolves the relative path against the CLI's configured cloud.
         page = run("azure", ["rest", "--method", "post", "--url",
                              "/providers/Microsoft.ResourceGraph/resources?api-version=2024-04-01",
@@ -327,16 +321,60 @@ def azure_inventory(subscription):
                              "--subscription", sid, "--body", json.dumps(request), "-o", "json"])
         if not isinstance(page.get("data"), list) or page.get("error"):
             raise ReadError("Resource Graph did not return inventory.")
-        for item in page["data"]:
+        count += len(page["data"])
+        if count>100000:
+            raise ReadError("More than 100000 records. Choose a smaller scope.")
+        yield from page["data"]
+        token = page.get("$skipToken")
+        if not token:
+            if str(page.get("resultTruncated")).lower()=="true" or page.get("totalRecords",count)!=count:
+                raise ReadError("Incomplete Resource Graph result. No partial result was saved.")
+            return
+        if not isinstance(token,str) or token in tokens or not page["data"]:
+            raise ReadError("Resource Graph paging stalled.")
+        tokens.add(token)
+        options["$skipToken"] = token
+
+
+def azure_inventory(subscription):
+    """Read inventory for the single subscription selected by the operator."""
+    account = run("azure", ["account", "show", "--subscription", check(subscription),
+                            "--query", "{id:id,name:name}", "-o", "json"])
+    sid = check(account["id"])
+    return azure_resources(sid, {sid.lower():account["name"]})
+
+
+def azure_resources(sid, subscriptions, hierarchy=False, progress=None):
+    rows, ids = [], set()
+    networks, peers, policies = {}, set(), {}
+    query = ("Resources | project id, name, type, region=location, resourceGroup, "
+             "publicPolicy=tostring(properties.publicNetworkAccess), "
+             "state=tostring(properties.provisioningState), "
+             "skuName=tostring(sku.name), peers=properties.virtualNetworkPeerings | order by id asc")
+    subscription_ids = sorted(subscriptions)
+    for start in range(0,len(subscription_ids),500):
+        batch = subscription_ids[start:start+500]
+        if progress:
+            progress(f"Reading subscriptions {start+1}–{start+len(batch)} of {len(subscription_ids)}")
+        allowed = set(batch)
+        for item in graph_rows(sid, query, batch):
             row = {k: item.get(k) or "Unreported" for k in ("id", "name", "type", "region", "state")}
-            row.update(subscription=account["name"], group=item.get("resourceGroup") or "Unreported")
+            if progress and len(rows) and not len(rows)%1000:
+                progress(f"Resource Graph · {len(rows):,} records · batch {start//500+1}")
+            parts = str(row["id"]).lower().split("/")
+            if len(parts)<4 or parts[:2]!=["","subscriptions"] or parts[2] not in allowed:
+                raise ReadError("Unexpected Resource Graph subscription. No partial snapshot saved.")
+            owner = parts[2]
+            row.update(subscription=subscriptions[owner], group=item.get("resourceGroup") or "Unreported")
+            if hierarchy:
+                row["owner"] = owner
             if item.get("skuName"):
                 row["sku"]=item["skuName"]
             if any(not isinstance(v, str) or not v or len(v) > (1024 if k=="id" else 256)
                    or any(ord(c)<32 or ord(c)==127 for c in v) for k,v in row.items()):
                 raise ReadError("Invalid Resource Graph record.")
             rid = row["id"].lower()
-            if not rid.startswith("/subscriptions/"+sid.lower()+"/") or rid in ids:
+            if rid in ids:
                 raise ReadError("Inconsistent Resource Graph result. Retry the read.")
             ids.add(rid)
             resource_type = row["type"].lower()
@@ -345,7 +383,7 @@ def azure_inventory(subscription):
             if policy:
                 label = {"enabled":"Enabled", "disabled":"Disabled",
                          "securedbyperimeter":"Secured by perimeter"}.get(policy, "Other")
-                key = (resource_type, label)
+                key = (owner,resource_type, label)
                 policies[key] = policies.get(key, 0) + 1
             category = AZURE_CATEGORIES.get(resource_type)
             if category:
@@ -355,21 +393,14 @@ def azure_inventory(subscription):
                 for item_peer in item.get("peers") or []:
                     remote = (item_peer.get("properties") or {}).get("remoteVirtualNetwork") or {}
                     other = str(remote.get("id") or "").lower()
-                    if other.startswith("/subscriptions/"+sid.lower()+"/") and other!=rid:
+                    if other and other!=rid:
                         peers.add(tuple(sorted((rid,other))))
             rows.append(row)
             if len(rows)>100000:
                 raise ReadError("Choose a smaller scope. No partial result was saved.")
-        token = page.get("$skipToken")
-        if not token:
-            if str(page.get("resultTruncated")).lower()=="true" or page.get("totalRecords",len(rows))!=len(rows):
-                raise ReadError("Incomplete Resource Graph result. No partial result was saved.")
-            links = [dict(source=networks[a],target=networks[b],kind="peering")
-                     for a,b in sorted(peers) if a in networks and b in networks]
-            review = [dict(table="Access policies", name=kind, policy=label, count=count)
-                      for (kind,label),count in sorted(policies.items())]
-            return sid.lower(), rows, links, review
-        if not isinstance(token,str) or token in tokens or not page["data"]:
-            raise ReadError("Resource Graph paging stalled.")
-        tokens.add(token)
-        options["$skipToken"] = token
+    links = [dict(source=networks[a],target=networks[b],kind="peering")
+             for a,b in sorted(peers) if a in networks and b in networks]
+    review = [dict(table="Access policies", name=kind, policy=label, count=count,
+                   **({"owner":owner} if hierarchy else {}))
+              for (owner,kind,label),count in sorted(policies.items())]
+    return sid.lower(), rows, links, review

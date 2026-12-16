@@ -16,6 +16,9 @@ import { Hierarchy } from "./Hierarchy";
 import { report, download, csv } from "./reports";
 import {
   scopedReview,
+  hierarchyLabels,
+  isOwner,
+  isDirectory,
   candidates,
   investigation,
   reviewFields,
@@ -24,7 +27,7 @@ import {
   isApplication,
   collectionGaps,
   namePattern,
-  columns,
+  providerColumns,
   explain,
   levelsOfSeverity,
   keys,
@@ -59,12 +62,14 @@ type Props = {
   loadMore?: () => void;
 };
 function InventoryTable({
+  columns,
   rows,
   active,
   pick,
   available,
   exportRows,
 }: {
+  columns: ReturnType<typeof providerColumns>;
   rows: Resource[];
   active: string;
   pick: (r: Resource) => void;
@@ -346,6 +351,7 @@ export function Review(props: Props) {
     connect,
     demo,
   } = props;
+  const columns = providerColumns(snap.provider);
   const initial: View = {
     ...emptyView,
     group: snap.resources.some((r) => r.management)
@@ -402,11 +408,18 @@ export function Review(props: Props) {
     [library.labels[s.id], display(s)].filter(Boolean).join(" · ");
   const available = keys.filter((k) => snap.resources.some((r) => !!r[k]));
   const group = available.includes(view.group) ? view.group : "type";
-  const scopeKey = JSON.stringify([view.search, view.filters, view.minimum]);
+  const names = hierarchyLabels[snap.provider];
+  const scopeKey = JSON.stringify([
+    view.search,
+    view.filters,
+    view.minimum,
+    view.branches,
+  ]);
   const key = JSON.stringify([
     snap.id,
     view.search,
     view.filters,
+    view.branches,
     view.minimum,
     layers,
     result?.onMap ? result.title : "",
@@ -515,6 +528,7 @@ export function Review(props: Props) {
   }, [
     view.search,
     JSON.stringify(view.filters),
+    view.branches,
     view.minimum,
     group,
     levels,
@@ -670,7 +684,8 @@ export function Review(props: Props) {
   }, [active, info, rows, index, snap, neighbours, result?.onMap, types]);
   const logs = current.filter((r) => r.category === "Diagnostics");
   const subsets: [string, Resource[]][] = [
-    ["Subscriptions", current.filter((r) => r.category === "Subscription")],
+    [names.groups, current.filter(isDirectory)],
+    [names.leaves, current.filter(isOwner)],
     [
       snap.provider === "azure" ? "VNets" : "Networks",
       current.filter(
@@ -710,9 +725,7 @@ export function Review(props: Props) {
     ["Log coverage", logs],
   ];
   const ownerNames = new Map(
-    snap.resources
-      .filter((r) => r.category === "Subscription")
-      .map((r) => [r.id, r.name]),
+    snap.resources.filter(isOwner).map((r) => [r.id, r.name]),
   );
 
   const auditTabs = [
@@ -920,6 +933,7 @@ export function Review(props: Props) {
               </button>
             </div>
             <ScopeTree
+              provider={snap.provider}
               resources={snap.resources}
               view={view}
               update={setView}
@@ -1111,7 +1125,7 @@ export function Review(props: Props) {
                     checked={levels}
                     onChange={() => setLevels(!levels)}
                   />
-                  Environments & subscriptions
+                  Environments & {names.leaves.toLowerCase()}
                 </label>
               )}
             </details>
@@ -1225,6 +1239,7 @@ export function Review(props: Props) {
             <Hierarchy
               key={key}
               rows={rows}
+              provider={snap.provider}
               group={group}
               connections={shown}
               overlay={overlay}
@@ -1417,6 +1432,7 @@ export function Review(props: Props) {
                       </div>
                     )}
                     <InventoryTable
+                      columns={columns}
                       key={
                         tab === "Investigation"
                           ? result?.title + String(result?.review?.focus.id)
@@ -1640,14 +1656,25 @@ export function Review(props: Props) {
                             ? "Fictional demo data."
                             : {
                                 azure:
-                                  snap.scope === "azure-subscription"
-                                    ? "Subscription inventory from Azure Resource Graph."
-                                    : "Resources in one Azure resource group.",
-                                aws: "Logical resources in one CloudFormation stack.",
+                                  snap.scope === "azure-tenant"
+                                    ? "Tenant inventory from Azure Resource Graph. Inaccessible subscriptions are outside this snapshot."
+                                    : snap.scope === "azure-resource-list"
+                                      ? "Basic Azure subscription inventory."
+                                      : snap.scope === "azure-subscription"
+                                        ? "Subscription inventory from Azure Resource Graph."
+                                        : "Resources in one Azure resource group.",
+                                aws:
+                                  snap.scope === "aws-organization"
+                                    ? "AWS Organizations directory only. Include a Config aggregator to add resource records."
+                                    : snap.scope.startsWith("aws-config-")
+                                      ? "AWS Organizations directory and resources recorded by the selected AWS Config aggregator."
+                                      : "Logical resources in one CloudFormation stack.",
                                 gcp:
-                                  snap.scope === "project-wide"
-                                    ? "Compute Engine, Cloud Run, Cloud SQL and Cloud Storage in the selected project."
-                                    : "Compute Engine instances only.",
+                                  snap.scope === "gcp-organization"
+                                    ? "Google Cloud organization inventory from Cloud Asset Inventory."
+                                    : snap.scope === "project-wide"
+                                      ? "Compute Engine, Cloud Run, Cloud SQL and Cloud Storage in the selected project."
+                                      : "Compute Engine instances only.",
                               }[snap.provider]}
                     </p>
                     <p>

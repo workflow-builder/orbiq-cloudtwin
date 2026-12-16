@@ -3,7 +3,7 @@ import {
   scopedReview,
   reviewKeys,
   reviewFields,
-  columns,
+  providerColumns,
   explain,
   type Column,
   keys,
@@ -160,6 +160,7 @@ export function report(
   prior: Resource[] = [],
   fields: Column[] = keys,
 ) {
+  const columns = providerColumns(s.provider);
   const file = s.id + "." + format;
   const ids = new Set(rows.map((r) => r.id));
   const connections = s.connections?.filter(
@@ -173,7 +174,7 @@ export function report(
   const audit = [
     [
       "Table",
-      "Subscription ID",
+      columns.subscription + " ID",
       "Name",
       "Count",
       ...reviewKeys.map((k) => reviewFields[k]),

@@ -4,6 +4,11 @@ const field = z
   .min(1)
   .max(256)
   .regex(/^[^\x00-\x1f\x7f]+$/);
+const pathField = z
+  .string()
+  .min(1)
+  .max(4096)
+  .regex(/^[^\x00-\x1f\x7f]+$/);
 const scope = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/);
 export const snapshotSchema = z
   .object({
@@ -99,7 +104,7 @@ export const snapshotSchema = z
             networks: field.optional(),
             category: field.optional(),
             subscription: field.optional(),
-            management: field.optional(),
+            management: pathField.optional(),
             environment: field.optional(),
             role: field.optional(),
             group: field.optional(),
@@ -215,6 +220,42 @@ export function collectionGaps(now: Snapshot, before?: Snapshot) {
   }
   return { detailed, version, excluded };
 }
+export const hierarchyLabels = {
+  azure: {
+    groups: "Management groups",
+    leaves: "Subscriptions",
+    group: "Management group",
+    leaf: "Subscription",
+  },
+  aws: {
+    groups: "Organizational units",
+    leaves: "Accounts",
+    group: "Organizational unit",
+    leaf: "Account",
+  },
+  gcp: {
+    groups: "Folders",
+    leaves: "Projects",
+    group: "Folder",
+    leaf: "Project",
+  },
+};
+export function providerColumns(provider: Snapshot["provider"]) {
+  const names = hierarchyLabels[provider];
+  return { ...columns, management: names.group, subscription: names.leaf };
+}
+export const isOwner = (r: Resource) =>
+  ["Subscription", "Project", "Account"].includes(r.category ?? "");
+export const isDirectory = (r: Resource) =>
+  ["Management group", "Folder", "Organizational unit"].includes(
+    r.category ?? "",
+  );
+export const branchId = (r: Resource) =>
+  r.owner ??
+  (isOwner(r) || isDirectory(r)
+    ? r.id
+    : JSON.stringify([r.management, r.subscription]));
+const branchSets = new WeakMap<string[], Set<string>>();
 export function scopedReview(snapshot: Snapshot, rows: Resource[]) {
   if (rows.length === snapshot.resources.length) return snapshot.review;
   const owners = new Set(rows.map((r) => r.owner ?? r.id));
@@ -232,11 +273,7 @@ export function changes(now: Snapshot, before?: Snapshot): Change[] {
     before.resources.filter(comparable).map((r) => [r.id, r]),
   );
   const parents = (s: Snapshot) =>
-    new Map(
-      s.resources
-        .filter((r) => r.category === "Subscription")
-        .map((r) => [r.id, r]),
-    );
+    new Map(s.resources.filter(isOwner).map((r) => [r.id, r]));
   const earlier = parents(before),
     later = parents(now);
   const inherited = new Set([
@@ -320,6 +357,7 @@ export const viewSchema = z
   .object({
     name: field.max(60),
     search: z.string().max(150),
+    branches: z.array(pathField).max(100000).optional(),
     minimum: z.enum(["Critical", "High", "Medium", "Low"]).optional(),
     group: z.enum([
       "severity",
@@ -343,7 +381,7 @@ export const viewSchema = z
       "group",
     ]),
     filters: z
-      .record(z.string(), z.array(field).max(100))
+      .record(z.string(), z.array(pathField).max(100))
       .refine((o) => Object.keys(o).every((k) => facets.some((f) => f === k))),
   })
   .strict();
@@ -400,6 +438,14 @@ export function matches(
   pattern: RegExp | false | undefined = namePattern(view.search),
 ) {
   if (pattern === false) return false;
+  if (view.branches?.length) {
+    let allowed = branchSets.get(view.branches);
+    if (!allowed) {
+      allowed = new Set(view.branches);
+      branchSets.set(view.branches, allowed);
+    }
+    if (!allowed.has(branchId(r))) return false;
+  }
   if (
     pattern &&
     ![r.name, r.subscription].some((name) => name && pattern.test(name))
@@ -505,8 +551,7 @@ export function investigation(
       items.set(diag.id, diag);
     }
   }
-  const owner =
-    focus.owner ?? (focus.category === "Subscription" ? focus.id : undefined);
+  const owner = focus.owner ?? (isOwner(focus) ? focus.id : undefined);
   const scope = Array.from(index.values()).filter((r) =>
     owner
       ? r.owner === owner
@@ -579,7 +624,7 @@ export function investigation(
       ]);
     }
     // Ownership is certain for an imported subscription even when application dependencies are unavailable.
-    if (focus.category === "Subscription") {
+    if (isOwner(focus)) {
       for (const r of scope) items.set(r.id, r);
       sections.push(["Owned inventory", scope.length + " records included"]);
     }

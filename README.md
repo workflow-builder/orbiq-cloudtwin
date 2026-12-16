@@ -49,6 +49,18 @@ Select the cloud, check the scope and choose **Allow read-only access**. Check *
 
 If Azure rejects Resource Graph, check the subscription and sign-in, then try **Subscription · Resource list** for basic inventory. It has separate history and skips peerings and policy totals.
 
+## View an entire organization
+
+Choose a cloud and tick the organization option before **Allow read-only access**.
+
+| Cloud | Scope |
+| --- | --- |
+| Azure | **Entire tenant** reads visible management groups, subscriptions and resources in the selected tenant. |
+| AWS | **AWS Organizations** reads roots, organizational units and accounts. Enter an existing AWS Config aggregator and its region to include recorded resources. |
+| Google Cloud | **Entire organization** uses the numeric organization ID to read folders, projects and supported resources from Cloud Asset Inventory. |
+
+Use the left tree to select a branch or combine accounts. **Show entire hierarchy** clears that selection. Check **Coverage** for gaps. A login only includes what your existing permissions allow.
+
 ## Navigate the console
 
 - **Scope** switches cloud sources, filters records and saves views. Try `/prod|test/` to match names.

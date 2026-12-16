@@ -186,6 +186,23 @@ def read_inventory(path, *, with_review=False):
             def fields_for(table):
                 return {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')} if table in tables else set()
 
+            # Older databases sometimes have a shorter path in mgs than in subs.
+            # Prefer the subscription's full ancestor chain when it is available.
+            if {"id","name","path"} <= fields_for("mgs"):
+                ancestry = {}
+                if {"mg_chain","mg_path"} <= fields_for("subs"):
+                    for chain, full in conn.execute("SELECT mg_chain,mg_path FROM subs"):
+                        parts = str(full or "").split(" / ")
+                        keys = json.loads(chain or "[]")
+                        if isinstance(keys,list) and len(keys)==len(parts):
+                            for idx,key in enumerate(reversed(keys),1):
+                                ancestry[str(key).lower()]=" / ".join(parts[:idx])
+                for key, label, full in conn.execute("SELECT id,name,path FROM mgs LIMIT 100001"):
+                    if not key or not label:
+                        continue
+                    rows.append(dict(id=digest("mgs",str(key)),name=clean(label),type="Management group",
+                        category="Management group",region="Global",state="Listed",
+                        management=ancestry.get(str(key).lower()) or clean(full) or clean(label)))
             # Use only recorded peerings. Do not infer remote inventory from names or IP ranges.
             if {"id","name","family"} <= fields_for("hubs"):
                 for nid, name, family in conn.execute("SELECT id,name,family FROM hubs"):
@@ -292,7 +309,7 @@ def compare_rows(old, new):
             yield r
     prior = {r["id"]: r for r in comparable(old)}
     def parents(snapshot):
-        return {r["id"]: r for r in snapshot["resources"] if r.get("category")=="Subscription"}
+        return {r["id"]: r for r in snapshot["resources"] if r.get("category") in ("Subscription","Account","Project")}
     earlier, later = parents(old), parents(new)
     inherited = {"subscription","management","environment","severity","family","role"}
     for row in comparable(new):
