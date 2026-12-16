@@ -68,6 +68,7 @@ type Props = {
   lookup?: Lookup;
   series: Snapshot[];
   snap: Snapshot;
+  connector?: React.ReactNode;
   controls: React.ReactNode;
   connect?: () => void;
   sources: Snapshot[];
@@ -979,6 +980,7 @@ export function Review(props: Props) {
   return (
     <>
       <div id="top">
+        {props.connector}
         <button className="ct-side-toggle" onClick={() => sidebar(!side)}>
           Scope
         </button>

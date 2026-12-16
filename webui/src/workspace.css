@@ -97,6 +97,29 @@
   color: var(--ink);
   border-bottom: 1px solid var(--line);
 }
+.ct-workspace #top:has(.ct-connector) {
+  scroll-padding-inline-start: 120px;
+}
+.ct-workspace #top .ct-connector {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--panel);
+  box-shadow: -3px 0 0 10px var(--panel);
+}
+.ct-workspace #top .ct-connector:disabled {
+  cursor: wait;
+  color: var(--muted);
+}
+.ct-workspace #top .ct-connector:enabled:hover {
+  border-color: var(--accent);
+}
 .ct-workspace #top label {
   font-size: 12px;
   opacity: 0.95;
@@ -1064,6 +1087,36 @@
 .ct-local-view > .ct-workspace {
   flex: 1;
   min-height: 0;
+}
+.ct-demo-help {
+  box-sizing: border-box;
+  width: min(450px, 92vw);
+  border: 1px solid #dce1ec;
+  padding: 24px;
+  border-radius: 14px;
+  color: #1f2937;
+  background: white;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+.ct-demo-help::backdrop {
+  background: #14133255;
+}
+.ct-demo-help h2 {
+  margin: 0;
+  font-size: 19px;
+}
+.ct-demo-help pre {
+  background: #f6f7f9;
+  padding: 12px;
+  overflow: auto;
+}
+.ct-demo-help button {
+  background: #5040ce;
+  color: white;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
 }
 .ct-read {
   display: flex;

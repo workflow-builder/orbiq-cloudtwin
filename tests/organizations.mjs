@@ -223,7 +223,7 @@ print(json.dumps(data))
         "organization hierarchy and branch selection passed",
         hosted ? "with publish" : "locally",
       );
-      await click(page, "Read cloud metadata");
+      await click(page, "Connector");
     }
     if (hosted) {
       const target = hosted.page.getByLabel("Cloud source");

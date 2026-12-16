@@ -364,7 +364,7 @@ def demo_data():
             previous=save(provider, "demo", scope, rows, activity_data=info, connections=links, review=review, captured=stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
 
 
-def console(port=0, browser=True, demo=False):
+def console(port=0, browser=True, demo=False, open_latest=False):
     operation = threading.Lock()
     pending = {}
     # A read belongs to the terminal, not the browser connection that started it.
@@ -440,6 +440,14 @@ def console(port=0, browser=True, demo=False):
 
     # Saved maps open offline. Detect CLIs only when the browser needs connection setup.
     detected = {}
+    launch = dict(openLatest=open_latest)
+    if demo:
+        # Only display known commands. The demo has no access to the user's CLI or history.
+        name = Path(sys.argv[0]).name
+        if name in ("orbiq-cloudtwin.pyz", "orbiq-cloud.pyz", "cloudtwin.py"):
+            launch["connectorCommand"] = ("py -3 " if os.name == "nt" else "python3 ") + name
+        elif name in ("orbiq-cloudtwin", "orbiq-cloudtwin.exe"):
+            launch["connectorCommand"] = "orbiq-cloudtwin"
 
     token = secrets.token_urlsafe(32)
     if not all(asset(name).is_file() for name in ("app.js", "app.css", "index.html")):
@@ -502,13 +510,13 @@ def console(port=0, browser=True, demo=False):
                 read = read_status()
                 with closing(db()) as conn:
                     docs, cursor = history_page(conn, offset, selected)
-                    meta = payload(dict(read=read, lab=LAB, demo=demo, providers=detected,
+                    meta = payload(dict(read=read, lab=LAB, demo=demo, providers=detected, **launch,
                                         storage=str(HOME / "history.sqlite"), library=library(conn), cursor=cursor))
                 return self.send(meta[:-1] + b',"history":[' + b",".join(docs) + b"]}")
             if self.path != "/history":
                 return self.send_error(403)
             with closing(db()) as conn:
-                self.send(payload(dict(read=read_status(), history=history(), lab=LAB, demo=demo, providers=detected,
+                self.send(payload(dict(read=read_status(), history=history(), lab=LAB, demo=demo, providers=detected, **launch,
                                        storage=str(HOME / "history.sqlite"), library=library(conn))))
 
         def do_POST(self):
@@ -630,7 +638,7 @@ def main():
             sub.add_argument("scope", help="Resource group / CloudFormation stack / Compute zone")
     parser.add_argument("--no-browser",action="store_true")
     parser.add_argument("--port",type=int,default=0)
-    serve = commands.add_parser("console", aliases=["serve"])
+    serve = commands.add_parser("console", aliases=["serve"], help="Open the latest saved map offline, or the connector if history is empty")
     serve.add_argument("--port", type=int, default=0)
     serve.add_argument("--no-browser", action="store_true")
     demo = commands.add_parser("demo",help="Open a temporary console with fictional data")
@@ -695,11 +703,12 @@ def main():
         except re.error:
             parser.error("Invalid --deep-filter expression")
     if args.cmd in (None,"console","serve","status"):
-        print("ORBIQ CloudTwin 0.12.1 · Local console" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
+        mode = "Local console" if args.cmd else "Local connector"
+        print(f"ORBIQ CloudTwin 0.12.2 · {mode}" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
         if args.cmd == "status":
             sessions()
         else:
-            console(args.port,not args.no_browser)
+            console(args.port, not args.no_browser, open_latest=args.cmd in ("console", "serve"))
         return
     if args.cmd == "prune":
         prune(args.days,args.yes)

@@ -68,6 +68,14 @@ try {
     await page.locator(".nm-flow .nm-chip").first().waitFor();
   };
   await page.setViewportSize({ width: 1536, height: 938 });
+  await click("Connector");
+  const help = page.getByRole("dialog", { name: "Open the local connector" });
+  await help.getByText(/without demo/).waitFor();
+  assert(
+    (await help.locator("pre").innerText()).endsWith(cli.split("/").at(-1)),
+  );
+  await click("Back to demo");
+  await help.waitFor({ state: "hidden" });
   const legend = page.locator("#legendBody");
   await legend.getByText("Boxes", { exact: true }).waitFor();
   await legend.getByText("On-prem link", { exact: true }).waitFor();

@@ -40,5 +40,5 @@ jobs:
         run: |
           gh release create "$VERSION_TAG" --target "$GITHUB_SHA" \
             --title "ORBIQ CloudTwin $VERSION_TAG" \
-            --notes 'Download orbiq-cloudtwin.pyz and run python3 orbiq-cloudtwin.pyz demo with Python 3.10 or later. Omit demo to use your own cloud.' \
+            --notes 'Run `python3 orbiq-cloudtwin.pyz` with Python 3.10+ to open the local connector. From a saved map, choose **Connector** at the top left to read again. Add `serve` for the latest saved map or `demo` for fictional data.' \
             dist/orbiq-cloudtwin.pyz dist/orbiq-cloudtwin.pyz.sha256

@@ -52,6 +52,8 @@ type Data = {
   history: Snapshot[];
   library: Library;
   demo: boolean;
+  openLatest: boolean;
+  connectorCommand?: string;
   storage: string;
   cursor?: number | null;
   lab: string;
@@ -135,6 +137,30 @@ const coverage = {
   gcp: "Compute Engine, VPC networks, subnets, Cloud Run, Cloud SQL and Cloud Storage",
   aws: "Resources in this stack",
 };
+function ConnectorHeader({
+  data,
+  open,
+  disabled,
+}: {
+  data: Data;
+  open: (id: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <header>
+      <CloudTwinBrand />
+      <span className="ct-right">● Local · {location.host}</span>
+      {data.history.length > 0 && (
+        <button disabled={disabled} onClick={() => open(data.history[0].id)}>
+          View saved snapshots ({data.history.length}
+          {data.cursor != null ? "+" : ""})
+          <ArrowRight aria-hidden="true" />
+        </button>
+      )}
+    </header>
+  );
+}
+
 function Start({
   begin,
   data,
@@ -165,7 +191,7 @@ function Start({
       ].includes(prior.scope) ||
         prior.scope.startsWith("aws-config-")),
   );
-  const [mode, setMode] = useState(
+  const savedMode =
     prior?.scope === "azure-resource-list"
       ? "basic"
       : prior?.provider === "azure" &&
@@ -176,8 +202,8 @@ function Start({
             "azure-tenant-network",
           ].includes(prior.scope)
         ? "group"
-        : "subscription",
-  );
+        : "subscription";
+  const [mode, setMode] = useState(savedMode);
   const wide = mode !== "group";
   const [readCoverage, setCoverage] = useState(
     prior?.provider === "azure" && prior.scope.endsWith("-network")
@@ -187,10 +213,25 @@ function Start({
   const canFocus = selected === "azure" && (org || mode === "subscription");
   const [regional, setRegional] = useState(prior?.scope === "aws-region");
   const [sketch, startSketch] = useState(false);
-  const [vmOnly, limitVM] = useState(false);
+  const savedZone =
+    prior?.provider === "gcp" &&
+    !["project-wide", "gcp-organization"].includes(prior.scope);
+  const [vmOnly, limitVM] = useState(savedZone);
   const [working, setWorking] = useState(""),
     [error, setError] = useState("");
   const session = data.providers[selected];
+  const selectedAccount =
+    prior?.provider === "azure" &&
+    session.subscriptions?.some((s) => s.id === prior.account)
+      ? prior.account
+      : session.account;
+  const previousScope =
+    prior?.provider === selected &&
+    prior.account === selectedAccount &&
+    ((selected === "azure" && savedMode === "group") ||
+      (selected === "gcp" && savedZone))
+      ? prior.scope
+      : undefined;
   const tenants = Array.from(
     new Map(
       session.subscriptions?.filter((c) => c.tenant).map((c) => [c.tenant, c]),
@@ -246,10 +287,7 @@ function Start({
         (matchMedia("(prefers-color-scheme: dark)").matches ? " ct-night" : "")
       }
     >
-      <header>
-        <CloudTwinBrand />
-        <span className="ct-right">● Local · {location.host}</span>
-      </header>
+      <ConnectorHeader data={data} open={open} disabled={!!working} />
       <div className="ct-launcher">
         <aside>
           <small>CLOUD CONNECTIONS</small>
@@ -287,7 +325,7 @@ function Start({
           </button>
         </aside>
         <div className="ct-panel">
-          <small>LOCAL WORKSPACE</small>
+          <small>LOCAL CONNECTOR</small>
           <h2>Choose a cloud</h2>
           <p>
             Select a connected account to read inventory. Nothing is published
@@ -402,12 +440,12 @@ function Start({
                             : fields[selected][0]}
                           {selected === "azure" &&
                           session.subscriptions?.some(
-                            (c) => c.id === session.account,
+                            (c) => c.id === selectedAccount,
                           ) ? (
                             <select
                               aria-label="Subscription ID"
                               name="account"
-                              defaultValue={session.account}
+                              defaultValue={selectedAccount}
                             >
                               {session.subscriptions.map((c) => (
                                 <option key={c.id} value={c.id}>
@@ -495,6 +533,7 @@ function Start({
                             required
                             name="scope"
                             defaultValue={
+                              previousScope ||
                               session.scope ||
                               (selected === "gcp" ? "all-zones" : "")
                             }
@@ -644,12 +683,6 @@ function Start({
                   <ArrowRight />
                 </button>
               ))}
-              <button
-                disabled={!!working}
-                onClick={() => open(data.history[0].id)}
-              >
-                View saved snapshots ({data.history.length})
-              </button>
             </div>
           )}
         </div>
@@ -855,6 +888,7 @@ async function loadHistory(
 }
 
 function Local() {
+  const demoHelp = React.useRef<HTMLDialogElement>(null);
   const [job, setJob] = useState<ReadJob | null>(null);
   const [data, setData] = useState<Data>(),
     [id, setId] = useState(() => sessionStorage.getItem(resumeKey) ?? ""),
@@ -917,9 +951,19 @@ function Local() {
     void loadHistory()
       .then((result) => {
         setData(result);
-        if (!result.demo && opening && result.history.length)
+        // A private launch link starts a new visit. A reload keeps the tab's selection.
+        if (
+          opening &&
+          !result.demo &&
+          result.openLatest &&
+          result.history.length
+        )
           select(result.history[0].id);
         else if (!result.history.some((s) => s.id === id)) select("");
+        if (opening && result.read && result.read.state !== "running") {
+          dismiss(result.read);
+          return;
+        }
         if (
           result.read &&
           result.read.id !== sessionStorage.getItem(dismissedKey)
@@ -930,20 +974,19 @@ function Local() {
   }, []);
   const setup = !!data && !data.demo && !id && !job;
   const needsProviders = setup && !data?.providers.azure;
+  // A saved map can be opened and closed while the first CLI check is in flight.
+  const checking = React.useRef(false);
   useEffect(() => {
-    if (!needsProviders) return;
-    let cancelled = false;
+    if (!needsProviders || checking.current) return;
+    checking.current = true;
     request<Providers>("/session", {})
-      .then((providers) => {
-        if (!cancelled)
-          setData((current) => current && { ...current, providers });
-      })
-      .catch(() => {
-        if (!cancelled) stop(true);
+      .then((providers) =>
+        setData((current) => current && { ...current, providers }),
+      )
+      .catch(() => stop(true))
+      .finally(() => {
+        checking.current = false;
       });
-    return () => {
-      cancelled = true;
-    };
   }, [needsProviders]);
   // One small authenticated status request at a time. Load inventory only after commit.
   useEffect(() => {
@@ -1020,15 +1063,13 @@ function Local() {
           initialId={id}
           resumeKey={resumeKey}
           compareTo={compareTo}
-          connect={
-            data.demo || job?.state === "running"
-              ? undefined
-              : (s) => {
-                  dismiss(job);
-                  keep(s);
-                  select("");
-                }
-          }
+          connect={(s) => {
+            if (data.demo) return demoHelp.current?.showModal();
+            if (job?.state === "running") return;
+            dismiss(job);
+            keep(s);
+            select("");
+          }}
           demo={data.demo}
           library={data.library}
           edit={async (edit) => {
@@ -1071,7 +1112,27 @@ function Local() {
       </section>
     );
   if (!data) return <p>Opening ORBIQ CloudTwin…</p>;
-  if (needsProviders) return <p role="status">Checking local cloud CLIs…</p>;
+  function openSaved(next: string) {
+    baseline(undefined);
+    select(next);
+  }
+  if (needsProviders)
+    return (
+      <section
+        className={
+          "ct-console ct-start" +
+          (matchMedia("(prefers-color-scheme: dark)").matches
+            ? " ct-night"
+            : "")
+        }
+      >
+        <ConnectorHeader data={data} open={openSaved} />
+        <div className="ct-panel">
+          <h2>Local connector</h2>
+          <p role="status">Checking local cloud CLIs…</p>
+        </div>
+      </section>
+    );
   return (
     <>
       {data.providers.azure && (setup || (job && job.state !== "ready")) && (
@@ -1084,10 +1145,7 @@ function Local() {
             data={data}
             update={(providers) => setData({ ...data, providers })}
             prior={prior}
-            open={(next) => {
-              baseline(undefined);
-              select(next);
-            }}
+            open={openSaved}
           />
         </div>
       )}
@@ -1110,6 +1168,26 @@ function Local() {
             />
           )}
           {workspace}
+          {data.demo && (
+            <dialog
+              ref={demoHelp}
+              className="ct-demo-help"
+              aria-labelledby="ct-demo-title"
+            >
+              <h2 id="ct-demo-title">Open the local connector</h2>
+              <p>
+                Demo runs separately from your cloud accounts and saved maps.
+              </p>
+              <p>
+                Press Ctrl+C in the terminal, then run the same command without{" "}
+                <code>demo</code> from that folder.
+              </p>
+              {data.connectorCommand && <pre>{data.connectorCommand}</pre>}
+              <form method="dialog">
+                <button>Back to demo</button>
+              </form>
+            </dialog>
+          )}
         </div>
       )}
     </>

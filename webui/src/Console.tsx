@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import { CloudTwinBrand } from "./CloudMark";
 import type { Attachment, Lookup } from "./Analysis";
 import { download } from "./reports";
@@ -131,15 +132,24 @@ export function CloudTwin({
     }
   }
   const action = publish ? "Publish to ORBIQ" : "Connect CLI";
+  const connector = connect && (
+    <button
+      className="ct-connector"
+      title={
+        readState === "running"
+          ? "A read is in progress"
+          : "Return to the cloud connector"
+      }
+      disabled={readState === "running"}
+      onClick={() => connect(snap)}
+    >
+      <ArrowLeft size={15} aria-hidden="true" /> Connector
+    </button>
+  );
   const controls = (
     <>
       {preview && snap && (
         <button onClick={() => watchRead(true)}>Live preview</button>
-      )}
-      {connect && (
-        <button aria-label="Read cloud metadata" onClick={() => connect(snap)}>
-          New snapshot
-        </button>
       )}
       <button
         onClick={refresh}
@@ -172,6 +182,7 @@ export function CloudTwin({
       ) : preview && (!snap || watch) ? (
         <>
           <div id="top">
+            {connector}
             <CloudTwinBrand />
             <span className="spacer" />
             {snap && (
@@ -202,7 +213,11 @@ export function CloudTwin({
             edit,
             library,
             loadMore,
-            connect: connect ? () => connect(snap) : undefined,
+            connector,
+            connect:
+              connect && !demo && readState !== "running"
+                ? () => connect(snap)
+                : undefined,
             controls,
             demo,
           }}
@@ -211,6 +226,7 @@ export function CloudTwin({
       ) : (
         <>
           <div id="top">
+            {connector}
             <div className="brand">
               <CloudTwinBrand />
             </div>
@@ -236,7 +252,7 @@ export function CloudTwin({
               <h3>Bring in your first snapshot</h3>
               <button onClick={() => draw(true)}>Sketch a network</button>
               {publish ? (
-                <p>Choose New snapshot to read cloud metadata.</p>
+                <p>Choose Connector to read cloud metadata.</p>
               ) : (
                 <p>
                   Run CloudTwin locally, then choose Connect CLI to authorize

@@ -8,12 +8,15 @@ Install Python 3.10+ and download [orbiq-cloudtwin.pyz](https://github.com/workf
 
 ```sh
 cd ~/Downloads
-python3 orbiq-cloudtwin.pyz demo
+python3 orbiq-cloudtwin.pyz
 ```
 
-On Windows, open PowerShell in Downloads and run `py -3 orbiq-cloudtwin.pyz demo`. The [release page](https://github.com/workflow-builder/orbiq-cloudtwin/releases/latest) includes a SHA-256 checksum.
+On Windows, open PowerShell in Downloads and run `py -3 orbiq-cloudtwin.pyz`. The [release page](https://github.com/workflow-builder/orbiq-cloudtwin/releases/latest) includes a SHA-256 checksum.
 
-The demo uses fictional data. Keep the terminal open. If the browser doesn't open, use the private localhost URL printed in the terminal. **Ctrl+C** stops the server and discards the demo.
+The local connector opens in your browser. Choose a cloud or **View saved snapshots**. Keep the terminal open. If the browser doesn't open, use the private localhost URL printed in the terminal. Press **Ctrl+C** to stop.
+
+- To explore fictional data, run `python3 orbiq-cloudtwin.pyz demo`. Stop the demo and run without `demo` to connect your cloud.
+- To open your latest saved map without checking any CLI, run `python3 orbiq-cloudtwin.pyz serve`.
 
 ## Build from source
 
@@ -24,10 +27,10 @@ git clone https://github.com/workflow-builder/orbiq-cloudtwin.git
 cd orbiq-cloudtwin
 npm ci
 npm run build
-python3 dist/orbiq-cloudtwin.pyz demo
+python3 dist/orbiq-cloudtwin.pyz
 ```
 
-The build creates the same portable file in `dist/`. Only the build needs Node.js. You can also run `python3 cloudtwin.py demo` from the repository root after building.
+The build creates the same portable file in `dist/`. Only the build needs Node.js. You can also run `python3 cloudtwin.py` from the repository root after building.
 
 ## Use your own cloud
 
@@ -39,13 +42,7 @@ Sign in to **one** provider with its CLI. Choose an account with read access.
 | [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) | `aws configure sso --profile my-profile` then `aws sso login --profile my-profile` | Configured profile, region and CloudFormation stack |
 | [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install) | `gcloud init` | Project and supported services or VM zone |
 
-Replace `my-profile` with your AWS profile. From the folder containing the downloaded or built file, run without `demo`.
-
-```sh
-python3 orbiq-cloudtwin.pyz
-```
-
-CloudTwin opens your latest saved map without checking any CLI or rereading Azure. Choose **New snapshot** for a fresh read. On the first launch, setup opens automatically.
+Replace `my-profile` with your AWS profile. If the connector is already open, choose **Check again** after signing in. From a saved map, choose **Connector** at the top left to return and approve another read.
 
 Select the cloud, check the scope and choose **Allow read-only access**. CloudTwin opens immediately and shows progress at the top. Keep the terminal running. You can refresh the tab, explore a saved map or sketch a network while the read runs locally.
 
@@ -53,7 +50,7 @@ For Azure, choose **Coverage → Network and exposure only** to read network top
 
 For an Azure tenant, **Live preview** shows the directory first and adds searchable inventory while the read runs. When a saved map is open, choose **Live preview** to switch. The preview is temporary. Only the completed snapshot includes the final analysis and can be published.
 
-The first snapshot opens automatically. If you already have one open, choose **Open snapshot** when the new one is ready. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. After stopping CloudTwin, restart the same command to reopen saved snapshots. Failed reads leave history unchanged.
+The first snapshot opens automatically. If you already have one open, choose **Open snapshot** when the new one is ready. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. A new launch opens the connector even when you have saved maps. Failed reads leave history unchanged.
 
 Azure Resource Graph reuses an HTTPS connection across pages. CloudTwin gets an ARM token from the signed-in Azure CLI and refreshes it in memory during the read. It never saves or publishes that token. Custom clouds, HTTPS proxies and custom CLI certificate bundles use `az rest`. To force this mode, set `ORBIQ_AZURE_TRANSPORT=cli` before launch.
 
