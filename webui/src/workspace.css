@@ -359,7 +359,7 @@
   margin: 7px 0;
 }
 .ct-workspace #side .ct-tree {
-  max-height: 210px;
+  max-height: clamp(100px, 16vh, 210px);
   overflow: auto;
 }
 .ct-workspace #side .ct-tree ul {
@@ -670,3 +670,20 @@
 .ct-workspace .ct-tools form {
   max-width: 100%;
 }
+.ct-workspace .ct-layer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:4px;
+  font-size:12px;
+}
+.ct-workspace .ct-layer button,
+.ct-workspace #side .muted button {
+  border:0;
+  padding:1px 3px;
+  font-size:11px;
+  color:var(--accent);
+  background:transparent;
+  text-decoration:underline;
+}
+.ct-workspace #side form.row input { min-width:0; }

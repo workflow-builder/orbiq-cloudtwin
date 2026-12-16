@@ -78,6 +78,9 @@ export const snapshotSchema = z
             severity: field.optional(),
             family: field.optional(),
             egress: field.optional(),
+            endpointScope: z
+              .enum(["Same subscription", "Cross-subscription"])
+              .optional(),
             sku: field.optional(),
             access: field.optional(),
             settings: field.optional(),
@@ -147,6 +150,7 @@ export const columns = {
   severity: "Max severity",
   family: "Hub family",
   egress: "Egress",
+  endpointScope: "Endpoint scope",
   sku: "SKU",
   access: "Network access",
   settings: "Settings",
@@ -298,6 +302,7 @@ export const viewSchema = z
       "severity",
       "family",
       "egress",
+      "endpointScope",
       "sku",
       "access",
       "settings",

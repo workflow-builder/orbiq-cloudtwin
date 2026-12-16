@@ -36,7 +36,9 @@ function Flags({ d }) {
       {d.delta > 0 && <span className="nm-flag delta" title="Changes since the compared snapshot (see the Drift tab)">Δ {d.delta}</span>}
       {d.n_exp > 0 && <span className={"nm-flag exp-" + d.exp} title="Internet-facing items (configured exposure)">⚠ {d.n_exp} exposed</span>}
       {d.n_bypass > 0 && <span className="nm-flag bypass" title="Spoke-to-spoke peerings inside this group (bypass the hub firewall)">⇄ {d.n_bypass} bypass</span>}
-      {d.n_pe_in > 0 && <span className="nm-flag pe" title="Private endpoints between subscriptions inside this group">⋯ {d.n_pe_in} PE</span>}
+      {d.egressTotals && <span className="nm-flag egress" title={d.egressTotals}>Egress</span>}
+      {d.gatewayCount > 0 && <span className="nm-flag gateway" title="Gateway records">{d.gatewayCount} GW</span>}
+      {d.n_pe_in > 0 && <span className="nm-flag pe" title="Recorded cross-subscription private endpoints">⋯ {d.n_pe_in} PE</span>}
     </div>
   );
 }
@@ -126,6 +128,7 @@ export const SubNode = memo(({ data: d }) => {
   return (
     <div className={cls(d, "nm-card nm-sub")} style={border(d)}>
       <Handles />
+      <Flags d={{...d, delta:0}} />
       <i className="dot" style={{ background: ENV[d.env] || ENV.unknown }} />
       <div className="body">
         <div className="t" title={d.label}>{d.label}</div>
@@ -164,8 +167,8 @@ export const EntryNode = memo(({ data: d }) => (
 export const InternetNode = memo(({ data: d }) => (
   <div className="nm-big nm-internet"><Handles /><span className="ic">🌐</span><b>{d.label}</b></div>
 ));
-export const OnpremNode = memo(() => (
-  <div className="nm-big nm-onprem"><Handles /><span className="ic">🏢</span><b>On-prem / WAN</b></div>
+export const OnpremNode = memo(({ data: d }) => (
+  <div className="nm-big nm-onprem"><Handles /><span className="ic">🏢</span><b>{d.label}</b></div>
 ));
 export const NvaNode = memo(({ data: d }) => (
   <div className="nm-chip nm-nva"><Handles /><span className="ic">⬡</span><span className="t">{d.label}</span></div>

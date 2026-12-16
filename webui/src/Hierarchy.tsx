@@ -2,13 +2,14 @@ import React, { useMemo, useState, useEffect, useRef } from "react";
 import Diagram, { type CanvasAPI } from "./diagram/Diagram";
 import "@xyflow/react/dist/style.css";
 import "./diagram/diagram.css";
-import { topology, type Item } from "./topology";
+import { topology, type Overlay, type Item } from "./topology";
 import { type Snapshot, type Resource, type View } from "./model";
 
 export function Hierarchy({
   rows,
   group,
   connections,
+  overlay,
   changed,
   compare,
   select,
@@ -20,6 +21,7 @@ export function Hierarchy({
   setChanges,
   reset,
 }: {
+  overlay: Overlay;
   rows: Resource[];
   group: View["group"];
   connections: NonNullable<Snapshot["connections"]>;
@@ -50,8 +52,9 @@ export function Hierarchy({
         levels,
         false,
         large,
+        overlay,
       ),
-    [rows, group, connections, changed, levels, large],
+    [rows, group, connections, changed, levels, large, overlay],
   );
   const [folded, fold] = useState(
     () =>
@@ -73,6 +76,8 @@ export function Hierarchy({
             folded,
             levels,
             changesOnly,
+            false,
+            overlay,
           )
         : base,
     [base, folded, changesOnly, large],
@@ -217,6 +222,12 @@ export function Hierarchy({
       </button>
       {legend && (
         <div className="ct-legend">
+          Scope totals summarize records. They do not establish reachability.
+          <br />
+          PE · cross-subscription endpoint · GW · gateway
+          <br />
+          Hover Egress for the recorded classifications.
+          <br />
           Gray · group membership
           <br />
           Violet · recorded links

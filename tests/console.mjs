@@ -75,10 +75,56 @@ try {
   ]) {
     await choose(cloud);
     await page.locator(".react-flow__edge").first().waitFor();
+    const settings = page.getByText("Connection settings", { exact: true });
+    await settings.click();
     await page
       .getByText("Declared connections", { exact: false })
       .first()
       .waitFor();
+    await settings.click();
+    if (file === "azure") {
+      const toggle = (label) =>
+        page.getByRole("checkbox", { name: label, exact: true });
+      await page.locator(".nm-internet").waitFor();
+      await toggle("Internet exposure").uncheck();
+      await page.locator(".nm-internet").waitFor({ state: "hidden" });
+      await toggle("Internet exposure").check();
+      await page.locator(".nm-internet").click();
+      await page
+        .locator("#tablePane td")
+        .getByText("Recorded exceptions")
+        .waitFor();
+      for (const [label, selector] of [
+        ["Egress (NVA / direct internet)", ".nm-flag.egress"],
+        ["Private endpoints across subscriptions", ".nm-flag.pe"],
+        ["On-prem / gateways", ".nm-onprem"],
+      ]) {
+        await toggle(label).check();
+        await page.locator(selector).first().waitFor();
+      }
+      await click("View Cross-subscription PE");
+      await page.locator("#tablePane td").getByText("pe-analytics").waitFor();
+      await page.getByLabel("Investigate App Service").fill("checkout");
+      await click("Find App Service");
+      await page.locator("#tablePane td").getByText("app-checkout").waitFor();
+      await click("Show on map");
+      await page.getByText(/Temporary map/).waitFor();
+      await click("Restore map");
+      await click("Log coverage");
+      await page.locator("#tablePane td").getByText("checkout-logs").waitFor();
+      await click("Clear investigation");
+      await page.getByLabel("Investigate resource").fill("no-such-record");
+      await click("Find resource");
+      await page.getByText(/No match in this scope/).waitFor();
+      await click("Reset scope");
+      await page.locator("#side").evaluate((el) => (el.scrollTop = 0));
+    } else {
+      assert(
+        await page
+          .getByRole("checkbox", { name: "Internet exposure" })
+          .isDisabled(),
+      );
+    }
     if (process.argv.includes("--screenshots")) {
       await page.mouse.move(1, 1);
       await page.waitForTimeout(700);
@@ -94,6 +140,7 @@ try {
   await splitter.press("ArrowDown");
   await click("Connections");
   await page.locator("td").getByText("attachment").first().waitFor();
+  await page.getByText("Connection settings", { exact: true }).click();
   await page.getByLabel(/Declared connections/).uncheck();
   await page.locator(".nm-hub").waitFor({ state: "hidden" });
   await page.getByLabel(/Declared connections/).check();
@@ -129,7 +176,7 @@ try {
   await search.fill("/[bad/");
   await page.getByText(/Invalid pattern/).waitFor();
   await search.fill("/storefront|orders/");
-  await page.locator('#tablePane tbody tr').first().waitFor();
+  await page.locator("#tablePane tbody tr").first().waitFor();
   await search.fill("storefront");
   page.once("dialog", (d) => d.accept("Demo view"));
   await click("Save");

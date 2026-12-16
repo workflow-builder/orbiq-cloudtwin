@@ -98,3 +98,7 @@
 .nm-card .deltatxt { background: #f59e0b; color: #111827; font-weight: 700; border-radius: 3px; padding: 0 4px; }
 .nm-flow .react-flow__node.unchanged { opacity: .18; filter: grayscale(.8); }
 .nm-unchanged { border: 1px dashed #94a3b8 !important; background: #f8f9fd !important; color: #64748b; font-style: italic; }
+
+.nm-flag.egress { background: #ccfbf1; border-color: #5eead4; color: #115e59; }
+.nm-flag.gateway { background: #ede9fe; border-color: #c4b5fd; color: #4c1d95; }
+.nm-card .nm-flags:has(.nm-flag:nth-child(3)) .nm-flag { font-size:9px; padding:0 3px; white-space:nowrap; }

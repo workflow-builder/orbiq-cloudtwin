@@ -1,7 +1,14 @@
 import { Overview } from "./Overview";
 import { labels } from "./model";
 import { CloudMark } from "./CloudMark";
-import type { Item } from "./topology";
+import {
+  type Item,
+  type Layer,
+  layerNames,
+  initialLayers,
+  layerData,
+  isPrivateEndpoint,
+} from "./topology";
 import { ScopeTree } from "./ScopeTree";
 import React, { useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
@@ -358,6 +365,14 @@ export function Review(props: Props) {
     [height, resize] = useState(58),
     [full, maximize] = useState(false),
     [levels, setLevels] = useState(true),
+    [active, setActive] = useState<Layer[]>(initialLayers),
+    [query, setQuery] = useState(""),
+    [app, setApp] = useState(""),
+    [result, setResult] = useState<{
+      title: string;
+      items: Resource[];
+      onMap: boolean;
+    }>(),
     [layers, setLayers] = useState<string[]>([]),
     [neighbours, inspect] = useState<Item>(),
     [hops, setHops] = useState(1),
@@ -375,12 +390,14 @@ export function Review(props: Props) {
     [library.labels[s.id], display(s)].filter(Boolean).join(" · ");
   const available = keys.filter((k) => snap.resources.some((r) => !!r[k]));
   const group = available.includes(view.group) ? view.group : "type";
+  const scopeKey = JSON.stringify([view.search, view.filters, view.minimum]);
   const key = JSON.stringify([
     snap.id,
     view.search,
     view.filters,
     view.minimum,
     layers,
+    result?.onMap ? result.title : "",
     neighbours?.id,
     hops,
     group,
@@ -425,9 +442,12 @@ export function Review(props: Props) {
             if (from.has(c.target)) included.add(c.source);
           }
         }
-      const rows = current.filter(
-        (r) => !types.includes(r.type) && (!neighbours || included.has(r.id)),
-      );
+      const rows = result?.onMap
+        ? result.items
+        : current.filter(
+            (r) =>
+              !types.includes(r.type) && (!neighbours || included.has(r.id)),
+          );
       if (links) {
         const targets = new Set(rows.map((r) => r.id));
         const extra = new Set(
@@ -474,7 +494,7 @@ export function Review(props: Props) {
         connections,
         shown,
       };
-    }, [key, previous?.id]);
+    }, [key, previous?.id, result?.onMap ? result : undefined]);
   React.useEffect(() => {
     choose(undefined);
     pick(undefined);
@@ -491,6 +511,38 @@ export function Review(props: Props) {
     neighbours,
     hops,
   ]);
+  React.useEffect(() => {
+    setResult(undefined);
+    inspect(undefined);
+  }, [scopeKey]);
+  function clearInvestigation() {
+    inspect(undefined);
+    setResult(undefined);
+    setQuery("");
+    setApp("");
+    selectBox();
+  }
+  function investigate(title: string, items: Resource[]) {
+    inspect(undefined);
+    selectBox();
+    setResult({ title, items, onMap: false });
+    show("Investigation");
+  }
+  function searchRecords(text: string, apps = false) {
+    const term = text.trim().toLowerCase();
+    if (!term) return;
+    const found = current.filter(
+      (r) =>
+        (!apps ||
+          /^(?:app service|web app|microsoft\.web\/sites)$/i.test(r.type)) &&
+        r.name.toLowerCase().includes(term),
+    );
+    const exact = found.filter((r) => r.name.toLowerCase() === term);
+    investigate(
+      (apps ? "App Service · " : "Resource · ") + text.trim(),
+      exact.length ? exact : found,
+    );
+  }
   function show(t: string) {
     setTab(t === "Topology" ? "Resources" : t);
     maximize(false);
@@ -502,12 +554,22 @@ export function Review(props: Props) {
     details(r);
   }
   function selectBox(i?: Item) {
+    if (i?.id === "layer-public") {
+      show("Public exposure");
+      return;
+    }
+    if (i?.id === "layer-gateways") {
+      show("Gateways");
+      return;
+    }
     choose(i);
     pick(undefined);
     details(undefined);
     show(i ? "Selection" : "Resources");
   }
   function reset() {
+    setActive(initialLayers);
+    clearInvestigation();
     setView(initial);
     filterTypes([]);
     setLinks(true);
@@ -571,6 +633,24 @@ export function Review(props: Props) {
   for (const r of snap.resources)
     typeCounts.set(r.type, (typeCounts.get(r.type) ?? 0) + 1);
   const resourceTypes = [...new Set(current.map((r) => r.type))].sort();
+  const audits = React.useMemo(
+    () => scopedReview(snap, current) ?? [],
+    [snap, current],
+  );
+  const info = React.useMemo(
+    () => layerData(current, audits),
+    [current, audits],
+  );
+  const overlay = React.useMemo(() => {
+    const restricted = !!neighbours || !!result?.onMap || types.length > 0;
+    if (!restricted) return { active, data: info };
+    const visible = rows.filter((r) => index.has(r.id));
+    return {
+      active,
+      data: layerData(visible, scopedReview(snap, visible) ?? []),
+    };
+  }, [active, info, rows, index, snap, neighbours, result?.onMap, types]);
+  const logs = current.filter((r) => r.category === "Diagnostics");
   const subsets: [string, Resource[]][] = [
     ["Subscriptions", current.filter((r) => r.category === "Subscription")],
     [
@@ -584,22 +664,10 @@ export function Review(props: Props) {
           r.category === "Virtual network",
       ),
     ],
-    [
-      "Gateways",
-      current.filter(
-        (r) =>
-          r.category === "Gateway" ||
-          /virtualnetworkgateways|azurefirewalls/i.test(r.type),
-      ),
-    ],
-    [
-      "Private endpoints",
-      current.filter(
-        (r) =>
-          r.category === "Private endpoint" ||
-          /privateendpoints$/i.test(r.type),
-      ),
-    ],
+    ["Egress", info.egress],
+    ["Gateways", info.gateways],
+    ["Private endpoints", current.filter(isPrivateEndpoint)],
+    ["Cross-subscription PE", info.cross],
     [
       "PaaS network access",
       current.filter((r) => r.category === "Managed service"),
@@ -621,14 +689,14 @@ export function Review(props: Props) {
       ),
     ],
     ["Hubs", current.filter((r) => r.role?.toLowerCase() === "hub")],
-    ["Log coverage", current.filter((r) => r.category === "Diagnostics")],
+    ["Log coverage", logs],
   ];
   const ownerNames = new Map(
     snap.resources
       .filter((r) => r.category === "Subscription")
       .map((r) => [r.id, r.name]),
   );
-  const audits = scopedReview(snap, current) ?? [];
+
   const auditTabs = [
     ...new Set(
       snap.review?.map((q) => q.table).filter((t) => t !== "Coverage"),
@@ -639,12 +707,15 @@ export function Review(props: Props) {
   const selectedChanges = scoped.filter((d) => selectedIds.has(d.id));
   const subset = subsets.find(([k]) => k === tab);
   const tableRows =
-    tab === "Selection"
-      ? (choice?.members ?? [])
-      : subset
-        ? subset[1]
-        : current;
+    tab === "Investigation" && result
+      ? result.items
+      : tab === "Selection"
+        ? (choice?.members ?? [])
+        : subset
+          ? subset[1]
+          : current;
   const tabs = [
+    ...(result ? ["Investigation"] : []),
     "Selection",
     "Resources",
     ...subsets.filter(([, rs]) => rs.length).map(([k]) => k),
@@ -661,7 +732,7 @@ export function Review(props: Props) {
   ];
   React.useEffect(() => {
     if (!tabs.includes(tab)) setTab("Resources");
-  }, [tab, key]);
+  }, [tab, key, result]);
   const displayedLinks =
     tab === "Peerings"
       ? connections.filter((c) => c.kind === "peering")
@@ -885,18 +956,23 @@ export function Review(props: Props) {
               </span>
               <button onClick={reset}>Reset scope</button>
             </div>
-            <div className="tree">
-              {[...typeCounts.keys()].sort().map((t) => (
-                <label key={t} className="cb">
-                  <input
-                    type="checkbox"
-                    checked={!!view.filters.type?.includes(t)}
-                    onChange={() => toggle("type", t)}
-                  />
-                  {t} <span className="cnt">{typeCounts.get(t)}</span>
-                </label>
-              ))}
-            </div>
+            <details>
+              <summary>
+                Filter by resource type ({view.filters.type?.length ?? 0})
+              </summary>
+              <div className="tree">
+                {[...typeCounts.keys()].sort().map((t) => (
+                  <label key={t} className="cb">
+                    <input
+                      type="checkbox"
+                      checked={!!view.filters.type?.includes(t)}
+                      onChange={() => toggle("type", t)}
+                    />
+                    {t} <span className="cnt">{typeCounts.get(t)}</span>
+                  </label>
+                ))}
+              </div>
+            </details>
           </section>
           <section>
             <h3>Diagram</h3>
@@ -919,42 +995,103 @@ export function Review(props: Props) {
               </select>
             </label>
             <div className="sub-h">Layers</div>
-            <label className="cb">
-              <input
-                type="checkbox"
-                checked={links}
-                onChange={() => setLinks(!links)}
-              />
-              Declared connections ({connections.length})
-            </label>
-            {links &&
-              [...new Set(connections.map((c) => c.kind))].map((k) => (
-                <label key={k} className="cb">
-                  <input
-                    type="checkbox"
-                    checked={!layers.includes(k)}
-                    onChange={() =>
-                      setLayers(
-                        layers.includes(k)
-                          ? layers.filter((l) => l !== k)
-                          : [...layers, k],
-                      )
-                    }
-                  />
-                  {k} ({connections.filter((c) => c.kind === k).length})
-                </label>
-              ))}
-            {(available.includes("environment") ||
-              available.includes("subscription")) && (
+            {(Object.keys(layerNames) as Layer[]).map((k) => {
+              const count = info.counts[k];
+              const target = {
+                public: "Public exposure",
+                egress: "Egress",
+                pe: "Cross-subscription PE",
+                onprem: "Gateways",
+              }[k];
+              return (
+                <div className="ct-layer" key={k}>
+                  <label className="cb">
+                    <input
+                      type="checkbox"
+                      checked={!!count && active.includes(k)}
+                      disabled={!count}
+                      onChange={() =>
+                        setActive(
+                          active.includes(k)
+                            ? active.filter((id) => id !== k)
+                            : [...active, k],
+                        )
+                      }
+                    />
+                    {layerNames[k]}
+                  </label>
+                  {count ? (
+                    <button
+                      title={"View " + target}
+                      aria-label={"View " + target}
+                      onClick={() => show(target)}
+                    >
+                      {count}
+                    </button>
+                  ) : (
+                    <span
+                      className="muted"
+                      title="No matching evidence in this scope"
+                    >
+                      —
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+            {Object.values(info.counts).some((n) => !n) && (
+              <div className="muted">
+                — No matching records in this scope.{" "}
+                <button onClick={() => show("Coverage")}>Check coverage</button>
+              </div>
+            )}
+            {info.unknown > 0 && (
+              <div className="muted">
+                Endpoint scope unknown for {info.unknown} records.
+                {snap.account === "legacy-inventory"
+                  ? " Reimport the original snapshot for available classifications."
+                  : ""}
+              </div>
+            )}
+            <details>
+              <summary>Connection settings</summary>
               <label className="cb">
                 <input
                   type="checkbox"
-                  checked={levels}
-                  onChange={() => setLevels(!levels)}
+                  checked={links}
+                  onChange={() => setLinks(!links)}
                 />
-                Environments & subscriptions
+                Declared connections ({connections.length})
               </label>
-            )}
+              {links &&
+                [...new Set(connections.map((c) => c.kind))].map((k) => (
+                  <label key={k} className="cb">
+                    <input
+                      type="checkbox"
+                      checked={!layers.includes(k)}
+                      onChange={() =>
+                        setLayers(
+                          layers.includes(k)
+                            ? layers.filter((l) => l !== k)
+                            : [...layers, k],
+                        )
+                      }
+                    />
+                    {k} ({connections.filter((c) => c.kind === k).length})
+                  </label>
+                ))}
+              {(available.includes("environment") ||
+                available.includes("subscription")) && (
+                <label className="cb">
+                  <input
+                    type="checkbox"
+                    checked={levels}
+                    onChange={() => setLevels(!levels)}
+                  />
+                  Environments & subscriptions
+                </label>
+              )}
+            </details>
             <details>
               <summary>Resources · {resourceTypes.length} types</summary>
               {resourceTypes.map((t) => (
@@ -977,26 +1114,74 @@ export function Review(props: Props) {
           </section>
           <section>
             <h3>Investigate</h3>
-            {connections.length > 0 && (
-              <>
-                <label>
-                  Neighbourhood hops{" "}
-                  <select
-                    value={hops}
-                    onChange={(e) => setHops(Number(e.target.value))}
-                  >
-                    {[1, 2, 3].map((n) => (
-                      <option key={n}>{n}</option>
-                    ))}
-                  </select>
-                </label>
-                <p>Right-click a box to isolate its recorded links.</p>
-                {neighbours && (
-                  <button onClick={() => inspect(undefined)}>
-                    Clear investigation
-                  </button>
-                )}
-              </>
+            <div className="sub-h">Resource review</div>
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                searchRecords(query);
+              }}
+            >
+              <input
+                aria-label="Investigate resource"
+                placeholder="Resource name"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <button aria-label="Find resource" disabled={!query.trim()}>
+                Go
+              </button>
+            </form>
+            <div className="sub-h">App Service review</div>
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                searchRecords(app, true);
+              }}
+            >
+              <input
+                aria-label="Investigate App Service"
+                placeholder="App Service name"
+                value={app}
+                onChange={(e) => setApp(e.target.value)}
+              />
+              <button aria-label="Find App Service" disabled={!app.trim()}>
+                Go
+              </button>
+            </form>
+            <label>
+              Neighbourhood hops{" "}
+              <select
+                value={hops}
+                disabled={!links || !connections.length}
+                onChange={(e) => setHops(Number(e.target.value))}
+              >
+                {[1, 2, 3].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            {links && !!connections.length && (
+              <div className="muted">
+                Right-click a box for its recorded neighbours.
+              </div>
+            )}
+            <div className="row">
+              <button onClick={() => investigate("Log coverage", logs)}>
+                Log coverage
+              </button>
+              <button
+                disabled={!result && !neighbours && !query && !app}
+                onClick={clearInvestigation}
+              >
+                Clear investigation
+              </button>
+            </div>
+            {(neighbours || result?.onMap) && (
+              <div role="status" className="ct-note">
+                Temporary map · {neighbours?.label ?? result?.title}
+              </div>
             )}
 
             <div className="row">
@@ -1019,10 +1204,16 @@ export function Review(props: Props) {
               rows={rows}
               group={group}
               connections={shown}
+              overlay={overlay}
               changed={changed}
               compare={!!previous}
               select={selectBox}
               investigate={(i) => {
+                if (i.id === "layer-public" || i.id === "layer-gateways") {
+                  selectBox(i);
+                  return;
+                }
+                setResult(undefined);
                 inspect(i);
                 show("Resources");
               }}
@@ -1033,7 +1224,9 @@ export function Review(props: Props) {
               setChanges={changesOnly}
               reset={() => {
                 filterTypes([]);
-                inspect(undefined);
+                clearInvestigation();
+                setActive(initialLayers);
+                setLinks(true);
                 setLayers([]);
                 changesOnly(false);
               }}
@@ -1087,7 +1280,33 @@ export function Review(props: Props) {
                   <span className="spacer" />
                   <button onClick={() => maximize(true)}>Hide panel</button>
                 </div>
-                {(tab === "Selection" || tab === "Resources" || subset) && (
+                {tab === "Investigation" && result && (
+                  <div className="ct-note">
+                    <b>{result.title}</b> · {result.items.length} matching
+                    records.{" "}
+                    {result.items.length > 0 ? (
+                      <button
+                        onClick={() => {
+                          changesOnly(false);
+                          setResult({ ...result, onMap: !result.onMap });
+                        }}
+                      >
+                        {result.onMap ? "Restore map" : "Show on map"}
+                      </button>
+                    ) : result.title === "Log coverage" ? (
+                      "No diagnostic records in this scope. Check the collection settings."
+                    ) : (
+                      "No match in this scope. Check the name or filters."
+                    )}
+                    {result.items.length > 0 && (
+                      <span> Select a row to review its saved metadata.</span>
+                    )}
+                  </div>
+                )}
+                {(tab === "Selection" ||
+                  tab === "Resources" ||
+                  tab === "Investigation" ||
+                  subset) && (
                   <>
                     {tab === "Selection" && selectedChanges.length > 0 && (
                       <div className="ct-deltas">

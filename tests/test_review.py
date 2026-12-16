@@ -52,6 +52,10 @@ class Review(unittest.TestCase):
                 INSERT INTO subs VALUES('s','Retail','High','Shared');
                 CREATE TABLE vnets(id,sub,name);
                 INSERT INTO vnets VALUES('v','s','Spoke');
+                CREATE TABLE pes(id,sub,name,cross_sub,target_sub);
+                INSERT INTO pes VALUES('one','s','Shared PE',1,'PRIVATE'),('two','s','Local PE',0,'PRIVATE'),('three','s','Unknown PE',NULL,'PRIVATE');
+                CREATE TABLE gateways(id,sub,name,kind);
+                INSERT INTO gateways VALUES('four','s','Retail GW','virtualnetworkgateways');
                 CREATE TABLE hubs(id,name,family);
                 INSERT INTO hubs VALUES('hub','Core','Shared');
                 CREATE TABLE peerings(vnet,remote_id);
@@ -70,6 +74,9 @@ class Review(unittest.TestCase):
         self.assertEqual(links[0]["source"],rows[-1]["id"])
         self.assertEqual(rows[1]["family"],"Shared")
         self.assertEqual(rows[-1]["state"],"Referenced only")
+        self.assertEqual([r.get("endpointScope") for r in rows if r["category"]=="Private endpoint"],
+                         ["Cross-subscription","Same subscription",None])
+        self.assertEqual(next(r["type"] for r in rows if r["category"]=="Gateway"),"virtualnetworkgateways")
         self.assertEqual({i["table"]:i["count"] for i in review},
                          {"Coverage":1,"Findings":1,"NSG rules":2})
 

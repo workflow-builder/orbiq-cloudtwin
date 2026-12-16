@@ -180,8 +180,24 @@ def demo_data():
                     row["subscription"] = f"sub-{team.lower()}-prod"
             links = [dict(source=f"{scope}/{a}", target=f"{scope}/{b}", kind=k)
                      for a, b, k in examples_links[provider]]
+            review = None
+            if provider == "azure":
+                rows[0]["egress"] = "hub-nva"
+                rows[2]["egress"] = "direct-internet"
+                rows[3]["egress"] = "hub-nva"
+                for category, kind, name, state, fields in [
+                    ("Gateway", "virtualNetworkGateways", "gw-retail", "Ready", {}),
+                    ("Private endpoint", "Private endpoint", "pe-analytics", "Approved",
+                     {"endpointScope":"Cross-subscription"}),
+                    ("Diagnostics", "Log settings", "checkout-logs", "Configured", {"settings":"2"}),
+                ]:
+                    rows.append(dict(id=f"{scope}/{name}", name=name, type=kind, category=category,
+                                     region=region, state=state, environment="Production",
+                                     management="Operations / Retail", subscription="sub-retail-prod", **fields))
+                links.append(dict(source=f"{scope}/app-checkout",target=f"{scope}/checkout-logs",kind="attachment"))
+                review = [dict(table="Public exposure",name="Recorded exceptions",count=2)]
             stamp = today - datetime.timedelta(days=days)
-            save(provider, "demo", scope, rows, connections=links, captured=stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+            save(provider, "demo", scope, rows, connections=links, review=review, captured=stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
 
 
 def console(port=0, browser=True, demo=False):

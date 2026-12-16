@@ -9,6 +9,8 @@ The demo uses fictional examples from `config/demo.json`. Live snapshots default
 
 ## Local commands
 
+For the portable download, run these commands from the download folder and replace `cloudtwin.py` with `orbiq-cloudtwin.pyz`.
+
 From the repository root, replace SUBSCRIPTION_ID with the ID of an Azure subscription you can read. The first command uses your current Azure CLI session.
 
 ```sh
@@ -42,6 +44,12 @@ Copy the snapshot ID from the list. Replace SNAPSHOT_ID below to export the JSON
 ```sh
 python3 cloudtwin.py export SNAPSHOT_ID
 ```
+
+## Layer coverage
+
+An inventory read may have only a subset of the layers. Import a completed snapshot again if an older CloudTwin copy lacks private endpoint classifications. The importer keeps the cross-subscription flag and omits the target account. Internet totals come from the recorded exposure review. Gateway counts alone do not confirm an on-premises connection. Egress badges summarize recorded classifications. Hover a badge for the breakdown.
+
+The viewer operates on saved records. It does not probe endpoints, reconstruct live request paths or infer blast radius. Map overlays leave table filters unchanged.
 
 ## Supply your own connections
 

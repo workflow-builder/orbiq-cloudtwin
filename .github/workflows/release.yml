@@ -1,0 +1,44 @@
+name: Publish CloudTwin
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check version
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$tag" = "$GITHUB_REF_NAME"; fi
+          echo "VERSION_TAG=$tag" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: Build and test the portable app
+        run: npm test
+      - name: Verify checksum
+        working-directory: dist
+        run: sha256sum -c orbiq-cloudtwin.pyz.sha256
+      - name: Publish tested files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$VERSION_TAG" --target "$GITHUB_SHA" \
+            --title "ORBIQ CloudTwin $VERSION_TAG" \
+            --notes 'Download orbiq-cloudtwin.pyz and run python3 orbiq-cloudtwin.pyz demo with Python 3.10 or later. Omit demo to use your own cloud.' \
+            dist/orbiq-cloudtwin.pyz dist/orbiq-cloudtwin.pyz.sha256

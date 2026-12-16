@@ -136,6 +136,7 @@ def read_inventory(path, *, with_review=False):
             allowed = ("name","sub","sub_name","mg_path","env","location","region","role",
                        "type_label","rg",identity,status,"max_sev","hub_family","egress",
                        "n_settings","n_pe","n_vnets","n_subnets","sku","tier","public_access")
+            allowed += {"pes": ("cross_sub",), "gateways": ("kind",)}.get(table, ())
             fields = ", ".join(f'"{k}"' for k in dict.fromkeys(allowed) if k in columns)
             for raw in conn.execute(f'SELECT {fields} FROM "{table}" LIMIT 100001'):
                 if len(rows) >= 100000:
@@ -171,6 +172,11 @@ def read_inventory(path, *, with_review=False):
                 }.items():
                     if value:
                         row[field] = value
+                if table == "pes" and r.get("cross_sub","").lower() in ("0","1","true","false"):
+                    row["endpointScope"] = ("Cross-subscription" if r["cross_sub"].lower() in ("1","true")
+                                            else "Same subscription")
+                if table == "gateways" and r.get("kind"):
+                    row["type"] = r["kind"]
                 if parent and table != "subs":
                     row["owner"] = digest("subs",sub)
                 if table == "vnets" and r.get("id"):

@@ -1,5 +1,46 @@
 import { columns, type Resource, type Snapshot, type View } from "./model";
 
+export const layerNames = {
+  public: "Internet exposure",
+  egress: "Egress (NVA / direct internet)",
+  pe: "Private endpoints across subscriptions",
+  onprem: "On-prem / gateways",
+};
+export type Layer = keyof typeof layerNames;
+export const initialLayers: Layer[] = ["public"];
+export const isGateway = (r: Resource) =>
+  r.category === "Gateway" ||
+  /virtualnetworkgateways$|vpn gateways?$|expressroutegateways$/i.test(r.type);
+export const isPrivateEndpoint = (r: Resource) =>
+  r.category === "Private endpoint" || /privateendpoints$/i.test(r.type);
+export function layerData(
+  rows: Resource[],
+  audits: NonNullable<Snapshot["review"]>,
+) {
+  const gateways = rows.filter(isGateway);
+  const endpoints = rows.filter(isPrivateEndpoint);
+  const cross = endpoints.filter(
+    (r) => r.endpointScope === "Cross-subscription",
+  );
+  const egress = rows.filter((r) => r.egress);
+  const exposure = audits
+    .filter((r) => r.table === "Public exposure")
+    .reduce((n, r) => n + r.count, 0);
+  return {
+    gateways,
+    cross,
+    egress,
+    exposure,
+    unknown: endpoints.filter((r) => !r.endpointScope).length,
+    counts: {
+      public: exposure,
+      egress: egress.length,
+      pe: cross.length,
+      onprem: gateways.length,
+    },
+  };
+}
+export type Overlay = { active: Layer[]; data: ReturnType<typeof layerData> };
 type Link = NonNullable<Snapshot["connections"]>[number] & { delta?: string };
 type Box = {
   id: string;
@@ -63,6 +104,7 @@ export function topology(
   levels: boolean,
   compact = false,
   outline = false,
+  overlay?: Overlay,
 ) {
   const nodes: { data: Box; classes: string }[] = [],
     edges: {
@@ -112,6 +154,24 @@ export function topology(
     const sev = ["Critical", "High", "Medium", "Low"].find((v) =>
       data.members.some((m) => m.severity === v),
     );
+    if (overlay && ["cluster", "envg", "app", "sub"].includes(data.kind)) {
+      const { active } = overlay;
+      if (active.includes("pe"))
+        data.n_pe_in = data.members.filter(
+          (r) => r.endpointScope === "Cross-subscription",
+        ).length;
+      if (active.includes("onprem"))
+        data.gatewayCount = data.members.filter(isGateway).length;
+      if (active.includes("egress")) {
+        const totals = new Map<string, number>();
+        for (const { egress } of data.members)
+          if (egress) totals.set(egress, (totals.get(egress) ?? 0) + 1);
+        if (totals.size)
+          data.egressTotals = [...totals]
+            .map(([key, n]) => key + " × " + n)
+            .join(", ");
+      }
+    }
     nodes.push({
       data: { ...data, sev, hubs: [...linked], delta },
       classes: delta ? "changed" : "",
@@ -313,6 +373,25 @@ export function topology(
       first.delta || "peering",
       first.kind + (bundle.length > 1 ? " × " + bundle.length : ""),
     );
+  }
+  // These are scope totals. Drawing a path here would imply connectivity the snapshot does not establish.
+  if (overlay) {
+    const { active, data } = overlay;
+    headings[0] = "Scope totals";
+    if (active.includes("public") && data.exposure)
+      add({
+        id: "layer-public",
+        kind: "internet",
+        label: "Internet · " + data.exposure,
+        members: [],
+      });
+    if (active.includes("onprem") && data.gateways.length)
+      add({
+        id: "layer-gateways",
+        kind: "onprem",
+        label: "Gateways · " + data.gateways.length,
+        members: data.gateways,
+      });
   }
   if (hasApps)
     headings.splice(

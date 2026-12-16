@@ -2,27 +2,36 @@
 
 Explore Azure, AWS and Google Cloud inventory in a local browser. Compare snapshots, inspect declared connections and export reports. An ORBIQ account is only needed to publish.
 
-## Quick start
+## Download and run
 
-Install Git, Python 3.10+ and Node.js 20+ with npm.
+Install Python 3.10+ and download [orbiq-cloudtwin.pyz](https://github.com/workflow-builder/orbiq-cloudtwin/releases/latest/download/orbiq-cloudtwin.pyz). Open Terminal in the download folder.
 
-Open Terminal or PowerShell in the folder where you keep projects. Run these commands once.
+```sh
+cd ~/Downloads
+python3 orbiq-cloudtwin.pyz demo
+```
+
+On Windows, open PowerShell in Downloads and run `py -3 orbiq-cloudtwin.pyz demo`. The [release page](https://github.com/workflow-builder/orbiq-cloudtwin/releases/latest) includes a SHA-256 checksum.
+
+The demo uses fictional data. Keep the terminal open. If the browser doesn't open, use the private localhost URL printed in the terminal. **Ctrl+C** stops the server and discards the demo.
+
+## Build from source
+
+Install Git, Python 3.10+ and Node.js 20+ with npm. Run these commands from your projects folder.
 
 ```sh
 git clone https://github.com/workflow-builder/orbiq-cloudtwin.git
 cd orbiq-cloudtwin
 npm ci
 npm run build
-python3 cloudtwin.py demo
+python3 dist/orbiq-cloudtwin.pyz demo
 ```
 
-The build also creates a portable `dist/orbiq-cloudtwin.pyz`. Copy it to a computer with Python 3.10+ and run `python3 orbiq-cloudtwin.pyz demo` from its folder. Node.js is only needed to build from source.
-
-On Windows, use `py -3` instead of `python3`. The demo uses fictional data and needs no cloud login. Your browser opens automatically. If it doesn't, open the private `http://127.0.0.1:…` link printed in the terminal. Keep the terminal open. **Ctrl+C** stops the server and discards the demo.
+The build creates the same portable file in `dist/`. Only the build needs Node.js. You can also run `python3 cloudtwin.py demo` from the repository root after building.
 
 ## Use your own cloud
 
-From the same `orbiq-cloudtwin` directory, sign in to **one** provider with its CLI. Choose an account with read access.
+Sign in to **one** provider with its CLI. Choose an account with read access.
 
 | Provider | Sign in | Choose in CloudTwin |
 | --- | --- | --- |
@@ -30,10 +39,10 @@ From the same `orbiq-cloudtwin` directory, sign in to **one** provider with its 
 | AWS | `aws sso login --profile my-profile` | Configured profile, region and CloudFormation stack |
 | Google Cloud | `gcloud auth login` | Project and supported services or VM zone |
 
-Replace `my-profile` with your AWS profile. Start the console from the repository root.
+Replace `my-profile` with your AWS profile. From the folder containing the downloaded or built file, run without `demo`.
 
 ```sh
-python3 cloudtwin.py
+python3 orbiq-cloudtwin.pyz
 ```
 
 Select the cloud, check the scope and choose **Allow read-only access**. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Restart the same command to reopen them.
@@ -43,6 +52,8 @@ Select the cloud, check the scope and choose **Allow read-only access**. Check *
 - **Scope** switches cloud sources, filters records and saves views. Try `/prod|test/` to match names.
 - **Diagram** expands groups. Click a box or line to see its records below. Right-click a group to explore recorded neighbours. Drag the divider to resize the table.
 - **Compare with** selects an earlier snapshot. **Drift** lists changes. **Open changes** focuses the diagram.
+- **Layers** shows recorded Internet exposure totals, egress classifications, cross-subscription private endpoints and gateways. Click a count for its table. A dash means no matching evidence in scope.
+- **Investigate** finds resources and App Services by name. Review log coverage, choose **Show on map**, then **Clear investigation** to restore the view.
 - **Connections** lists declared links. Gray lines show group membership. Violet lines summarize supplied links to each group. Inventory alone does not establish connectivity.
 
 ![Azure demo with the scope sidebar, diagram and inventory table](docs/azure.png)
