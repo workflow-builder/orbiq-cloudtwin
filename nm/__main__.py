@@ -45,6 +45,7 @@ def db():
     HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
     conn = sqlite3.connect(HOME / "history.sqlite")
     conn.execute("CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY, captured TEXT, payload TEXT)")
+    conn.execute("CREATE INDEX IF NOT EXISTS snapshot_dates ON snapshots(captured)")
     conn.execute("CREATE TABLE IF NOT EXISTS labels (id TEXT PRIMARY KEY, label TEXT)")
     conn.execute("CREATE TABLE IF NOT EXISTS saved_views (source TEXT PRIMARY KEY, views TEXT)")
     return conn
@@ -107,10 +108,14 @@ def history_page(conn, offset, selected, budget=16_000_000):
     # Fetch only the requested page and optional pinned selection. Keep large JSON
     # documents serialized from SQLite to the browser instead of rebuilding every row.
     conn.execute("BEGIN")
-    entries = conn.execute("""SELECT id,length(CAST(payload AS blob)) FROM snapshots
+    # Avoid scanning up to fifty entire JSON documents just to display the newest map.
+    entries = conn.execute("""SELECT id FROM snapshots
                               ORDER BY captured DESC,rowid DESC LIMIT 51 OFFSET ?""", (offset,)).fetchall()
     ids, used = [], 0
-    for sid, size in entries[:50]:
+    for (sid,) in entries[:50]:
+        if used >= budget:
+            break
+        size, = conn.execute("SELECT length(CAST(payload AS blob)) FROM snapshots WHERE id=?", (sid,)).fetchone()
         if ids and used + size > budget:
             break
         ids.append(sid)
@@ -371,7 +376,10 @@ def console(port=0, browser=True, demo=False):
             return dict(current) if current else None
 
     def read_worker(job, req, profile):
+        started = time.monotonic()
         def progress(message):
+            if message.startswith(("Azure ·", "Reading Azure configuration", "Reviewing Azure", "Saving the", "Resource Graph · waiting")):
+                print(f"{time.monotonic()-started:6.1f}s  {message}", flush=True)
             with state_lock:
                 job["progress"] = message
 
@@ -414,7 +422,7 @@ def console(port=0, browser=True, demo=False):
                 job.update(result, progress="", available=0)
                 operation.release()
         if result["state"] == "ready":
-            print("Saved", result["count"], "records to", HOME / "history.sqlite", "·", result["snapshot"], flush=True)
+            print(f"{time.monotonic()-started:6.1f}s  Saved", result["count"], "records to", HOME / "history.sqlite", "·", result["snapshot"], flush=True)
         else:
             print(result["error"], flush=True)
 
@@ -428,7 +436,8 @@ def console(port=0, browser=True, demo=False):
             current = job
         return first
 
-    detected = {} if demo else sessions()
+    # Saved maps open offline. Detect CLIs only when the browser needs connection setup.
+    detected = {}
 
     token = secrets.token_urlsafe(32)
     if not all(asset(name).is_file() for name in ("app.js", "app.css", "index.html")):
@@ -681,7 +690,7 @@ def main():
         except re.error:
             parser.error("Invalid --deep-filter expression")
     if args.cmd in (None,"console","serve","status"):
-        print("ORBIQ CloudTwin · Checking local CLI settings only…",flush=True)
+        print("ORBIQ CloudTwin 0.11.1 · Local console" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
         if args.cmd == "status":
             sessions()
         else:

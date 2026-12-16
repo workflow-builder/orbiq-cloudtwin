@@ -31,7 +31,12 @@ class Organization(unittest.TestCase):
                          [dict(id="a",tenant="T"),dict(id="c",tenant="T"),dict(id="x",tenant="Other")],
                          dict(data=[subscription("c","east")]),
                          dict(data=[network("a","b"),network("b","a")])]
-        s=cli.read_organization("azure","a")
+        preview = []
+        s=cli.read_organization("azure","a",preview=lambda rows: preview.append((run.call_count, rows)))
+        self.assertEqual(preview[0][0],2)
+        self.assertEqual(preview[0][1][0]["id"],"group:empty")
+        self.assertEqual(preview[1][0],4)
+        self.assertCountEqual([r["id"] for _,batch in preview for r in batch], [r["id"] for r in s["resources"]])
         self.assertEqual(s["account"],"t")
         self.assertEqual(s["resources"][-1]["environment"],"prd")
         self.assertEqual(s["scope"],"azure-tenant")

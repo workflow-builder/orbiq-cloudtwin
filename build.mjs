@@ -51,7 +51,7 @@ execFileSync(process.platform === "win32" ? "python" : "python3", [
 const target = "dist/";
 for (const file of [
   "orbiq-cloudtwin.pyz",
-  "orbiq_cloudtwin-0.11.0-py3-none-any.whl",
+  "orbiq_cloudtwin-0.11.1-py3-none-any.whl",
 ]) {
   const bytes = readFileSync("dist/" + file);
   writeFileSync(

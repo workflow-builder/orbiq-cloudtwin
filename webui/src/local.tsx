@@ -14,7 +14,8 @@ import {
   type Library,
 } from "./model";
 const resumeKey = "cloudtwin-local-snapshot";
-if (location.hash) sessionStorage.removeItem(resumeKey);
+const opening = !!location.hash;
+if (opening) sessionStorage.removeItem(resumeKey);
 const token = location.hash.slice(1) || sessionStorage.getItem("ct") || "";
 sessionStorage.setItem("ct", token);
 history.replaceState(null, "", "/");
@@ -642,7 +643,7 @@ function LiveMap({ job }: { job: ReadJob }) {
     const owners = new Map<string, Resource>();
     let offset = 0;
     async function load() {
-      let interval = 1200;
+      let interval = offset ? 1200 : 350;
       try {
         const next = await request<Resource[]>(
           "/preview?job=" + job.id + "&offset=" + offset,
@@ -882,7 +883,9 @@ function Local() {
     void loadHistory()
       .then((result) => {
         setData(result);
-        if (!result.history.some((s) => s.id === id)) select("");
+        if (!result.demo && opening && result.history.length)
+          select(result.history[0].id);
+        else if (!result.history.some((s) => s.id === id)) select("");
         if (
           result.read &&
           result.read.id !== sessionStorage.getItem(dismissedKey)
@@ -891,6 +894,23 @@ function Local() {
       })
       .catch(() => stop(true));
   }, []);
+  const setup = !!data && !data.demo && !id && !job;
+  const needsProviders = setup && !data?.providers.azure;
+  useEffect(() => {
+    if (!needsProviders) return;
+    let cancelled = false;
+    request<Providers>("/session", {})
+      .then((providers) => {
+        if (!cancelled)
+          setData((current) => current && { ...current, providers });
+      })
+      .catch(() => {
+        if (!cancelled) stop(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsProviders]);
   // One small authenticated status request at a time. Load inventory only after commit.
   useEffect(() => {
     if (!data || offline) return;
@@ -1017,10 +1037,11 @@ function Local() {
       </section>
     );
   if (!data) return <p>Opening ORBIQ CloudTwin…</p>;
-  const setup = !data.demo && !id && !job;
+  if (needsProviders)
+    return <p role="status">Checking local cloud CLIs…</p>;
   return (
     <>
-      {(setup || (job && job.state !== "ready")) && (
+      {data.providers.azure && (setup || (job && job.state !== "ready")) && (
         <div hidden={!setup}>
           <Start
             begin={(read) => {

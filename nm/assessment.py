@@ -134,16 +134,23 @@ def collect(api, client, subscriptions, rows, review, hierarchy, progress, deep,
     index={r["id"].lower():r for r in rows}
     if group and any(not key.startswith(f"/subscriptions/{sid.lower()}/resourcegroups/{group.lower()}/") for key in index if "/providers/" in key):
         raise api.ReadError("Unexpected resource group in inventory.")
-    kinds={r["type"].lower() for r in rows if "/providers/" in r["id"].lower()}
-    if not any(kinds & t for t in TYPES.values()):
+    # A service may exist in just a few subscriptions of a large tenant.
+    # Index its scope once instead of issuing empty queries against every batch.
+    by_type = {}
+    for rid, row in index.items():
+        if "/providers/" in rid:
+            sub = rid.split("/", 3)[2]
+            if sub in subscriptions:
+                by_type.setdefault(row["type"].lower(), set()).add(sub)
+    if not any(by_type.keys() & t for t in TYPES.values()):
         return
     owners={k:k for k in subscriptions} if hierarchy else {}
     data={"subs":[directory.get(k) or dict(name=v,subscriptionId=k) for k,v in subscriptions.items()]}
     issue=set()
-    selected=sorted(subscriptions)
     # Only collect datasets represented in the already authorized inventory.
     for ds,types in TYPES.items():
-        if not kinds & types:
+        selected = sorted(set().union(*(by_type.get(t, set()) for t in types)))
+        if not selected:
             continue
         query,top=queries.DATASETS[ds]
         if group and ds=="nics":

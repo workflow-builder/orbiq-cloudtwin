@@ -45,6 +45,8 @@ Replace `my-profile` with your AWS profile. From the folder containing the downl
 python3 orbiq-cloudtwin.pyz
 ```
 
+CloudTwin opens your latest saved map without checking any CLI or rereading Azure. Choose **New snapshot** for a fresh read. On the first launch, setup opens automatically.
+
 Select the cloud, check the scope and choose **Allow read-only access**. CloudTwin opens immediately and shows progress at the top. Keep the terminal running. You can refresh the tab, explore a saved map or sketch a network while the read runs locally.
 
 For an Azure tenant, **Live preview** shows the directory first and adds searchable inventory while the read runs. When a saved map is open, choose **Live preview** to switch. The preview is temporary. Only the completed snapshot includes the final analysis and can be published.

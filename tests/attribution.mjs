@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -34,7 +34,9 @@ writeFileSync(
   join(dir, "az"),
   `#!${python}
 import sys,json,datetime
-if sys.argv[1]!="rest": sys.exit(1)
+if sys.argv[1]!="rest":
+ open("${dir}/cli-invoked","w").close()
+ sys.exit(1)
 with open(sys.argv[sys.argv.index("--body")+1][1:]) as f: body=json.load(f)
 assert body["subscriptions"]==["aaaa"] and body["query"].startswith("resourcechanges")
 print(json.dumps({"data":[dict(target="${rid}",t=datetime.datetime.now(datetime.timezone.utc).isoformat(),action="Update",who="fixture-operator",client="Portal",changes={"properties.example":{"newValue":"OMITTED"}})]}))
@@ -75,7 +77,10 @@ try {
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).first().click();
   await page.goto(url);
-  await page.getByRole("button", { name: /View saved snapshots/ }).click();
+  // Reopening a saved workspace should not wait for CLI detection.
+  await page.getByRole("button", { name: "Read cloud metadata" }).waitFor();
+  assert.equal(await page.locator(".ct-choices").count(), 0);
+  assert(!existsSync(join(dir,"cli-invoked")));
   await click("Drift");
   await click("Read activity");
   await page

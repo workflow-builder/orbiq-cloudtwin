@@ -114,6 +114,22 @@ def _tenant(client, tenant, progress, deep, preview):
                 "environment=coalesce(tostring(tags.Environment),tostring(tags.environment),tostring(tags.env)), "
                 "chain=properties.managementGroupAncestorsChain | order by id asc")
     directory={}
+    displayed = set()
+    pending = {}
+
+    def preview_directory():
+        if not preview or (not pending and len(displayed) >= len(groups) + len(owners)):
+            return
+        rows = finish(tenant,"azure-tenant",groups,pending,[],"Management group","Subscription")["rows"]
+        fresh = [r for r in rows if r["id"] not in displayed]
+        if fresh:
+            preview(fresh)
+            displayed.update(r["id"] for r in fresh)
+        pending.clear()
+
+    # Show the first verified branch before waiting for every subscription and reconciliation.
+    preview_directory()
+    progress("Reading Azure subscriptions")
     def add_subscription(sub):
         if sub["tenantId"].lower()!=tenant:
             raise Error("Resource Graph returned another tenant. No data saved.")
@@ -140,10 +156,15 @@ def _tenant(client, tenant, progress, deep, preview):
                 groups[group]=(name(item.get("displayName") or group),parent)
             parent=group
         owners[key]=(name(sub.get("name") or key),parent,text(sub.get("state")))
+        if preview:
+            pending[key] = owners[key]
+            if len(pending) >= 1000:
+                preview_directory()
     # Compare the tenant query with the selected tenant's enabled CLI accounts.
     # A broad Resource Graph query may omit subscriptions in large estates.
     for sub in api.graph_rows(client,query):
         add_subscription(sub)
+    preview_directory()
     cached=api.run("azure",["account","list","--query",
         "[?state=='Enabled'].{id:id,tenant:tenantId}","-o","json"])
     expected={api.check(item["id"]).lower() for item in cached
@@ -162,8 +183,7 @@ def _tenant(client, tenant, progress, deep, preview):
         raise Error("The selected subscription was absent from tenant inventory. Check your tenant and access.")
     enabled={key:label for key,(label,_,state) in owners.items()
              if state.lower() not in ("disabled","deleted","expired")}
-    if preview:
-        preview(finish(tenant,"azure-tenant",groups,owners,[],"Management group","Subscription")["rows"])
+    preview_directory()
     _,resources,links,review=api.azure_resources(sid,enabled,hierarchy=True,progress=progress,deep=deep,
                                                 directory=directory,preview=preview,client=client)
     if len(enabled)!=len(owners):

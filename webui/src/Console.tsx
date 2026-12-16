@@ -227,7 +227,7 @@ export function CloudTwin({
               <p>
                 {readState === "failed"
                   ? "Review the connection details above to try again."
-                  : "Your map will open when the local read finishes. You can sketch a network in the meantime."}
+                  : "Available inventory appears during the read. You can sketch a network in the meantime."}
               </p>
               <button onClick={() => draw(true)}>Sketch a network</button>
             </div>

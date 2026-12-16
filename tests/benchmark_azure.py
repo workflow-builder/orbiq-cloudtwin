@@ -142,10 +142,10 @@ def measure(mode, server, folder):
     assert server.connections == (server.pages if mode=="cli" else 1)
     count = len(snapshot["resources"])
     assert count == (PER_SUB+1)*len(SUBS)+1 == sum(size for _,size in previews)
-    assert previews[0][1] == len(SUBS)+1 and not snapshot["missing"]
+    assert [size for _, size in previews[:2]] == [1, len(SUBS)] and not snapshot["missing"]
     print(f"{mode}: {count:,} records, {server.pages} requests, {server.connections} TLS connections, "
-          f"{sum(calls.values())} CLI processes, directory {previews[0][0]:.2f}s, "
-          f"first resources {previews[1][0]:.2f}s, SQLite commit {elapsed:.2f}s", flush=True)
+          f"{sum(calls.values())} CLI processes, directory {previews[1][0]:.2f}s, "
+          f"first resources {previews[2][0]:.2f}s, SQLite commit {elapsed:.2f}s", flush=True)
     del snapshot["capturedAt"], snapshot["id"]
     return hashlib.sha256(json.dumps(snapshot,sort_keys=True).encode()).digest(), elapsed
 

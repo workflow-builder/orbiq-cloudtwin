@@ -16,6 +16,20 @@ def service(kind, name, **net):
 
 @patch.dict("os.environ", {"ORBIQ_AZURE_TRANSPORT": "cli"})
 class AssessmentTests(unittest.TestCase):
+    def test_sparse_tenant_only_queries_subscriptions_with_matching_resources(self):
+        storage = service(STORAGE,"one",pna="Disabled")
+        def page(client,query,batch,top=1000):
+            if "net=pack" in query:
+                self.assertEqual(batch, ["s"])
+                return [storage]
+            return [storage] if "s" in batch else []
+        subscriptions = {str(i):"Empty" for i in range(1094)}
+        subscriptions["s"]="Lab"
+        with patch.object(providers,"graph_rows",side_effect=page) as graph:
+            _,rows,_,_ = providers.azure_resources("s",subscriptions,hierarchy=True)
+        self.assertEqual(graph.call_count, 4)
+        self.assertEqual(rows[0]["access"],"private")
+
     def test_catalog(self):
         self.assertEqual(len(queries.PAAS_TYPES), 39)
         data = [service(t, str(i), pna="Enabled") for i,t in enumerate(queries.PAAS_TYPES)]
