@@ -17,6 +17,18 @@
       ],
       [
         "Network",
+        "Virtual network",
+        "vnet-logistics",
+        "Succeeded"
+      ],
+      [
+        "Network",
+        "Virtual network",
+        "vnet-analytics",
+        "Succeeded"
+      ],
+      [
+        "Network",
         "Load balancer",
         "lb-retail",
         "Succeeded"
@@ -121,6 +133,12 @@
         "Network",
         "Subnet",
         "orders-central",
+        "Ready"
+      ],
+      [
+        "Network",
+        "Subnet",
+        "orders-west",
         "Ready"
       ],
       [

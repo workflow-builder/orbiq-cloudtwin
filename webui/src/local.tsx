@@ -175,9 +175,7 @@ function Start({
                   list="profiles"
                 />
                 <datalist id="profiles">
-                  {session.profiles?.map((p) => (
-                    <option key={p}>{p}</option>
-                  ))}
+                  {session.profiles?.map((p) => <option key={p}>{p}</option>)}
                 </datalist>
               </label>
             )}
@@ -337,10 +335,14 @@ function Local() {
         <div className="ct-panel">
           <h2>Local console disconnected</h2>
           <p>
-            Start CloudTwin again from your downloads folder and use the new
-            private link.
+            Restart CloudTwin from the same terminal and open the new private
+            link.
           </p>
-          <pre>python3 orbiq-cloudtwin.pyz</pre>
+          <pre>python3 cloudtwin.py</pre>
+          <p>
+            If you downloaded the archive, run the same .pyz command you used to
+            start it.
+          </p>
           {data?.lab && (
             <a href={data.lab}>View published snapshots in ORBIQ</a>
           )}

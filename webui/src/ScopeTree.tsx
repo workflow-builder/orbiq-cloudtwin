@@ -91,8 +91,12 @@ export function ScopeTree({
     );
   }
   return (
-    <details className="ct-tree">
-      <summary>Management groups and subscriptions</summary>
+    <details open className="ct-tree">
+      <summary>
+        {resources.some((r) => r.subscription)
+          ? "Management groups and subscriptions"
+          : "Groups"}
+      </summary>
       <p>
         Select a parent to include its descendants. An empty selection includes
         all groups.

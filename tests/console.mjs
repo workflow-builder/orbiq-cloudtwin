@@ -7,7 +7,9 @@ import { once } from "node:events";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
-const cli = process.argv.includes("--source") ? "cloudtwin.py" : "dist/orbiq-cloudtwin.pyz";
+const cli = process.argv.includes("--source")
+  ? "cloudtwin.py"
+  : "dist/orbiq-cloudtwin.pyz";
 const mock = createServer((req, res) => {
   assert.equal(req.url, "/api/cloudtwin/upload");
   assert.equal(req.headers["x-cloudtwin-code"], "a".repeat(43));
@@ -53,99 +55,91 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(4000);
   await page.goto(url);
-  const click = (name) => page.getByRole("button", { name }).first().click();
-  if (process.argv.includes("--screenshots")) {
-    await page.setViewportSize({ width: 1456, height: 1230 });
-    for (const [file, provider, item] of [
-      ["azure", /Microsoft Azure/, "vm-catalog-01"],
-      ["aws", /AWS/, "ShippingWorker"],
-      ["gcp", /Google Cloud/, "storefront"],
-    ]) {
-      await click(provider);
-      if (file !== "azure") await click("Toggle color theme");
-      await click(item);
-      await page.locator(".ct-title h1, .ct-title h2").first().click();
-      const canvas = await page.locator(".ct-canvas").boundingBox();
-      await page.screenshot({
-        path: "docs/" + file + ".png",
-        clip: {
-          x: 0,
-          y: 0,
-          width: 1456,
-          height: Math.floor(canvas.y + canvas.height),
-        },
-      });
-    }
-    await page.setViewportSize({ width: 1120, height: 810 });
-  }
-  await click(/Microsoft Azure/);
-  await click(/^Network ·/);
-  assert.equal(
-    await page.getByRole("button", { name: /vnet-retail-prod/ }).count(),
-    0,
-  );
-  await click(/^Network ·/);
-  await page.getByRole("button", { name: /vnet-retail-prod/ }).waitFor();
-  await click("Changes");
-  await page.getByText("Newly visible").waitFor();
-  await page.getByText("Paused").waitFor();
-  await click(/Google Cloud/);
-  await click("storefront");
-  await click("Toggle color theme");
-  await page.screenshot({ path: join(env.ORBIQ_CLOUD_HOME, "desktop.png") });
-  const exact = (name) =>
+  const click = (name) =>
     page.getByRole("button", { name, exact: true }).first().click();
-  async function saveFile(label, extension) {
-    const next = page.waitForEvent("download");
-    await exact(label);
-    const dl = await next;
-    await dl.saveAs(join(env.ORBIQ_CLOUD_HOME, "test." + extension));
-    assert(dl.suggestedFilename().endsWith(extension));
+  const choose = async (provider) => {
+    const options = await page
+      .getByLabel("Cloud source")
+      .locator("option")
+      .allTextContents();
+    const index = options.findIndex((label) => label.startsWith(provider));
+    assert(index >= 0);
+    await page.getByLabel("Cloud source").selectOption({ index });
+    await page.locator(".nm-flow .nm-chip").first().waitFor();
+  };
+  await page.setViewportSize({ width: 1536, height: 938 });
+  for (const [cloud, file] of [
+    ["Microsoft Azure", "azure"],
+    ["AWS", "aws"],
+    ["Google Cloud", "gcp"],
+  ]) {
+    await choose(cloud);
+    await page.locator(".react-flow__edge").first().waitFor();
+    await page
+      .getByText("Declared connections", { exact: false })
+      .first()
+      .waitFor();
+    if (process.argv.includes("--screenshots")) {
+      await page.mouse.move(1, 1);
+      await page.waitForTimeout(700);
+      await page.screenshot({ path: "docs/" + file + ".png" });
+    }
   }
-  await saveFile("SVG", "svg");
-  await saveFile("PNG", "png");
-  const width = () =>
-    page
-      .locator(".ct-drawing")
-      .evaluate((n) => n.getBoundingClientRect().width);
-  const initial = await width();
-  await exact("Zoom in");
-  assert((await width()) > initial);
-  await exact("Fit");
-  await exact("Collapse all");
-  assert.equal(
-    await page.getByRole("button", { name: /storefront/ }).count(),
-    0,
-  );
-  await exact("Expand all");
+  assert.deepEqual(errors, []);
+  await click("Hide panel");
+  await click("Show panel");
+  const splitter = page.getByRole("separator", { name: "Resize table" });
+  await splitter.press("ArrowUp");
+  assert.equal(await splitter.getAttribute("aria-valuenow"), "55");
+  await splitter.press("ArrowDown");
+  await click("Connections");
+  await page.locator("td").getByText("attachment").first().waitFor();
+  await page.getByLabel(/Declared connections/).uncheck();
+  await page.locator(".nm-hub").waitFor({ state: "hidden" });
+  await page.getByLabel(/Declared connections/).check();
+  await click("Drift");
+  await page.getByText("Paused").waitFor();
+  await click("Collapse all");
+  await page.locator(".nm-chip").first().waitFor({ state: "hidden" });
+  await click("Expand all");
+  await page.locator(".nm-chip").filter({ hasText: "storefront" }).click();
+  await page.locator("#tablePane td").getByText("storefront").waitFor();
+  await page.getByText(/What changed since/).waitFor();
+  await click("Fit");
   await click("Changes only");
-  assert.equal(
-    await page.getByRole("button", { name: /orders-api/ }).count(),
-    0,
-  );
-  await click("Changes only");
-  await exact("Reports");
-  await saveFile("Excel workbook", "xlsx");
-  await saveFile("Full snapshot ZIP", "zip");
-  await saveFile("KPI Markdown", "md");
-  await page.locator("summary").first().click();
-  await page.getByLabel("View name").fill("Demo view");
+  await page.locator(".react-flow__node.unchanged").first().waitFor();
+  await click("Open changes");
+  await click("Reset scope");
+  await click("Expand all");
+  for (const [name, ext] of [
+    ["SVG", "svg"],
+    ["PNG", "png"],
+    ["Export Excel", "xlsx"],
+    ["Snapshot bundle", "zip"],
+    ["KPIs", "md"],
+  ]) {
+    if (ext === "md") await click("Reports");
+    const save = page.waitForEvent("download", { timeout: 14000 });
+    await click(ext === "md" ? "KPI Markdown" : name);
+    const file = await save;
+    assert(file.suggestedFilename().endsWith("." + ext));
+    await file.saveAs(join(env.ORBIQ_CLOUD_HOME, "test." + ext));
+  }
   await page.getByLabel("Filter resources").fill("storefront");
-  await exact("Save view");
+  page.once("dialog", (d) => d.accept("Demo view"));
+  await click("Save");
   await page.getByText("Saved.", { exact: true }).waitFor();
   await page.reload();
-  await click(/Google Cloud/);
-  await page.locator("summary").first().click();
-  await exact("Demo view");
-  await page.getByText("1 of 8 records").waitFor();
-  await exact("Reset scope");
-  await exact("Snapshots");
+  await choose("Google Cloud");
+  await page.getByLabel("Saved scopes").selectOption({ label: "Demo view" });
+  await page.getByText("1 of 9 records").waitFor();
+  await click("Reset scope");
+  await click("Snapshots");
   await page.getByPlaceholder("Optional label").first().fill("December review");
-  await exact("Save label");
+  await click("Save label");
   await page.getByText("Saved.", { exact: true }).waitFor();
-  await exact("Coverage");
+  await click("Coverage");
   await page.getByText("Data coverage").waitFor();
-  await exact("Topology");
   await page.setViewportSize({ width: 375, height: 812 });
   assert(
     await page.evaluate(

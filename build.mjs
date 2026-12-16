@@ -20,9 +20,29 @@ const notices = [
   "lucide-react",
   "zod",
   "fflate",
+  "@xyflow/react",
+  "@xyflow/system",
+  "html-to-image",
+  "classcat",
+  "zustand",
+  "use-sync-external-store",
+  "d3-color",
+  "d3-dispatch",
+  "d3-drag",
+  "d3-ease",
+  "d3-interpolate",
+  "d3-selection",
+  "d3-timer",
+  "d3-transition",
+  "d3-zoom",
 ].map(
   (pkg) =>
-    pkg + "\n" + readFileSync("node_modules/" + pkg + "/LICENSE", "utf8"),
+    pkg +
+    "\n" +
+    readFileSync(
+      "node_modules/" + pkg + (pkg === "classcat" ? "/LICENSE.md" : "/LICENSE"),
+      "utf8",
+    ),
 );
 writeFileSync("dist/NOTICE.txt", notices.join("\n\n"));
 execFileSync(process.platform === "win32" ? "python" : "python3", [

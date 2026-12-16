@@ -1,41 +1,70 @@
 # ORBIQ CloudTwin
 
-Navigate your Azure, AWS and Google Cloud infrastructure visually. Expand a group, select a resource and compare snapshots to see what changed.
+Explore Azure, AWS and Google Cloud inventory in a local browser. Compare snapshots, inspect declared connections and export reports. An ORBIQ account is only needed to publish.
 
-## Explore the demo
+## Quick start
 
-The demo uses fictional data. Lines show which resources belong to each group.
+Install Git, Python 3.10+ and Node.js 20+ with npm. While this repository is private, use a GitHub account with access.
 
-**Azure · Retail platform**
-
-![Azure inventory showing two virtual networks, a load balancer, compute and storage](docs/azure.png)
-
-<details>
-<summary><strong>AWS · Order fulfillment</strong></summary>
-
-![AWS fulfillment stack with a VPC, subnets, Lambda functions and DynamoDB](docs/aws.png)
-
-</details>
-
-<details>
-<summary><strong>Google Cloud · Orders project</strong></summary>
-
-![Google Cloud project with Cloud Run services, Compute Engine workers and Cloud SQL](docs/gcp.png)
-
-</details>
-
-## Run locally
-
-Requires Python 3.10+ and Node.js 20+.
+Open Terminal or PowerShell in the folder where you keep projects. Run these commands once.
 
 ```sh
+git clone https://github.com/workflow-builder/orbiq-cloudtwin.git
+cd orbiq-cloudtwin
 npm ci
 npm run build
 python3 cloudtwin.py demo
 ```
 
-For your own inventory, sign in with `az`, `aws` or `gcloud` and omit `demo`. Keep the terminal open. Press Ctrl+C to stop.
+On Windows, use `py -3` instead of `python3`. The demo uses fictional data and needs no cloud login. Your browser opens automatically. If it doesn't, open the private `http://127.0.0.1:…` link printed in the terminal. Keep the terminal open. **Ctrl+C** stops the server and discards the demo.
 
-Snapshots stay on your computer unless you publish them to ORBIQ.
+## Use your own cloud
 
-Developed by **ORBIQ Lab**.
+From the same `orbiq-cloudtwin` directory, sign in to **one** provider with its CLI. Choose an account with read access.
+
+| Provider | Sign in | Choose in CloudTwin |
+| --- | --- | --- |
+| Azure | `az login --use-device-code` | Subscription and resource group |
+| AWS | `aws sso login --profile my-profile` | Configured profile, region and CloudFormation stack |
+| Google Cloud | `gcloud auth login` | Project and supported services or VM zone |
+
+Replace `my-profile` with your AWS profile. Start the console from the repository root.
+
+```sh
+python3 cloudtwin.py
+```
+
+Select the cloud, check the scope and choose **Allow read-only access**. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Restart the same command to reopen them.
+
+## Navigate the console
+
+- **Scope** switches cloud sources, filters records and saves views.
+- **Diagram** expands groups. Click a box or line to see its records below. Drag the divider to resize the table.
+- **Compare with** selects an earlier snapshot. **Drift** lists changes. **Open changes** focuses the diagram.
+- **Connections** lists declared links. Gray lines show group membership. Violet lines summarize supplied links to each group. Inventory alone does not establish connectivity.
+
+![Azure demo with the scope sidebar, diagram and inventory table](docs/azure.png)
+
+<details>
+<summary>AWS · Fulfillment</summary>
+
+![AWS inventory and declared attachments](docs/aws.png)
+
+</details>
+
+<details>
+<summary>Google Cloud · Orders</summary>
+
+![Google Cloud project inventory and declared attachments](docs/gcp.png)
+
+</details>
+
+## Publish to ORBIQ
+
+1. Choose **Publish to ORBIQ** locally and review the full snapshot, including resource names, IDs and links. Filters do not limit uploads.
+2. Follow the sign-in link to **Infrastructure → CloudTwin**. Choose **Connect CLI → Generate upload code**.
+3. Paste the single-use code locally and confirm within five minutes. Refresh the hosted console to see your snapshot.
+
+Publishing is optional. The upload limit is 2 MB. Cloud credentials stay local.
+
+See [snapshot imports, connections and exports](methodology/README.md). Developed by **ORBIQ Lab**.

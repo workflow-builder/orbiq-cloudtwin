@@ -1,26 +1,8 @@
-import { Overview } from "./Overview";
-import { CloudMark } from "./CloudMark";
 import { Review } from "./Review";
 import React, { useState } from "react";
-import {
-  LayoutDashboard,
-  Boxes,
-  ClipboardList,
-  ChartColumn,
-  History,
-  Upload,
-  SunMoon,
-  GitCompare,
-  Workflow,
-} from "lucide-react";
-import {
-  source,
-  labels,
-  type Snapshot,
-  type Library,
-  type Edit,
-} from "./model";
+import { source, type Snapshot, type Library, type Edit } from "./model";
 import "./console.css";
+import "./workspace.css";
 
 type Props = {
   initialId?: string;
@@ -49,16 +31,10 @@ export function CloudTwin({
   loadMore,
 }: Props) {
   const [selected, select] = useState(initialId ?? ""),
-    [tab, show] = useState(demo ? "Topology" : "Overview");
+    [dialog, open] = useState(false);
   const [code, setCode] = useState(""),
     [message, status] = useState(""),
     [busy, setBusy] = useState(false);
-  const [dark, toggle] = useState(
-    () =>
-      document.documentElement.classList.contains("dark") ||
-      (!document.documentElement.classList.contains("light") &&
-        matchMedia("(prefers-color-scheme: dark)").matches),
-  );
   const snap = history.find((s) => s.id === selected) ?? history[0];
   const seen = new Set<string>();
   const sources = history.filter((s) => {
@@ -72,7 +48,7 @@ export function CloudTwin({
     select(id);
     status("");
     setCode("");
-    show(demo ? "Topology" : "Overview");
+    open(false);
   }
   async function submit() {
     setBusy(true);
@@ -97,84 +73,93 @@ export function CloudTwin({
     }
   }
   const action = publish ? "Publish to ORBIQ" : "Connect CLI";
+  const controls = (
+    <>
+      {connect && (
+        <button aria-label="Read cloud metadata" onClick={connect}>
+          New snapshot
+        </button>
+      )}
+      <button
+        onClick={refresh}
+        title="Refresh snapshot history"
+        aria-label="Refresh"
+      >
+        ↻
+      </button>
+      <button
+        className="primary"
+        disabled={busy || (!!publish && !snap)}
+        onClick={() => {
+          if (snap) select(snap.id);
+          status("");
+          open(true);
+        }}
+      >
+        {action}
+      </button>
+    </>
+  );
   return (
-    <section className={"ct-console " + (dark ? "ct-night" : "")}>
-      <header>
-        <strong>ORBIQ</strong>
-        <span>/</span> Infrastructure{" "}
-        <span className="ct-right">
-          {demo
-            ? "● Temporary demo"
-            : publish
-              ? "● Local only"
-              : "Personal workspace"}
-        </span>
-        <button onClick={() => toggle(!dark)} aria-label="Toggle color theme">
-          <SunMoon />
-        </button>
-      </header>
-      <div className="ct-title">
-        <h2>CloudTwin</h2>
-        {connect && <button onClick={connect}>Read cloud metadata</button>}
-        <button className="ct-right" onClick={refresh}>
-          {publish ? "Reload history" : "Refresh"}
-        </button>
-        <button
-          className="ct-primary"
-          disabled={busy || (!!publish && !snap)}
-          onClick={() => {
-            if (snap) select(snap.id);
-            show(action);
-            status("");
+    <section className="ct-workspace">
+      {snap ? (
+        <Review
+          key={snap.id}
+          {...{
+            snap,
+            series,
+            sources,
+            edit,
+            library,
+            loadMore,
+            connect,
+            controls,
+            demo,
+          }}
+          select={choose}
+        />
+      ) : (
+        <>
+          <div id="top">
+            <div className="brand">◈ ORBIQ CloudTwin</div>
+            <span className="spacer" />
+            {controls}
+          </div>
+          <div className="ct-panel">
+            <h3>Bring in your first snapshot</h3>
+            {publish ? (
+              <p>Choose New snapshot to read cloud metadata.</p>
+            ) : (
+              <p>
+                Run CloudTwin locally, then choose Connect CLI to authorize one
+                upload. <a href="/lab/connectors">Download the Cloud CLI</a>
+              </p>
+            )}
+          </div>
+        </>
+      )}
+      {dialog && (
+        <div
+          className="ct-shade"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !busy) {
+              setCode("");
+              open(false);
+            }
           }}
         >
-          <Upload />
-          {action}
-        </button>
-      </div>
-      <nav>
-        {[
-          ["Overview", LayoutDashboard],
-          ["Topology", Workflow],
-          ["Resources", Boxes],
-          ["Changes", GitCompare],
-          ["Snapshots", History],
-          ["Coverage", ClipboardList],
-          ["Reports", ChartColumn],
-        ].map(([title, Icon]) => (
-          <button
-            key={String(title)}
-            aria-pressed={tab === title}
-            onClick={() => show(String(title))}
-          >
-            <Icon />
-            {String(title)}
-          </button>
-        ))}
-      </nav>
-      <div className="ct-layout">
-        <aside>
-          <small>CLOUD SOURCES</small>
-          {sources.map((s) => (
+          <div role="dialog" aria-modal="true" aria-label={action}>
             <button
-              key={s.id}
-              aria-pressed={source(s) === source(snap)}
-              onClick={() => choose(s.id)}
+              autoFocus
+              className="ct-close"
+              disabled={busy}
+              onClick={() => {
+                setCode("");
+                open(false);
+              }}
             >
-              <CloudMark provider={s.provider} />
-              <span>
-                {labels[s.provider]}
-                <small>
-                  {s.account} / {s.scope}
-                </small>
-              </span>
+              Close
             </button>
-          ))}
-          {!snap && <p>No snapshots yet</p>}
-          {loadMore && <button onClick={loadMore}>Load older sources</button>}
-        </aside>
-        <div className="ct-body">
-          {tab === action ? (
             <div className="ct-panel">
               <h3>{publish ? "Review metadata" : "Authorize one upload"}</h3>
               {publish ? (
@@ -226,52 +211,9 @@ export function CloudTwin({
               </button>
               <p role="status">{message}</p>
             </div>
-          ) : !snap ? (
-            <div className="ct-panel">
-              <h3>
-                {publish
-                  ? "Capture a scope in your terminal"
-                  : "Bring in your first snapshot"}
-              </h3>
-              {publish ? (
-                <>
-                  <p>
-                    Use the connector’s Capture or Demo command, then refresh.
-                  </p>
-                  <code>orbiq-cloudtwin demo</code>
-                </>
-              ) : (
-                <a href="/lab/connectors">Download the Cloud CLI →</a>
-              )}
-            </div>
-          ) : tab === "Overview" ? (
-            <Overview snap={snap} show={show} connect={connect} />
-          ) : (
-            <Review
-              key={source(snap)}
-              {...{
-                snap,
-                series,
-                tab,
-                dark,
-                show,
-                select,
-                library,
-                edit,
-                loadMore,
-              }}
-            />
-          )}
+          </div>
         </div>
-      </div>
-      <footer>
-        {publish
-          ? demo
-            ? "Fictional data · Demo ends when the terminal stops"
-            : "Stored on this device · Manual publishing"
-          : "Personal snapshot history"}
-        {snap?.account === "demo" && " · Fictional sample"}
-      </footer>
+      )}
     </section>
   );
 }

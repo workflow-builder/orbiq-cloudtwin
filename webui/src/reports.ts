@@ -155,6 +155,10 @@ export function report(
   prior: Resource[] = [],
 ) {
   const file = s.id + "." + format;
+  const ids = new Set(rows.map((r) => r.id));
+  const connections = s.connections?.filter(
+    (c) => ids.has(c.source) && ids.has(c.target),
+  );
   const grid = [
     keys.map((k) => columns[k]),
     ...rows.map((r) => keys.map((k) => r[k] ?? "")),
@@ -204,6 +208,10 @@ export function report(
         Overview: overview,
         Inventory: grid,
         Changes: drift,
+        Connections: [
+          ["Source", "Target", "Kind"],
+          ...(connections ?? []).map((c) => [c.source, c.target, c.kind]),
+        ],
         KPIs: stats,
       }),
     );
@@ -218,6 +226,7 @@ export function report(
           ...s,
           checks: rows.length === s.resources.length ? s.checks : undefined,
           resources: rows,
+          connections,
         },
         null,
         2,
@@ -234,33 +243,4 @@ export function report(
         "KPIs.md": strToU8(md),
       }),
     );
-}
-export async function picture(
-  svg: SVGSVGElement,
-  name: string,
-  format: "png" | "svg",
-) {
-  const clone = svg.cloneNode(true) as SVGSVGElement;
-  clone.setAttribute("width", String(svg.viewBox.baseVal.width));
-  clone.setAttribute("height", String(svg.viewBox.baseVal.height));
-  const image = new Blob([new XMLSerializer().serializeToString(clone)], {
-    type: "image/svg+xml;charset=utf-8",
-  });
-  if (format === "svg") return download(name + ".svg", image);
-  const img = new Image(),
-    url = URL.createObjectURL(image);
-  try {
-    img.src = url;
-    await img.decode();
-    const canvas = document.createElement("canvas"),
-      scale = Math.min(2, 8192 / Math.max(img.width, img.height));
-    canvas.width = Math.round(img.width * scale);
-    canvas.height = Math.round(img.height * scale);
-    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done));
-    if (!blob) throw Error("PNG unavailable");
-    download(name + ".png", blob);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
 }

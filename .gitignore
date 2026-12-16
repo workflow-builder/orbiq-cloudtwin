@@ -20,3 +20,4 @@ cloudtwin-*.json
 *.pyz
 *.pem
 *.key
+connections.json

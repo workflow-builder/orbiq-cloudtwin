@@ -45,10 +45,25 @@ def db():
     return conn
 
 
-def save(provider, account, scope, rows, captured=None, missing=None, checks=None):
+def save(provider, account, scope, rows, captured=None, missing=None, checks=None, connections=None):
     stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     snap = dict(version=1, id=str(uuid.uuid4()), capturedAt=captured or stamp, provider=provider,
                 account=account, scope=scope, resources=rows)
+    if connections is not None:
+        ids = {r["id"] for r in rows}
+        if not isinstance(connections, list) or len(connections) > 5000:
+            raise ValueError("Expected a list of up to 5000 connections.")
+        seen = set()
+        for item in connections:
+            if not isinstance(item, dict) or set(item) != {"source", "target", "kind"}:
+                raise ValueError("Each connection requires source, target and kind.")
+            key = (item["source"], item["target"], item["kind"])
+            a, b, kind = key
+            if (not all(isinstance(v, str) for v in key) or a not in ids or b not in ids
+                    or a == b or key in seen or kind not in ("peering", "attachment", "dependency")):
+                raise ValueError("Invalid or duplicate connection. Use different resource IDs from this snapshot.")
+            seen.add(key)
+        snap["connections"] = connections
     if checks is not None:
         snap["checks"] = checks
     if missing is not None:
@@ -115,7 +130,13 @@ def asset(name):
 
 
 def demo_data():
-    # Two weekly snapshots per scope. These are inventory groups, not traffic paths.
+    # Fictional relationships are explicit. Never infer connectivity from proximity.
+    examples_links = {
+        "azure": [("vnet-shared", "vnet-retail-prod", "peering"), ("vnet-shared", "vnet-logistics", "peering"),
+                  ("vnet-shared", "vnet-analytics", "peering")],
+        "aws": [("FulfillmentVpc", "WestSubnetA", "attachment"), ("FulfillmentVpc", "WestSubnetB", "attachment")],
+        "gcp": [("orders-vpc", "orders-central", "attachment"), ("orders-vpc", "orders-west", "attachment")],
+    }
     examples = json.loads(asset("demo.json").read_text(encoding="utf-8"))
     today = datetime.datetime.now(datetime.timezone.utc)
     for provider, (scope, region, services) in examples.items():
@@ -126,8 +147,20 @@ def demo_data():
                     state = "Paused"
                 rows.append(dict(id=f"{scope}/{name}", name=name, type=kind, category=category,
                                  region=region, state=state, environment="Production"))
+            # Group fictional workloads consistently across the two captures.
+            teams = {
+                "azure": ["Retail", "Platform", "Logistics", "Analytics", "Retail", "Retail", "Retail", "Retail", "Analytics", "Logistics"],
+                "aws": ["Platform", "Shipping", "Warehouse", "Warehouse", "Warehouse", "Shipping", "Shipping", "Warehouse"],
+                "gcp": ["Platform", "Commerce", "Processing", "Commerce", "Commerce", "Processing", "Processing", "Commerce", "Processing"],
+            }
+            for row, team in zip(rows, teams[provider]):
+                row["management"] = f"Operations / {team}"
+                if provider == "azure":
+                    row["subscription"] = f"sub-{team.lower()}-prod"
+            links = [dict(source=f"{scope}/{a}", target=f"{scope}/{b}", kind=k)
+                     for a, b, k in examples_links[provider]]
             stamp = today - datetime.timedelta(days=days)
-            save(provider, "demo", scope, rows, captured=stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+            save(provider, "demo", scope, rows, connections=links, captured=stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
 
 
 def console(port=0, browser=True, demo=False):
@@ -262,6 +295,9 @@ def main():
     legacy = commands.add_parser("import-summary", help="Import only counts from an existing NetMap SQLite file")
     legacy.add_argument("file", type=Path)
     legacy.add_argument("series", help="Local name for comparable summaries")
+    link = commands.add_parser("connections", help="Copy a snapshot with your declared resource links")
+    link.add_argument("id")
+    link.add_argument("file", type=Path)
     for cmd in ("publish", "export", "excel"):
         commands.add_parser(cmd).add_argument("id")
     args = parser.parse_args()
@@ -298,7 +334,16 @@ def main():
         webbrowser.open(LAB)
     else:
         snap = next(s for s in history() if s["id"] == args.id)
-        if args.cmd == "excel":
+        if args.cmd == "connections":
+            if args.file.stat().st_size > LIMIT:
+                raise ValueError("File exceeds 2 MB.")
+            links = json.loads(args.file.read_text(encoding="utf-8"))
+            if not isinstance(links, list):
+                raise ValueError("Expected an array of connections.")
+            copy = save(snap["provider"], snap["account"], snap["scope"], snap["resources"],
+                        snap["capturedAt"], snap.get("missing"), snap.get("checks"), links)
+            print("Saved linked snapshot:", copy["id"])
+        elif args.cmd == "excel":
             print(workbook(snap))
         elif args.cmd == "export":
             path = Path("cloudtwin-" + snap["id"] + ".json")

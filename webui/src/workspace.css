@@ -1,0 +1,672 @@
+.ct-workspace {
+  color-scheme: light;
+  height: 100dvh;
+  min-width: 0;
+  position: relative;
+  line-height: 1.4;
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --ink: #1f2937;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --navy: #31276f;
+  --amber: #b45309;
+  --accent: #5846df;
+  --graph-h: 58%;
+  --crit: #c00000;
+  --high: #e46c0a;
+  --med: #d4a017;
+  --low: #5b9bd5;
+  font-family:
+    "Segoe UI",
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-size: 13px;
+  color: var(--ink);
+}
+.ct-workspace * {
+  box-sizing: border-box;
+}
+.ct-workspace button,
+.ct-workspace select,
+.ct-workspace input {
+  font: inherit;
+  color: var(--ink);
+}
+.ct-workspace button:not(.nm-btn, .react-flow__controls-button) {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  border-radius: 5px;
+  padding: 3px 9px;
+  cursor: pointer;
+  color: var(--ink);
+}
+.ct-workspace button:hover {
+  background: #f1f5f9;
+}
+.ct-workspace button.primary:not(.nm-btn) {
+  background: var(--accent);
+  color: #fff;
+  border-color: #8276ff;
+}
+.ct-workspace button.primary:not(.nm-btn):hover {
+  background: #2b4a85;
+}
+.ct-workspace select,
+.ct-workspace input {
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  padding: 3px 6px;
+  background: #fff;
+}
+.ct-workspace input {
+  width: 100%;
+}
+.ct-workspace .hidden {
+  display: none !important;
+}
+.ct-workspace .muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ct-workspace .spacer {
+  flex: 1;
+}
+.ct-workspace .row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin: 5px 0;
+}
+.ct-workspace .row input {
+  flex: 1;
+}
+.ct-workspace #top {
+  white-space: nowrap;
+  overflow-x: auto;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--navy);
+  color: #fff;
+}
+.ct-workspace #top label {
+  font-size: 12px;
+  opacity: 0.95;
+}
+.ct-workspace #top select {
+  max-width: 165px;
+}
+.ct-workspace .brand {
+  font-weight: 700;
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ct-workspace .logo {
+  color: #b9b2ff;
+}
+.ct-workspace .tlp {
+  background: #b9b2ff;
+  color: #000;
+  font-weight: 700;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  letter-spacing: 0.5px;
+}
+.ct-workspace .scope-label {
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.12);
+  padding: 3px 9px;
+  border-radius: 10px;
+  max-width: 360px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ct-workspace .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 12px;
+  background: #e0e7ff;
+  color: #1e3a8a;
+  border: 1px solid #c7d2fe;
+  cursor: pointer;
+}
+.ct-workspace .chip.warn {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fde68a;
+}
+.ct-workspace .chip b {
+  cursor: pointer;
+}
+.ct-workspace #app {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr) auto;
+  height: calc(100% - 44px);
+}
+.ct-workspace #side {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  padding: 8px 10px 30px;
+}
+.ct-workspace #side section {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0 10px;
+}
+.ct-workspace #side h3 {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--navy);
+}
+.ct-workspace .sub-h {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 8px 0 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  display: flex;
+  justify-content: space-between;
+}
+.ct-workspace .sub-h a {
+  text-transform: none;
+  color: var(--accent);
+}
+.ct-workspace .cb {
+  display: block;
+  margin: 3px 0;
+}
+.ct-workspace .cb input,
+.ct-workspace .tree input {
+  width: auto;
+  margin-right: 4px;
+}
+.ct-workspace .tree {
+  max-height: 270px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px;
+  font-size: 12px;
+}
+.ct-workspace .tree ul {
+  list-style: none;
+  margin: 0;
+  padding-left: 14px;
+}
+.ct-workspace .tree > ul {
+  padding-left: 0;
+}
+.ct-workspace .tree li {
+  margin: 1px 0;
+  white-space: nowrap;
+}
+.ct-workspace .tree .cnt {
+  color: var(--muted);
+  font-size: 11px;
+}
+.ct-workspace .tree .tg {
+  display: inline-block;
+  width: 12px;
+  cursor: pointer;
+  color: var(--muted);
+}
+.ct-workspace .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ct-workspace .chips span {
+  font-size: 11px;
+  padding: 1px 7px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  cursor: pointer;
+  background: #fff;
+  user-select: none;
+}
+.ct-workspace .chips span.on {
+  background: var(--accent);
+  color: #fff;
+  border-color: #8276ff;
+}
+.ct-workspace #main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+}
+.ct-workspace #graphPane {
+  position: relative;
+  height: var(--graph-h);
+  min-height: 120px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+}
+.ct-workspace #gbar,
+.ct-workspace #tbar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+  background: #fafbfc;
+}
+.ct-workspace #cy {
+  flex: 1;
+  min-height: 0;
+}
+.ct-workspace #splitter {
+  height: 6px;
+  cursor: row-resize;
+  background: var(--line);
+}
+.ct-workspace #splitter:hover {
+  background: #cbd5e1;
+}
+.ct-workspace #tablePane {
+  flex: 1;
+  min-height: 80px;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+.ct-workspace #tabs {
+  display: flex;
+  gap: 2px;
+  padding: 4px 6px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  background: #fafbfc;
+}
+.ct-workspace #tabs button {
+  border: 1px solid var(--line);
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: #f1f5f9;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ct-workspace #tabs button.on {
+  background: #fff;
+  color: var(--navy);
+  font-weight: 600;
+  position: relative;
+  top: 1px;
+}
+.ct-workspace #tabs button .n {
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 4px;
+  font-size: 11px;
+}
+.ct-workspace #table {
+  flex: 1;
+  min-height: 0;
+}
+.ct-workspace {
+  overflow: hidden;
+  background: white;
+  container-type: inline-size;
+}
+.ct-workspace :is(.ct-row, .ct-tools) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+}
+.ct-workspace .ct-tools {
+  border-bottom: 1px solid var(--line);
+}
+.ct-workspace :is(.ct-row, .ct-tools) input {
+  width: 150px;
+}
+.ct-workspace :is(.ct-row, .ct-tools) input[type="checkbox"] {
+  width: auto;
+}
+.ct-workspace #app {
+  grid-template-rows: minmax(0, 1fr);
+}
+.ct-workspace #side select {
+  min-width: 0;
+  max-width: 100%;
+}
+.ct-workspace .row select {
+  flex: 1;
+}
+.ct-workspace #side .ct-source {
+  width: 100%;
+  margin-bottom: 6px;
+}
+.ct-workspace #side summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 12px;
+  margin: 7px 0;
+}
+.ct-workspace #side .ct-tree {
+  max-height: 210px;
+  overflow: auto;
+}
+.ct-workspace #side .ct-tree ul {
+  padding-left: 13px;
+  list-style: none;
+  margin: 2px 0;
+}
+.ct-workspace #side .ct-tree p {
+  display: none;
+}
+.ct-workspace #side .ct-tree summary {
+  margin: 1px 0;
+}
+.ct-workspace #side input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: auto;
+  vertical-align: middle;
+}
+.ct-workspace #side .sub-h {
+  align-items: center;
+}
+.ct-workspace #side .sub-h button {
+  font-size: 11px;
+  padding: 1px 5px;
+}
+.ct-workspace #side .chips button {
+  padding: 1px 5px;
+  font-size: 11px;
+}
+.ct-workspace :is(#gbar, #side) button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+.ct-workspace #side .ct-cloudmark {
+  width: 23px;
+  height: 23px;
+}
+.ct-workspace #side .tree {
+  max-height: 210px;
+}
+.ct-workspace #side .row b {
+  overflow-wrap: anywhere;
+}
+.ct-workspace #top button.chip {
+  background: #fff4d7;
+  border-color: #ffe2a7;
+  color: #875413;
+  border-radius: 14px;
+}
+.ct-workspace #top label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ct-workspace #top select {
+  font-size: 12px;
+}
+.ct-workspace #graphPane {
+  flex: none;
+}
+.ct-workspace #gbar {
+  overflow-x: auto;
+  white-space: nowrap;
+  font-size: 12px;
+  min-height: 37px;
+}
+.ct-workspace #cy {
+  position: relative;
+}
+.ct-workspace #cy > p {
+  padding: 20px;
+}
+.ct-workspace .ct-key,
+.ct-workspace .ct-restore,
+.ct-workspace .ct-legend {
+  position: absolute;
+  right: 8px;
+  top: 48px;
+  z-index: 6;
+  font-size: 11px;
+}
+.ct-workspace .ct-restore {
+  right: 90px;
+}
+.ct-workspace .ct-legend {
+  top: 76px;
+  background: white;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.ct-workspace #splitter {
+  flex: none;
+  touch-action: none;
+}
+.ct-workspace #tablePane {
+  overflow: auto;
+  position: relative;
+}
+.ct-workspace #tablePane > * {
+  flex-shrink: 0;
+}
+.ct-workspace #tablePane .ct-table {
+  flex: 1 1 auto;
+  overflow: auto;
+}
+.ct-workspace #tablePane #tabs {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  min-height: 31px;
+}
+.ct-workspace #tabs button {
+  padding: 4px 8px;
+}
+.ct-workspace #tbar {
+  min-height: 36px;
+  font-size: 12px;
+}
+.ct-workspace .ct-settings {
+  margin: -29px 125px 5px auto;
+  position: relative;
+  z-index: 2;
+  cursor: pointer;
+  font-size: 12px;
+  background: white;
+}
+.ct-workspace .ct-settings summary {
+  padding: 3px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.ct-workspace .ct-settings[open] {
+  border: 1px solid var(--line);
+  height: 125px;
+  overflow: auto;
+}
+.ct-workspace table {
+  font-size: 12px;
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+}
+.ct-workspace thead {
+  position: sticky;
+  top: 0;
+  background: #f4f5f9;
+  z-index: 1;
+}
+.ct-workspace :is(th, td) {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  text-align: left;
+}
+.ct-workspace tr:nth-child(even) {
+  background: #f9f9fc;
+}
+.ct-workspace tbody tr:hover,
+.ct-workspace tr.ct-highlight {
+  background: #edeaff;
+}
+.ct-workspace table button:not(.nm-btn) {
+  padding: 0;
+  border: none;
+  background: none;
+}
+.ct-workspace th button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: bold;
+}
+.ct-workspace th input {
+  margin-top: 4px;
+  padding: 2px 5px;
+  min-width: 78px;
+  font-weight: 400;
+}
+.ct-workspace :is(td button, a) {
+  color: var(--accent);
+}
+.ct-workspace table svg,
+.ct-workspace .ct-overview svg {
+  width: 14px;
+  height: 14px;
+  display: inline;
+  vertical-align: middle;
+}
+.ct-workspace :is(.ct-panel, .ct-note, .ct-overview) {
+  padding: 8px 14px;
+  overflow: auto;
+}
+.ct-workspace .ct-overview :is(.ct-stats, .ct-overhead, .ct-check) {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 6px;
+}
+.ct-workspace .ct-overview small {
+  margin-right: 6px;
+}
+.ct-workspace h3 {
+  margin: 6px 0;
+  font-weight: 700;
+}
+.ct-workspace p {
+  margin: 6px 0;
+}
+.ct-workspace #drawer {
+  position: absolute;
+  right: 0;
+  top: 44px;
+  z-index: 9;
+  width: min(390px, 90%);
+  background: white;
+  padding: 15px;
+  box-shadow: 0 10px 25px #15113629;
+  max-height: 90%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.ct-workspace dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+.ct-workspace dd {
+  margin: 0 0 7px;
+}
+.ct-workspace .ct-shade {
+  position: absolute;
+  inset: 0;
+  background: #14133255;
+  z-index: 15;
+  display: grid;
+  place-items: center;
+}
+.ct-workspace [role="dialog"] {
+  width: min(570px, 94vw);
+  padding: 16px;
+  background: white;
+  border-radius: 9px;
+  max-height: 90%;
+  overflow: auto;
+}
+.ct-workspace .ct-close {
+  float: right;
+}
+.ct-workspace pre {
+  overflow: auto;
+  max-height: 36vh;
+  background: var(--bg);
+  padding: 8px;
+}
+.ct-workspace [role="dialog"] input {
+  margin: 10px 0;
+}
+.ct-workspace .ct-side-toggle {
+  display: none;
+}
+.ct-workspace button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+@container (max-width: 850px) {
+  .ct-workspace #app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ct-workspace .ct-side-toggle {
+    display: block;
+  }
+  .ct-workspace #side {
+    display: none;
+  }
+  .ct-workspace #app.side-open #side {
+    display: block;
+    position: absolute;
+    top: 44px;
+    bottom: 0;
+    left: 0;
+    z-index: 8;
+    width: min(290px, 85%);
+  }
+  .ct-workspace .ct-settings {
+    margin: 0;
+  }
+}
+
+.ct-workspace .ct-deltas {
+  padding: 6px 10px;
+  font-size: 12px;
+  max-height: 100px;
+  overflow: auto;
+  background: #f6f5ff;
+}
+.ct-workspace th[draggable="true"] {
+  cursor: grab;
+}
+.ct-workspace .ct-table :is(td, th) {
+  max-width: 350px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ct-workspace #tablePane .ct-panel {
+  overflow: visible;
+}
+.ct-workspace .ct-tools form {
+  max-width: 100%;
+}

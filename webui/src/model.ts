@@ -26,6 +26,18 @@ export const snapshotSchema = z
       .min(1)
       .max(20)
       .optional(),
+    connections: z
+      .array(
+        z
+          .object({
+            source: z.string().min(1).max(1024),
+            target: z.string().min(1).max(1024),
+            kind: z.enum(["peering", "attachment", "dependency"]),
+          })
+          .strict(),
+      )
+      .max(5000)
+      .optional(),
     resources: z
       .array(
         z
@@ -51,6 +63,22 @@ export const snapshotSchema = z
       .max(5000),
   })
   .strict()
+  .refine((s) => {
+    const ids = new Set(s.resources.map((r) => r.id));
+    const seen = new Set<string>();
+    return (s.connections ?? []).every((c) => {
+      const key = JSON.stringify([c.source, c.target, c.kind]);
+      if (
+        seen.has(key) ||
+        c.source === c.target ||
+        !ids.has(c.source) ||
+        !ids.has(c.target)
+      )
+        return false;
+      seen.add(key);
+      return true;
+    });
+  })
   .refine(
     (s) => new Set(s.resources.map((r) => r.id)).size === s.resources.length,
   )
@@ -131,6 +159,29 @@ export function changes(now: Snapshot, before?: Snapshot): Change[] {
         previous: r.type,
         current: "—",
       });
+  // An omitted link list means unknown. Only compare two declared sets.
+  if (now.connections && before.connections) {
+    const encode = (c: NonNullable<Snapshot["connections"]>[number]) =>
+      JSON.stringify([c.source, c.target, c.kind]);
+    for (const [a, b, added] of [
+      [now, before, true],
+      [before, now, false],
+    ] as const) {
+      const other = new Set(b.connections!.map(encode));
+      const names = new Map(a.resources.map((r) => [r.id, r.name]));
+      for (const link of a.connections!) {
+        if (other.has(encode(link))) continue;
+        const target = names.get(link.target) ?? link.target;
+        rows.push({
+          id: link.source,
+          name: names.get(link.source) ?? link.source,
+          field: "Declared " + link.kind,
+          previous: added ? "—" : target,
+          current: added ? target : "—",
+        });
+      }
+    }
+  }
   return rows;
 }
 export const viewSchema = z

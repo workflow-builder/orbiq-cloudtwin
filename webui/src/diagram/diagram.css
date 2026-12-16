@@ -1,0 +1,100 @@
+.nm-flow { background: #f8f9fd; font-family: "Segoe UI", system-ui, sans-serif; }
+.nm-flow .react-flow__handle { opacity: 0; width: 4px; height: 4px; min-width: 0; min-height: 0; border: 0; pointer-events: none; }
+.nm-flow .react-flow__node { cursor: pointer; transition: opacity .12s; }
+.nm-flow .react-flow__node.dim { opacity: 0.18; }
+.nm-flow .react-flow__node.selected > div { box-shadow: 0 0 0 3px #5946df, 0 6px 16px rgba(37, 99, 235, .25) !important; }
+.nm-flow .react-flow__edge { cursor: pointer; }
+.nm-flow .react-flow__edge-text { pointer-events: none; }
+
+.nm-colhead { position: absolute; width: 280px; font-size: 13px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase;
+  color: #64748b; border-bottom: 2px solid #cbd5e1; padding-bottom: 4px; pointer-events: none; white-space: nowrap; }
+
+.nm-card { width: 100%; height: 100%; box-sizing: border-box; background: #fff; border: 1.5px solid #cbd5e1; border-radius: 9px;
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 0; box-shadow: 0 1px 3px rgba(15, 23, 42, .08); position: relative; }
+.nm-card.sev { border-width: 2.5px; }
+.nm-card:hover { box-shadow: 0 4px 14px rgba(15, 23, 42, .16); }
+.nm-card .body { flex: 1; min-width: 0; }
+.nm-card .t { font-size: 13px; font-weight: 600; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nm-card .meta { display: flex; gap: 8px; font-size: 10.5px; color: #64748b; margin-top: 2px; white-space: nowrap; overflow: hidden; }
+.nm-card .side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.nm-card.faded { opacity: .6; border-style: dashed; }
+.nm-card.changed, .nm-hub.changed { outline: 3px double #f59e0b; outline-offset: 2px; }
+
+.nm-cluster, .nm-app { padding-left: 0; background: linear-gradient(90deg, #f8f9fd, #fff 40%); }
+.nm-cluster .t { font-size: 14px; }
+.nm-cluster.open, .nm-app.open { background: #f4f2ff; border-color: #4338aa; }
+.nm-app .bar { width: 5px; align-self: stretch; border-radius: 8px 0 0 8px; margin-right: 2px; }
+.nm-app .cnt2 { margin-left: 6px; font-size: 10.5px; font-weight: 600; background: #e2e8f0; border-radius: 8px; padding: 0 6px; color: #334155; }
+.envchips { display: flex; gap: 3px; margin-top: 4px; flex-wrap: nowrap; overflow: hidden; }
+.nm-btn.envchip { border-color: #cbd5e1; background: #fff; color: #334155; padding: 0 5px; font-size: 10px; line-height: 16px; display: inline-flex; align-items: center; gap: 3px; }
+.nm-btn.envchip i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
+.nm-btn.envchip.on { background: #4338aa; color: #fff; border-color: #4338aa; }
+.nm-btn.envchip:hover { background: #dbeafe; color: #1e3a8a; }
+.nm-cluster .bar { width: 7px; align-self: stretch; border-radius: 8px 0 0 8px; margin-right: 2px; }
+.nm-cluster .cnt { background: #e2e8f0; color: #0f172a; border-radius: 9px; padding: 0 6px; font-weight: 600; }
+.nm-card .envc i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 3px; }
+.nm-flags { position: absolute; left: 14px; top: -9px; display: flex; gap: 4px; }
+.nm-flag { font-size: 10px; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; border-radius: 9px; padding: 0 6px;
+  font-weight: 600; line-height: 15px; white-space: nowrap; }
+.nm-flag.bypass { background: #dc2626; color: #fff; border-color: #dc2626; }
+.nm-flag.pe { background: #cffafe; color: #155e75; border-color: #67e8f9; }
+.nm-flag.exp-Critical { background: #c00000; color: #fff; border-color: #c00000; }
+.nm-flag.exp-High { background: #e46c0a; color: #fff; border-color: #e46c0a; }
+
+.nm-sub { padding-left: 10px; }
+.nm-sub .dot { width: 11px; height: 11px; border-radius: 50%; flex: none; box-shadow: 0 0 0 2px #fff, 0 0 0 3px #e2e8f0; }
+.nm-sub.open { background: #f4f2ff; border-color: #4338aa; }
+.nm-sub .exptxt { color: #b45309; font-weight: 600; }
+.nm-sub .exptxt.exp-Critical, .nm-sub .exptxt.exp-High { color: #c00000; }
+
+.nm-sev { font-size: 9.5px; color: #fff; border-radius: 4px; padding: 0 5px; font-weight: 700; line-height: 15px; }
+.nm-btn { font: inherit; font-family: "Segoe UI", system-ui, sans-serif; font-size: 10.5px; margin: 0; border: 1px solid #93c5fd; background: #f4f2ff; color: #1d4ed8; border-radius: 5px;
+  padding: 0 6px; line-height: 17px; cursor: pointer; white-space: nowrap; }
+.nm-btn:hover { background: #5946df; color: #fff; }
+
+.nm-hub { width: 100%; height: 100%; box-sizing: border-box; border-radius: 10px; background: #4338aa; color: #fff; padding: 8px 10px;
+  box-shadow: 0 3px 10px rgba(31, 56, 100, .35); border: 2px solid #4338aa; }
+.nm-hub.inferred { background: repeating-linear-gradient(135deg, #2b4a80, #2b4a80 8px, #335590 8px, #335590 16px); border: 2px dashed #a5b4fc; }
+.nm-hub-h { display: flex; gap: 6px; align-items: center; font-size: 14px; white-space: nowrap; overflow: hidden; }
+.nm-hub-h b { overflow: hidden; text-overflow: ellipsis; }
+.nm-hub-h .ic { color: #93c5fd; }
+.nm-hub-m { display: flex; gap: 6px; font-size: 11px; margin: 4px 0; flex-wrap: nowrap; }
+.nm-hub-m span { background: rgba(255, 255, 255, .15); border-radius: 4px; padding: 0 5px; }
+.nm-hub-m .tag { background: #fbbf24; color: #1f2937; font-weight: 700; }
+.nm-hub-f { font-size: 11px; color: #cbd5e1; }
+
+.nm-chip { width: 100%; height: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 6px; background: #fff;
+  border: 1px solid #cbd5e1; border-radius: 6px; padding: 0 8px; font-size: 11.5px; color: #1f2937; white-space: nowrap; overflow: hidden; }
+.nm-chip .t { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+.nm-chip .sub { color: #64748b; font-size: 10.5px; }
+.nm-chip .ic { color: #64748b; }
+.nm-vnet { background: #f1f5f9; }
+.nm-entry { border-left: 5px solid #ef4444; background: #fff7f7; }
+.nm-entry .ic { color: #dc2626; }
+.nm-nva { background: #ecfdf5; border-color: #0f766e; color: #065f46; font-weight: 600; }
+.nm-nva .ic { color: #0f766e; }
+.nm-ext { border-style: dashed; background: #fafafa; color: #475569; }
+.nm-sib { background: #f1f5f9; border-style: dashed; }
+
+.nm-big { width: 100%; height: 100%; box-sizing: border-box; border-radius: 32px; display: flex; align-items: center; justify-content: center;
+  gap: 8px; color: #fff; font-size: 15px; box-shadow: 0 4px 12px rgba(0, 0, 0, .2); }
+.nm-big .ic { font-size: 20px; }
+.nm-internet { background: linear-gradient(135deg, #dc2626, #991b1b); }
+.nm-onprem { background: linear-gradient(135deg, #475569, #1e293b); border-radius: 12px; }
+
+.nm-envg { padding-left: 0; background: #fff; }
+.nm-envg .bar, .nm-cluster .bar { width: 7px; align-self: stretch; border-radius: 8px 0 0 8px; margin-right: 2px; }
+.nm-envg .envname { font-weight: 800; letter-spacing: .6px; font-size: 13px; }
+.nm-envg.open { background: #f8f9fd; border-color: #4338aa; }
+.nm-card .cnt { background: #e2e8f0; color: #0f172a; border-radius: 9px; padding: 0 6px; font-weight: 600; }
+
+.nm-flow .react-flow__edges { z-index: 0; }
+
+.nm-flow .react-flow__node.pinned > div { box-shadow: 0 0 0 2px #fbbf24 !important; }
+.nm-flow .react-flow__node.pinned.current > div { box-shadow: 0 0 0 3px #f59e0b, 0 6px 18px rgba(245, 158, 11, .4) !important; }
+
+/* comparison: what changed */
+.nm-flag.delta { background: #f59e0b; color: #111827; font-weight: 700; }
+.nm-card .deltatxt { background: #f59e0b; color: #111827; font-weight: 700; border-radius: 3px; padding: 0 4px; }
+.nm-flow .react-flow__node.unchanged { opacity: .18; filter: grayscale(.8); }
+.nm-unchanged { border: 1px dashed #94a3b8 !important; background: #f8f9fd !important; color: #64748b; font-style: italic; }
