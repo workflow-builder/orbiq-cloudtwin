@@ -23,12 +23,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 if __package__:
-    from . import organization
+    from . import organization, assessment, providers
     from .library import library, edit
     from .providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from .reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
 else:
-    import organization
+    import organization, assessment, providers
     from library import library, edit
     from providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
@@ -89,20 +89,22 @@ def history():
         return [json.loads(r[0]) for r in conn.execute("SELECT payload FROM snapshots ORDER BY captured DESC,rowid DESC")]
 
 
-def read_organization(provider,account,profile="default",aggregator="",label="",progress=print):
+def read_organization(provider,account,profile="default",aggregator="",label="",progress=print,deep=False):
     if provider=="azure":
-        result=organization.azure(account,progress)
+        result=organization.azure(account,progress,deep)
     elif provider=="aws":
         result=organization.aws(account,profile,aggregator,progress)
     elif provider=="gcp":
         result=organization.gcp(account,progress)
     else:
         raise ReadError("Unsupported organization provider.")
+    if provider=="azure":
+        result["collection"]=dict(version="2026-12-15.2",detailed=bool(deep))
     progress("Saving the organization snapshot to SQLite")
     return save(provider,label=label,**result)
 
 
-def read_scope(provider, account, scope, profile, label="", subscription_wide=False, basic=False):
+def read_scope(provider, account, scope, profile, label="", subscription_wide=False, basic=False,deep=False,progress=print):
     if not isinstance(label,str) or len(label)>60:
         raise ValueError("Invalid snapshot label.")
     if provider == "azure" and basic:
@@ -110,9 +112,9 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
         return save("azure", sid, "azure-resource-list", rows, label=label,
                     checks=[dict(kind="Subscription resources",count=len(rows))])
     if provider == "azure" and subscription_wide:
-        sid, rows, links, review = azure_inventory(account)
+        sid, rows, links, review = azure_inventory(account,deep,progress)
         return save("azure", sid, "azure-subscription", rows, label=label, connections=links, review=review,
-                    checks=[dict(kind="Subscription resources", count=len(rows))])
+                    checks=[dict(kind="Subscription resources", count=len(rows))],collection=dict(version="2026-12-15.2",detailed=bool(deep)))
     if provider == "gcp" and scope == "project-wide":
         rows, checks = project_inventory(account)
         missing = [item["kind"] for item in checks if "error" in item]
@@ -124,6 +126,11 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
         return save(provider,account,scope,rows,missing=missing,checks=checks,label=label)
     account, rows = inventory(provider,account,scope,profile)
     kind = {"azure":"Resource group members","aws":"Stack resources","gcp":"Compute instance"}[provider]
+    if provider=="azure":
+        review,links=[],[]
+        assessment.collect(providers,account,{account:account},rows,review,False,progress,deep,{},links,group=scope)
+        return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label,
+                    connections=links,review=review,collection=dict(version="2026-12-15.2",detailed=bool(deep)))
     return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label)
 
 
@@ -186,7 +193,7 @@ def demo_data():
     for provider, (scope, region, services) in examples.items():
         for days in (7, 0):
             rows = []
-            for category, kind, name, state in services[:-1] if days else services:
+            for category, kind, name, state in services[:-1] if days and provider!="azure" else services:
                 if days and name in ("vm-catalog-01", "ShippingWorker", "storefront"):
                     state = "Paused"
                 rows.append(dict(id=f"{scope}/{name}", name=name, type=kind, category=category,
@@ -218,9 +225,18 @@ def demo_data():
                                      region=region, state=state, environment="Production",
                                      management="Operations / Retail", subscription="sub-retail-prod", **fields))
                 links.append(dict(source=f"{scope}/app-checkout",target=f"{scope}/checkout-logs",kind="attachment"))
-                review = [dict(table="Public exposure",name="Recorded exceptions",count=3 if days else 2,
-                               category="Managed service",rating="Medium",confidence="High",
-                               environment="Production",code="Review",score="4–6")]
+                # Exercise the same review engine as a real configuration snapshot.
+                index={r["id"]:r for r in rows}
+                raw={"subs":[dict(subscriptionId="demo",name="Retail-prod")],"paas":[]}
+                for name,kind,net in [
+                    ("stretailarchive","microsoft.storage/storageaccounts",dict(pna="Enabled",acl={"defaultAction":"Allow"},blobPublic=bool(days))),
+                    ("app-checkout","microsoft.web/sites",dict(pna="Enabled")),
+                ]:
+                    raw["paas"].append(dict(id=f"{scope}/{name}",name=name,type=kind,subscriptionId="demo",net=net))
+                index[f"{scope}/stretailarchive"]["blobAccess"]="Allowed" if days else "Disabled"
+                review=[]
+                assessment.apply(assessment.evaluate(raw),index,{},review)
+                review.append(dict(table="Coverage",name="Azure configuration review",category="Fictional configuration",count=2))
             stamp = today - datetime.timedelta(days=days)
             save(provider, "demo", scope, rows, connections=links, review=review, captured=stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
 
@@ -302,11 +318,11 @@ def console(port=0, browser=True, demo=False):
                         print("Reading approved metadata via", TOOLS[provider], flush=True)
                         if req.get("inventory")=="organization":
                             snap = read_organization(provider,req["account"].strip(),profile,
-                                                     req.get("aggregator","").strip(),req.get("label",""),progress)
+                                                     req.get("aggregator","").strip(),req.get("label",""),progress,req.get("deep")=="on")
                         else:
                             snap = read_scope(provider,req["account"].strip(),req["scope"].strip(),profile,
                                               req.get("label",""),req.get("inventory")=="subscription",
-                                              req.get("inventory")=="basic")
+                                              req.get("inventory")=="basic",req.get("deep")=="on",progress)
                         print("Saved",len(snap["resources"]),"records to",HOME / "history.sqlite", "·",snap["id"],flush=True)
                         return self.send(payload({"id":snap["id"]}))
                     except ReadError as exc:
@@ -403,7 +419,11 @@ def main():
     org.add_argument("--profile",default="default")
     org.add_argument("--aggregator",default="",help="Optional AWS Config aggregator name")
     org.add_argument("--label",default="")
+    org.add_argument("--deep",action="store_true", help="Include optional Azure settings via read-only ARM requests")
     collect = commands.add_parser("collect",help="Read a selected Azure subscription through Resource Graph")
+    collect.add_argument("--deep",action="store_true",help="Include optional settings via read-only ARM requests")
+    for command in (collect,org):
+        command.add_argument("--deep-filter",help="Limit extra Azure reads to matching subscription or management group names (regular expression)")
     collect.add_argument("subscription")
     collect.add_argument("--label",default="")
     inventory_import = commands.add_parser("import-inventory", help="Import selected inventory columns from a completed NetMap snapshot")
@@ -418,6 +438,12 @@ def main():
     for cmd in ("publish", "export", "excel"):
         commands.add_parser(cmd).add_argument("id")
     args = parser.parse_args()
+    if getattr(args,"deep_filter",None):
+        import re
+        try:
+            re.compile(args.deep_filter)
+        except re.error:
+            parser.error("Invalid --deep-filter expression")
     if args.cmd in (None,"console","serve","status"):
         print("ORBIQ CloudTwin · Checking local CLI settings only…",flush=True)
         if args.cmd == "status":
@@ -437,10 +463,10 @@ def main():
     elif args.cmd == "connect":
         sign_in(args.provider, args.profile)
     elif args.cmd == "organization":
-        snap=read_organization(args.provider,args.account,args.profile,args.aggregator,args.label)
+        snap=read_organization(args.provider,args.account,args.profile,args.aggregator,args.label,deep=args.deep_filter or args.deep)
         print("Saved locally:",snap["id"],len(snap["resources"]),"records")
     elif args.cmd == "collect":
-        snap = read_scope("azure",args.subscription,"","default",args.label,True)
+        snap = read_scope("azure",args.subscription,"","default",args.label,True,deep=args.deep_filter or args.deep)
         print("Saved locally:",snap["id"],len(snap["resources"]),"resources")
     elif args.cmd == "capture":
         snap = read_scope(args.provider,args.account,args.scope,args.profile,args.label)

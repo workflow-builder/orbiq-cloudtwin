@@ -31,6 +31,10 @@ export function layerData(
     (r) => r.endpointScope === "Cross-subscription",
   );
   const egress = rows.filter((r) => r.egress);
+  const exposed = new Map<string, number>();
+  for (const e of audits)
+    if (e.table === "Public exposure" && e.resourceId)
+      exposed.set(e.resourceId, (exposed.get(e.resourceId) ?? 0) + e.count);
   const exposure = audits
     .filter((r) => r.table === "Public exposure")
     .reduce((n, r) => n + r.count, 0);
@@ -39,6 +43,7 @@ export function layerData(
     cross,
     egress,
     exposure,
+    exposed,
     unknown: endpoints.filter((r) => !r.endpointScope).length,
     counts: {
       public: exposure,
@@ -141,10 +146,33 @@ export function topology(
     levels && group !== "environment" && rows.some((r) => r.environment);
   const subscriptions =
     levels && group !== "subscription" && rows.some((r) => r.subscription);
+  // Endpoint attachments belong to their own layer, never the hub inventory.
+  const endpointLinks = links.filter(
+    (l) => l.kind === "attachment" && isPrivateEndpoint(byId.get(l.source)!),
+  );
+  links = links.filter(
+    (l) => l.kind !== "attachment" || !isPrivateEndpoint(byId.get(l.source)!),
+  );
+  // A tenant can contain hundreds of gateway-to-app attachments. Group those sources
+  // in the overview, without dropping any endpoints from the selection or connections table.
+  const gatewaySources = new Set(
+    links
+      .filter(
+        (l) =>
+          l.kind === "attachment" &&
+          /application ?gateways?/i.test(byId.get(l.source)!.type),
+      )
+      .map((l) => l.source),
+  );
+  const groupGateways = gatewaySources.size > 12;
+  const sourceKey = (id: string) =>
+    groupGateways && gatewaySources.has(id)
+      ? "hub:gateways"
+      : "hub:" + ids.get(id);
   const parentLinks = new Map<string, Set<string>>();
   for (const { source, target } of links) {
     if (!parentLinks.has(target)) parentLinks.set(target, new Set());
-    parentLinks.get(target)!.add("hub:" + ids.get(source));
+    parentLinks.get(target)!.add(sourceKey(source));
   }
   const hierarchy = hierarchyLabels[provider];
   const nested = group === "management";
@@ -161,11 +189,13 @@ export function topology(
       ? hierarchy.leaves
       : columns[group];
   const captions: Record<string, string> = {
+    nva: "Scope totals",
     cluster: groupLabel,
     app: "Applications",
     sub: hierarchy.leaves,
     envg: "Environments",
     vnet: "Resources",
+    entry: "Resources",
     unchanged: "Resources",
   };
   const titles = new Map<number, Set<string>>();
@@ -186,6 +216,15 @@ export function topology(
     );
     if (overlay && ["cluster", "envg", "app", "sub"].includes(data.kind)) {
       const { active } = overlay;
+      if (active.includes("public")) {
+        data.n_exp = data.members.reduce(
+          (sum, r) => sum + (overlay.data.exposed.get(r.id) ?? 0),
+          0,
+        );
+        data.exp = ["Critical", "High", "Medium", "Low"].find((level) =>
+          data.members.some((r) => r.exposure === level),
+        );
+      }
       if (active.includes("pe"))
         data.n_pe_in = data.members.filter(
           (r) => r.endpointScope === "Cross-subscription",
@@ -229,10 +268,23 @@ export function topology(
   const outgoing = new Map<string, number>();
   for (const l of links)
     outgoing.set(l.source, (outgoing.get(l.source) ?? 0) + 1);
+  if (groupGateways) {
+    const gateways = Array.from(gatewaySources, (id) => byId.get(id)!);
+    add({
+      id: "hub:gateways",
+      label: "App gateways × " + gateways.length,
+      kind: "hub",
+      readable: true,
+      family: "Application gateway",
+      members: gateways,
+      count: links.filter((l) => gatewaySources.has(l.source)).length,
+    });
+  }
   for (const [id, count] of outgoing) {
     const r = byId.get(id)!;
-    const key = "hub:" + ids.get(id);
+    const key = sourceKey(id);
     hubs.set(id, key);
+    if (key === "hub:gateways") continue;
     add({
       id: key,
       label: r.name,
@@ -323,7 +375,11 @@ export function topology(
         boxes.set(r.id, id);
         add({
           id,
-          kind: "vnet",
+          kind:
+            overlay?.active.includes("public") && overlay.data.exposed.has(r.id)
+              ? "entry"
+              : "vnet",
+          exp: r.exposure,
           label: r.name,
           info: r.name + " · " + r.type,
           up: parent,
@@ -433,7 +489,7 @@ export function topology(
   const bundles = new Map<string, Link[]>();
   for (const l of links) {
     const key = JSON.stringify([
-      l.source,
+      sourceKey(l.source),
       roots.get(l.target),
       l.kind,
       l.delta,
@@ -447,12 +503,16 @@ export function topology(
     link(
       hubs.get(first.source)!,
       dest,
-      [byId.get(first.source)!, ...bundle.map((l) => byId.get(l.target)!)],
+      [
+        ...new Set(
+          bundle.flatMap((l) => [byId.get(l.source)!, byId.get(l.target)!]),
+        ),
+      ],
       first.delta || first.kind,
       first.kind + (bundle.length > 1 ? " × " + bundle.length : ""),
     );
   }
-  // These are scope totals. Drawing a path here would imply connectivity the snapshot does not establish.
+  // Only resource-linked review rows can create a configuration edge.
   if (overlay) {
     const { active, data } = overlay;
 
@@ -463,6 +523,72 @@ export function topology(
         label: "Internet · " + data.exposure,
         members: [],
       });
+    if (active.includes("public") && data.exposed.size) {
+      const members = rows.filter(
+        (r) => data.exposed.has(r.id) && roots.has(r.id),
+      );
+      for (const [root, items] of buckets(members, (r) => roots.get(r.id)!)) {
+        link("layer-public", root, items, "public", "Configuration review");
+      }
+    }
+    // Bundle egress by category. Avoid treating an inventory-only gateway as a WAN connection.
+    if (active.includes("egress")) {
+      const direct = data.egress.filter(
+        (r) => r.egress === "direct-internet" && roots.has(r.id),
+      );
+      const via = data.egress.filter(
+        (r) => r.egress?.includes("nva") && roots.has(r.id),
+      );
+      if (direct.length) {
+        if (!active.includes("public") || !data.exposure)
+          add({
+            id: "layer-outbound",
+            kind: "internet",
+            label: "Internet",
+            members: direct,
+          });
+        for (const [root, items] of buckets(direct, (r) => roots.get(r.id)!))
+          link(
+            root,
+            active.includes("public") && data.exposure
+              ? "layer-public"
+              : "layer-outbound",
+            items,
+            "direct",
+            "Direct egress",
+          );
+      }
+      if (via.length) {
+        add({
+          id: "layer-nva",
+          kind: "nva",
+          column: 0,
+          label: "NVA egress · " + via.length,
+          members: via,
+        });
+        for (const [root, items] of buckets(via, (r) => roots.get(r.id)!))
+          link(root, "layer-nva", items, "egress", "NVA egress");
+      }
+    }
+    if (active.includes("pe")) {
+      const pairs = new Map<
+        string,
+        { a: string; b: string; members: Set<Resource> }
+      >();
+      for (const l of endpointLinks) {
+        const from = byId.get(l.source)!,
+          to = byId.get(l.target)!;
+        if (from.endpointScope !== "Cross-subscription") continue;
+        const a = boxes.get(l.source),
+          b = boxes.get(l.target);
+        if (!a || !b || a === b) continue;
+        const key = JSON.stringify([a, b]);
+        if (!pairs.has(key)) pairs.set(key, { a, b, members: new Set() });
+        pairs.get(key)!.members.add(from).add(to);
+      }
+      for (const { a, b, members } of pairs.values())
+        link(a, b, [...members], "pe", "Cross-subscription endpoint");
+    }
     if (active.includes("onprem") && data.gateways.length)
       add({
         id: "layer-gateways",

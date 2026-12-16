@@ -621,6 +621,10 @@ export function Review(props: Props) {
     details(r);
   }
   function selectBox(i?: Item) {
+    if (i?.id === "layer-nva" || i?.id === "layer-outbound") {
+      show("Egress");
+      return;
+    }
     if (i?.id === "layer-public") {
       show("Public exposure");
       return;
@@ -717,7 +721,21 @@ export function Review(props: Props) {
       data: layerData(visible, scopedReview(snap, visible) ?? []),
     };
   }, [active, info, rows, index, snap, neighbours, result?.onMap, types]);
-  const logs = current.filter((r) => r.category === "Diagnostics");
+  const logs = current.filter(
+    (r) => r.category === "Diagnostics" || !!r.settings,
+  );
+  const coverageReview = snap.review?.find(
+    (r) => r.table === "Coverage" && r.name === "Azure configuration review",
+  );
+  const reviewed =
+    !!coverageReview || snap.review?.some((r) => r.table === "Public exposure");
+  const exposureNotice = !reviewed
+    ? "Exposure not assessed in this snapshot."
+    : coverageReview?.category === "Partial"
+      ? "Partial exposure review. Check missing data in Coverage."
+      : !coverageReview
+        ? "Grouped exposure totals only."
+        : "";
   const subsets: [string, Resource[]][] = [
     [names.groups, current.filter(isDirectory)],
     [names.leaves, current.filter(isOwner)],
@@ -764,11 +782,21 @@ export function Review(props: Props) {
   );
 
   const auditTabs = [
-    ...new Set(
-      snap.review?.map((q) => q.table).filter((t) => t !== "Coverage"),
-    ),
+    ...new Set([
+      ...(snap.review ?? [])
+        .map((q) => q.table)
+        .filter((t) => t !== "Coverage"),
+      ...(coverageReview ? ["Public exposure" as const] : []),
+    ]),
   ];
-  const auditRows = audits.filter((r) => r.table === tab);
+  const auditRows = (
+    tab === "Public exposure"
+      ? (scopedReview(
+          snap,
+          rows.filter((r) => index.has(r.id)),
+        ) ?? [])
+      : audits
+  ).filter((r) => r.table === tab);
   const selectedIds = new Set(choice?.members.map((r) => r.id));
   const selectedChanges = scoped.filter((d) => selectedIds.has(d.id));
   const investigationChanges = React.useMemo(() => {
@@ -1051,7 +1079,8 @@ export function Review(props: Props) {
             </label>
             <div className="sub-h">Layers</div>
             {(Object.keys(layerNames) as Layer[]).map((k) => {
-              const count = info.counts[k];
+              const count =
+                k === "public" ? overlay.data.counts.public : info.counts[k];
               const target = {
                 public: "Public exposure",
                 egress: "Egress",
@@ -1083,6 +1112,13 @@ export function Review(props: Props) {
                     >
                       {count}
                     </button>
+                  ) : k === "public" && coverageReview ? (
+                    <button
+                      title="Review configuration coverage"
+                      onClick={() => show("Public exposure")}
+                    >
+                      {coverageReview.category === "Partial" ? "?" : "0"}
+                    </button>
                   ) : (
                     <span
                       className="muted"
@@ -1094,6 +1130,7 @@ export function Review(props: Props) {
                 </div>
               );
             })}
+            {exposureNotice && <p className="muted">{exposureNotice}</p>}
             {Object.values(info.counts).some((n) => !n) && (
               <div className="muted">
                 — No matching records in this scope.{" "}
@@ -1458,10 +1495,21 @@ export function Review(props: Props) {
                   <Audit
                     key={tab}
                     rows={auditRows}
+                    locate={(id) => {
+                      const row = index.get(id);
+                      if (row) {
+                        show("Resources");
+                        locate(row);
+                      }
+                    }}
                     names={ownerNames}
                     title={tab}
                     baseline={
                       previous &&
+                      !gaps.detailed &&
+                      !types.length &&
+                      !neighbours &&
+                      !result?.onMap &&
                       tab === "Public exposure" &&
                       !previous.missing?.includes(tab)
                         ? scopedReview(previous, prior)?.filter(
@@ -1640,6 +1688,13 @@ export function Review(props: Props) {
                 {tab === "Coverage" && (
                   <div className="ct-panel">
                     <h3>Data coverage</h3>
+                    <p>
+                      {exposureNotice ||
+                        "Exposure review · " + coverageReview?.category}{" "}
+                      {snap.provider === "azure" && !reviewed
+                        ? "Use the Resource Graph subscription or tenant option to assess supported services."
+                        : ""}
+                    </p>
                     {snap.collection && (
                       <p>
                         Collection {snap.collection.version}
@@ -1806,11 +1861,13 @@ export function Review(props: Props) {
 }
 
 function Audit({
+  locate,
   rows,
   names,
   title,
   baseline,
 }: {
+  locate?: (id: string) => void;
   rows: ReviewRow[];
   names: Map<string, string>;
   title: string;
@@ -1818,7 +1875,11 @@ function Audit({
 }) {
   const [filter, setFilter] = useState(""),
     [limit, more] = useState(200),
-    [sort, setSort] = useState(2),
+    [sort, setSort] = useState(() =>
+      title === "Public exposure" && rows.some((r) => r.score)
+        ? 3 + reviewKeys.filter((k) => rows.some((r) => r[k])).indexOf("score")
+        : 2,
+    ),
     [reverse, flip] = useState(true),
     [rating, setRating] = useState(""),
     [confidence, setConfidence] = useState("");
@@ -1827,7 +1888,7 @@ function Audit({
   const fields = reviewKeys.filter((k) => rows.some((r) => r[k]));
   const heading = [
     "Scope",
-    exposure || policy ? "Type" : "Category",
+    exposure || policy ? "Type" : title === "Findings" ? "Finding" : "Review",
     "Count",
     ...fields.map((k) => reviewFields[k]),
   ];
@@ -1906,7 +1967,11 @@ function Audit({
           aria-label="Filter totals"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter totals"
+          placeholder={
+            fields.includes("resource")
+              ? "Filter resources and findings"
+              : "Filter totals"
+          }
         />
         <button onClick={() => download(title + ".csv", csv(grid))}>CSV</button>
         <button
@@ -1935,9 +2000,11 @@ function Audit({
       {exposure && (
         <div className="ct-note">
           {!rows.length
-            ? "No matching exposure groups. Clear scope filters to see the full report."
+            ? "No review entries in this scope. Check Coverage for missing data."
             : fields.length
-              ? "Recorded configuration by subscription or snapshot. Counts include all records in each matching group."
+              ? fields.includes("resource")
+                ? "Configuration review only. A public policy or an account that allows anonymous blobs does not prove public data access. Select a resource to locate it."
+                : "Recorded configuration by subscription or snapshot. Counts include all records in each matching group."
               : "This snapshot contains only totals. Reimport the original database for available detail."}
         </div>
       )}
@@ -1967,11 +2034,20 @@ function Audit({
             </tr>
           </thead>
           <tbody>
-            {filtered.slice(0, limit).map(({ cells }, i) => (
+            {filtered.slice(0, limit).map(({ cells, r }, i) => (
               <tr key={i}>
                 {cells.map((value, j) => (
                   <td key={j} title={value}>
-                    {value}
+                    {j >= 3 &&
+                    fields[j - 3] === "resource" &&
+                    r.resourceId &&
+                    locate ? (
+                      <button onClick={() => locate(r.resourceId!)}>
+                        {value}
+                      </button>
+                    ) : (
+                      value
+                    )}
                   </td>
                 ))}
               </tr>

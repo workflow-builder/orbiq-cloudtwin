@@ -34,7 +34,7 @@ function Flags({ d }) {
   return (
     <div className="nm-flags">
       {d.delta > 0 && <span className="nm-flag delta" title="Changes since the compared snapshot (see the Drift tab)">Δ {d.delta}</span>}
-      {d.n_exp > 0 && <span className={"nm-flag exp-" + d.exp} title="Internet-facing items (configured exposure)">⚠ {d.n_exp} exposed</span>}
+      {d.n_exp > 0 && <span className={"nm-flag exp-" + d.exp} title="Configuration exposure records">⚠ {d.n_exp}</span>}
       {d.n_bypass > 0 && <span className="nm-flag bypass" title="Spoke-to-spoke peerings inside this group (bypass the hub firewall)">⇄ {d.n_bypass} bypass</span>}
       {d.egressTotals && <span className="nm-flag egress" title={d.egressTotals}>Egress</span>}
       {d.gatewayCount > 0 && <span className="nm-flag gateway" title="Gateway records">{d.gatewayCount} GW</span>}
@@ -136,7 +136,6 @@ export const SubNode = memo(({ data: d }) => {
           <span>{d.env}</span>
           {d.count > 0 && <span>{d.count} items</span>}
           {d.n_findings > 0 && <span>{d.n_findings} findings</span>}
-          {d.n_exp > 0 && <span className={"exptxt exp-" + d.exp}>⚠ {d.n_exp}</span>}
           {d.delta > 0 && <span className="deltatxt" title="Changes since the compared snapshot">Δ {d.delta}</span>}
         </div>
       </div>
@@ -161,7 +160,7 @@ export const VNetNode = memo(({ data: d }) => (
 export const EntryNode = memo(({ data: d }) => (
   <div className="nm-chip nm-entry" style={{ borderLeftColor: SEVC[d.exp] || "#ef4444" }}>
     <Handles />
-    <span className="ic">⚠</span><span className="t" title={d.label}>{d.label}</span><Sev v={d.exp} />
+    <span className="ic">⚠</span><span className="t" title={d.info || d.label}>{d.label}</span><Sev v={d.exp} />
   </div>
 ));
 export const InternetNode = memo(({ data: d }) => (

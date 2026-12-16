@@ -1,7 +1,7 @@
 import React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, MarkerType, ViewportPortal,
+  ReactFlow, ReactFlowProvider, BaseEdge, Background, Controls, MiniMap, MarkerType, ViewportPortal,
   useReactFlow, useNodesState, useEdgesState, getNodesBounds, getViewportForBounds,
 } from "@xyflow/react";
 import { toPng, toSvg } from "html-to-image";
@@ -14,6 +14,14 @@ const DASH = { attachment: "7 3", dependency: "2 3", pe: "2 5", egress: "7 5", d
 const ARROW = new Set(["public", "egress", "direct"]);
 
 function flag(classes, c) { return (" " + (classes || "") + " ").includes(" " + c + " "); }
+
+// Keep cross-column layer paths above the hub cards and below the headings.
+function LayerEdge({sourceX:x,sourceY:y,targetX:a,targetY:b,style,markerStart,markerEnd,data,interactionWidth}) {
+  const offset = data.kind==="public" ? 0 : data.kind==="direct" ? 5 : 10;
+  const path = "M"+x+","+y+" H"+(x+21+offset)+" V"+(Math.min(0,y,b)-20-offset)+" H"+(a-23-offset)+" V"+b+" H"+a;
+  return <BaseEdge path={path} style={style} markerStart={markerStart} markerEnd={markerEnd} interactionWidth={interactionWidth}/>;
+}
+const edgeTypes = { layer:LayerEdge };
 
 export function convert(g) {
   const nodes = g.nodes.map((n) => {
@@ -41,13 +49,13 @@ export function convert(g) {
     const faded = flag(e.classes, "faded");
     const width = kind === "contains" ? 1.6 : kind === "public" || kind === "direct" ? 1.4 :
       Math.min(6, 1.6 + Math.log2(d.count || 1) * 0.8) + (kind === "bypass" ? 1 : 0);
-    const fromInternet = kind === "public" || kind === "direct";
+    const fromInternet = ["public","direct","egress"].includes(kind);
     const dash = flag(e.classes, "xt") || flag(e.classes, "bad") ? "8 5" : DASH[kind];
     const marker = ARROW.has(kind) ? { type: MarkerType.ArrowClosed, color, width: 16, height: 16 } : undefined;
     edges.push({
       id: d.id, source: swap ? d.target : d.source, target: swap ? d.source : d.target,
       sourceHandle: same ? "rs" : "r", targetHandle: same ? "rt" : "l",
-      type: same || a.data.kind === "hub" ? "default" : "smoothstep",
+      type: fromInternet && Math.abs(ca-cb)>1 ? "layer" : same || a.data.kind === "hub" ? "default" : "smoothstep",
       data: { raw: d, kind, color, width, faded },
       ariaLabel: d.label || "Group membership",
       markerEnd: !swap ? marker : undefined, markerStart: swap ? marker : undefined,
@@ -286,7 +294,7 @@ function Inner({ opts, onReady }) {
   return (
     <ReactFlow
       ref={canvas} className="nm-flow"
-      nodes={viewNodes} edges={viewEdges} nodeTypes={nodeTypes}
+      nodes={viewNodes} edges={viewEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
       onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
       nodesConnectable={false} elementsSelectable minZoom={0.001} maxZoom={2.5}
       onlyRenderVisibleElements={big} proOptions={{ hideAttribution: true }}

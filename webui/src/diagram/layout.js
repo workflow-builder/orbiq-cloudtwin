@@ -113,7 +113,7 @@ export function layoutLR(nodes, edges) {
     arr.forEach(([n, c]) => { const h = sizeOf(n.data.kind)[1]; const top = Math.max(c - h / 2, l); pos[n.id] = { x, y: top }; l = top + h + 40; });
   };
   let t0 = 0;  // Internet / on-prem: stacked from the top
-  nodes.filter((n) => colOfNode(n) === 0).sort((a, b) => (a.data.kind === "internet" ? -1 : 1)).forEach((n) => {
+  nodes.filter((n) => colOfNode(n) === 0).sort((a, b) => (colOf(a.data.kind)-colOf(b.data.kind) || Number(b.data.kind==="internet")-Number(a.data.kind==="internet"))).forEach((n) => {
     pos[n.id] = { x: xOf.get(0), y: t0 }; t0 += sizeOf(n.data.kind)[1] + 40;
   });
   side(nodes.filter((n) => !pos[n.id]), xOf.get(7) ?? left);

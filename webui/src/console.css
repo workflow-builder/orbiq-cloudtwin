@@ -623,7 +623,10 @@
   gap: 15px;
   margin: 20px 0;
 }
-.ct-console .ct-launcher form :is(input:not([type="hidden"]):not([type="checkbox"]), select) {
+.ct-console
+  .ct-launcher
+  form
+  :is(input:not([type="hidden"]):not([type="checkbox"]), select) {
   height: 42px;
   width: 100%;
   margin: 5px 0 0;
@@ -851,4 +854,16 @@
   height: 16px;
   margin: 0;
   accent-color: var(--vio);
+}
+
+.ct-console .ct-deep input[type="checkbox"] {
+  width: auto;
+  margin: 0 5px 0 0;
+  display: inline;
+}
+.ct-console .ct-deep small {
+  display: block;
+  font-weight: 400;
+  line-height: 1.45;
+  margin: 4px 0 0;
 }

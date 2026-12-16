@@ -32,7 +32,7 @@ Diff writes a CSV to `exports/`. Prune previews old snapshots. Add `--yes` to de
 
 Run commands from the cloned repository root. Choose a distinct series name for each source. An inventory import reads selected columns from an existing completed NetMap SQLite snapshot. It leaves the original file untouched. Import again to include recorded peerings, hub groups and review totals from older files. Previously imported copies stay unchanged.
 
-The importer supports up to 100,000 inventory records. Findings, public exposure, NSG rules and NVA next hops are grouped counts. Raw rules, addresses and evidence stay in the original database. Drift skips diagnostics when collection depth differs. When query versions differ, it also skips managed service types recorded on only one side.
+The importer supports up to 100,000 inventory records. Findings and exposure records retain resource links when available. Older aggregate reports, NSG rules and NVA next hops use grouped counts. Raw rules, addresses and evidence stay in the original database. Drift skips diagnostics when collection depth differs. When query versions differ, it also skips managed service types recorded on only one side.
 
 ```sh
 python3 cloudtwin.py import-inventory /path/to/snapshot.sqlite retail
@@ -47,7 +47,7 @@ python3 cloudtwin.py export SNAPSHOT_ID
 
 ## Layer coverage
 
-An inventory read may have only a subset of the layers. Import a completed snapshot again if an older CloudTwin copy lacks private endpoint classifications. The importer keeps the cross-subscription flag and omits the target account. Internet totals come from the recorded exposure review. Gateway counts alone do not confirm an on-premises connection. Egress badges summarize recorded classifications. Hover a badge for the breakdown.
+An inventory read may have only a subset of the layers. Import a completed snapshot again if an older CloudTwin copy lacks private endpoint classifications. The importer links private endpoints to targets already present in the inventory. Internet totals count configuration records. A single resource may have multiple records. Gateway counts alone do not confirm an on-premises connection. Egress badges summarize recorded classifications. Hover a badge for the breakdown.
 
 The viewer operates on saved records. It does not probe endpoints, reconstruct live request paths or infer blast radius. Map overlays leave table filters unchanged.
 
@@ -65,3 +65,23 @@ python3 cloudtwin.py
 ```
 
 Open the new copy in Recent snapshots. It keeps the capture time and replaces the link list. The original snapshot remains unchanged. The demo includes fictional links. Azure subscription reads include peerings when both networks appear in the selected inventory. Other live reads provide inventory only.
+
+## Azure review coverage
+
+CloudTwin runs the original Azure classification passes in memory. The service list is in [queries.py](../nm/queries.py) and the weights are in [scoring.json](../config/scoring.json). A configuration review does not probe workloads or verify anonymous data access.
+
+| Area | What the viewer retains |
+| --- | --- |
+| Managed services | Access classification, private endpoint count, IP rule count, default action when reported and the anonymous blob policy for Storage |
+| Network review | Exposure mechanism, protection summary, score, rating and confidence for supported public IP associations, load balancers, application gateways and Front Door |
+| Findings | Review code, severity, confidence, resource link when recorded and recommended action |
+| Topology | Scope hierarchy, peering, endpoint targets in inventory, matching gateway and App Service names, egress classes and gateway summaries |
+| History | Resource changes, score and policy changes, review filters and baseline counts |
+
+Optional settings use read-only Azure management requests. Unavailable reads appear in Coverage. A resource group review can miss connections outside that group. Resource list mode, AWS and Google Cloud inventory do not run Azure review rules.
+
+### Differences from the research viewer
+
+CloudTwin stores projected metadata. Raw rule bodies, addresses, hostnames, evidence strings and live Azure actor history stay out of shared reports. NVA and security rule tables summarize records. An inventory-only snapshot cannot be rescored without the original evidence. Collect a new snapshot or reimport a completed database. The hosted viewer reads published metadata and cannot use the terminal session.
+
+For maintainers with the reference checkout, run `python3 tests/compare_reference.py /path/to/netmap` to compare rule definitions, queries and scoring. Run `npm test` for the portable package and browser fixtures.

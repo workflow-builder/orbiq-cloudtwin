@@ -107,4 +107,5 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
 }
 .nm-chip .sub { max-width: 42%; }
+.nm-flow .nm-entry .nm-sev { flex: none; }
 .nm-flags { right: 6px; }

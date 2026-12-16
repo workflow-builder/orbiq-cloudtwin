@@ -1,5 +1,10 @@
 """Scoped configuration inventory. Only provider CLIs handle cloud credentials."""
 import json
+import sys
+if __package__:
+    from . import assessment
+else:
+    import assessment
 import re
 import shutil
 import subprocess
@@ -306,8 +311,8 @@ def azure_basic_inventory(subscription):
     return sid, rows
 
 
-def graph_rows(sid, query, subscriptions=None):
-    options = {"resultFormat":"objectArray","$top":1000}
+def graph_rows(sid, query, subscriptions=None, top=1000):
+    options = {"resultFormat":"objectArray","$top":top}
     tokens = set()
     count = 0
     while True:
@@ -336,15 +341,15 @@ def graph_rows(sid, query, subscriptions=None):
         options["$skipToken"] = token
 
 
-def azure_inventory(subscription):
+def azure_inventory(subscription, deep=False, progress=print):
     """Read inventory for the single subscription selected by the operator."""
     account = run("azure", ["account", "show", "--subscription", check(subscription),
                             "--query", "{id:id,name:name}", "-o", "json"])
     sid = check(account["id"])
-    return azure_resources(sid, {sid.lower():account["name"]})
+    return azure_resources(sid, {sid.lower():account["name"]}, deep=deep, progress=progress)
 
 
-def azure_resources(sid, subscriptions, hierarchy=False, progress=None):
+def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=False, directory=None):
     rows, ids = [], set()
     networks, peers, policies = {}, set(), {}
     query = ("Resources | project id, name, type, region=location, resourceGroup, "
@@ -378,7 +383,7 @@ def azure_resources(sid, subscriptions, hierarchy=False, progress=None):
                 raise ReadError("Inconsistent Resource Graph result. Retry the read.")
             ids.add(rid)
             resource_type = row["type"].lower()
-            # Retain policy totals only. This setting alone cannot establish reachability.
+            # Keep policy totals separate from the resource-specific configuration review.
             policy = str(item.get("publicPolicy") or "").strip().lower()
             if policy:
                 label = {"enabled":"Enabled", "disabled":"Disabled",
@@ -403,4 +408,5 @@ def azure_resources(sid, subscriptions, hierarchy=False, progress=None):
     review = [dict(table="Access policies", name=kind, policy=label, count=count,
                    **({"owner":owner} if hierarchy else {}))
               for (owner,kind,label),count in sorted(policies.items())]
+    assessment.collect(sys.modules[__name__],sid,subscriptions,rows,review,hierarchy,progress or print,deep,directory or {},links)
     return sid.lower(), rows, links, review

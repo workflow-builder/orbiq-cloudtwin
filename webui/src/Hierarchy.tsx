@@ -342,7 +342,13 @@ function Legend({
         Object.keys(d.envs ?? {}).forEach((v) => envs.add(v));
       else envs.add(String(d.env || "unknown"));
       if (d.sev) severity.add(String(d.sev));
-      for (const f of ["n_pe_in", "gatewayCount", "egressTotals", "delta"])
+      for (const f of [
+        "n_exp",
+        "n_pe_in",
+        "gatewayCount",
+        "egressTotals",
+        "delta",
+      ])
         if (d[f]) flags.add(f);
     }
     return {
@@ -416,6 +422,11 @@ function Legend({
         {!!kinds.size && <div className="lsec">Boxes</div>}
         {kinds.has("internet") &&
           swatch("Internet", { background: "#b91c1c", borderRadius: 8 })}
+        {kinds.has("nva") &&
+          swatch("NVA egress", {
+            background: "#ecfdf5",
+            borderColor: EC.egress,
+          })}
         {kinds.has("onprem") &&
           swatch("On-prem / gateways", { background: "#334155" })}
         {kinds.has("hub") &&
@@ -438,6 +449,11 @@ function Legend({
           swatch("Application group", { background: "#f4f2ff" })}
         {kinds.has("sub") && swatch(hierarchyLabels[provider].leaf, {})}
         {kinds.has("vnet") && swatch("Resource", { background: "#f1f5f9" })}
+        {kinds.has("entry") &&
+          swatch("Exposure review", {
+            background: "#fff7f7",
+            borderLeft: "5px solid " + EC.public,
+          })}
         {kinds.has("unchanged") &&
           swatch("Unchanged resources", { borderStyle: "dashed" })}
         {!!envs.size && (
@@ -474,6 +490,11 @@ function Legend({
           </>
         )}
         {!!flags.size && <div className="lsec">Badges</div>}
+        {flags.has("n_exp") && (
+          <div className="li">
+            <span className="nm-flag">⚠ n</span>Exposure records
+          </div>
+        )}
         {flags.has("n_pe_in") && (
           <div className="li">
             <span className="nm-flag pe">⋯ n PE</span>Cross-subscription
@@ -497,6 +518,10 @@ function Legend({
           </div>
         )}
         {!!lines.size && <div className="lsec">Lines</div>}
+        {lines.has("direct") && line("direct", "Direct egress")}
+        {lines.has("egress") && line("egress", "Egress via NVA")}
+        {lines.has("public") && line("public", "Configured exposure")}
+        {lines.has("pe") && line("pe", "Private endpoint")}
         {lines.has("peering") && line("peering", "Peering")}
         {lines.has("attachment") && line("attachment", "Attachment")}
         {lines.has("dependency") && line("dependency", "Dependency")}

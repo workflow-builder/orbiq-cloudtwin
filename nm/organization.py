@@ -83,7 +83,7 @@ def finish(account, scope, groups, owners, resources, group_type, owner_type,
                 connections=links,review=review,missing=[k for k,_ in notices])
 
 
-def azure(context, progress=print):
+def azure(context, progress=print, deep=False):
     """One tenant per snapshot. Filter both directory queries by tenant."""
     progress("Checking the selected Azure tenant")
     current=api.run("azure",["account","show","--subscription",api.check(context),
@@ -107,6 +107,7 @@ def azure(context, progress=print):
                 "| project id, subscriptionId, name, tenantId, state=tostring(properties.state), "
                 "environment=coalesce(tostring(tags.Environment),tostring(tags.environment),tostring(tags.env)), "
                 "chain=properties.managementGroupAncestorsChain | order by id asc")
+    directory={}
     def add_subscription(sub):
         if sub["tenantId"].lower()!=tenant:
             raise Error("Resource Graph returned another tenant. No data saved.")
@@ -119,6 +120,8 @@ def azure(context, progress=print):
         chain=sub.get("chain") or []
         if isinstance(chain,str):
             chain=json.loads(chain)
+        directory[key]=dict(subscriptionId=key, name=sub.get("name"), tenantId=tenant, state=sub.get("state"),
+                            tags={"environment":env},chain=chain)
         parent=""
         for item in reversed(chain):
             group=item["name"].lower()
@@ -153,7 +156,7 @@ def azure(context, progress=print):
         raise Error("The selected subscription was absent from tenant inventory. Check your tenant and access.")
     enabled={key:label for key,(label,_,state) in owners.items()
              if state.lower() not in ("disabled","deleted","expired")}
-    _,resources,links,review=api.azure_resources(sid,enabled,hierarchy=True,progress=progress)
+    _,resources,links,review=api.azure_resources(sid,enabled,hierarchy=True,progress=progress,deep=deep,directory=directory)
     if len(enabled)!=len(owners):
         notices.append(("Inactive subscriptions",f"{len(owners)-len(enabled)} listed without resource inventory."))
     result=finish(tenant,"azure-tenant",groups,owners,resources,"Management group","Subscription",

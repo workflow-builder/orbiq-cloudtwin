@@ -61,6 +61,14 @@ Choose a cloud and tick the organization option before **Allow read-only access*
 
 Use the left tree to select a branch or combine accounts. **Show entire hierarchy** clears that selection. Check **Coverage** for gaps. A login only includes what your existing permissions allow.
 
+## Azure exposure review
+
+Choose **Subscription · Resource Graph** or **Entire tenant**. A single resource group limits the review to that group. **Resource list** is inventory only. The collector reads configuration, without contacting workloads.
+
+**Include additional settings** optionally reads SQL firewall policies, App Service restrictions, messaging rules and diagnostic settings individually. The terminal equivalents are `collect SUBSCRIPTION_ID --deep` and `organization azure SUBSCRIPTION_ID --deep`. Use `--deep-filter 'Retail|Platform'` to limit those extra reads to matching subscription or group names.
+
+Open **Public exposure** and select a resource to locate it. Try `stretailarchive` in the demo. Storage network access and permission to allow anonymous blobs are separate settings. Neither proves a container is readable. Check **Coverage** for incomplete reads.
+
 ## Navigate the console
 
 - **Scope** switches cloud sources, filters records and saves views. Try `/prod|test/` to match names.
@@ -70,7 +78,7 @@ Use the left tree to select a branch or combine accounts. **Show entire hierarch
 - **Layers** shows recorded Internet exposure totals, egress classifications, cross-subscription private endpoints and gateways. Click a count for its table. A dash means no matching evidence in scope.
 - **Blast radius** shows direct dependents, dependencies and attachments. Try `sqldb-orders` in the Azure demo.
 - **Front chain** shows recorded service stages and diagnostics. Try `app-checkout`. A service in the same scope is not proof of a traffic route.
-- **Public exposure** filters imported configuration totals by rating and confidence. Review score ranges and compare counts with the selected baseline. **Access policies** shows separate policy counts for Azure subscription reads.
+- **Findings** shows resource-specific review codes and recommendations. Filter **Public exposure** by rating and confidence and compare counts with the baseline. **Access policies** shows separate policy counts for Azure subscription reads.
 - **Connections** lists declared links. Gray lines show group membership. Violet lines summarize supplied links to each group. Inventory alone does not establish connectivity.
 
 ![Azure demo with the scope sidebar, diagram and inventory table](docs/azure.png)

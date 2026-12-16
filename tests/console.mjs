@@ -115,7 +115,13 @@ try {
         page.getByRole("checkbox", { name: label, exact: true });
       await page.locator(".nm-internet").waitFor();
       await legend.getByText("Internet", { exact: true }).waitFor();
+      await page
+        .locator(".nm-entry")
+        .getByText("stretailarchive", { exact: true })
+        .waitFor();
+      await legend.getByText("Configured exposure").waitFor();
       await toggle("Internet exposure").uncheck();
+      await page.locator(".nm-entry").first().waitFor({ state: "hidden" });
       await legend
         .getByText("Internet", { exact: true })
         .waitFor({ state: "hidden" });
@@ -124,12 +130,15 @@ try {
       await page.locator(".nm-internet").click();
       await page
         .locator("#tablePane td")
-        .getByText("Recorded exceptions")
+        .getByText("stretailarchive", { exact: true })
         .waitFor();
-      await page.getByLabel("Filter rating").selectOption("Medium");
+      await page.getByLabel("Filter rating").selectOption("High");
       await page.getByLabel("Filter confidence").selectOption("High");
-      await page.getByText("-1 vs baseline", { exact: true }).waitFor();
-      await page.locator("#tablePane td").getByText("4–6").waitFor();
+      await page.getByText("+1 vs baseline", { exact: true }).waitFor();
+      await page
+        .locator("#tablePane td")
+        .getByText("52", { exact: true })
+        .waitFor();
       for (const [label, selector] of [
         ["Egress (NVA / direct internet)", ".nm-flag.egress"],
         ["Private endpoints across subscriptions", ".nm-flag.pe"],

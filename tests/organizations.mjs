@@ -27,7 +27,7 @@ elif a[0]=="rest":
    chain=[dict(name=k+"-dept",displayName=k+" team"),dict(name="root",displayName="Tenant Root")]) for k in ("retail","other")]
  else:
   assert request["subscriptions"]==["other","retail"]
-  rows=[dict(name=k+" workload",id="/subscriptions/"+k+"/sample",type="Store") for k in request["subscriptions"]]
+  rows=[dict(name=k+" workload",id="/subscriptions/"+k+"/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/store",subscriptionId=k,type="microsoft.storage/storageaccounts",net=dict(pna="Enabled" if k=="retail" else "Disabled",blobPublic=k=="retail")) for k in request["subscriptions"]]
  data=dict(data=rows)
 elif a[0]=="auth":data=[dict(status="ACTIVE")]
 elif a[0]=="config":data=dict(core=dict(project="demo"))
@@ -116,10 +116,27 @@ print(json.dumps(data))
             .locator(".ct-tree")
             .getByText("Empty group", { exact: true })
             .waitFor();
+        if (provider === "Microsoft Azure") {
+          await p
+            .locator(".nm-entry")
+            .getByText(workload, { exact: true })
+            .waitFor();
+          await click(p, "View Public exposure");
+          await p
+            .locator("#tablePane td")
+            .getByText("PaaS public-all")
+            .waitFor();
+          assert.equal(await p.locator("#tablePane tbody tr").count(), 1);
+          await click(p, "Findings");
+          await p.locator("#tablePane td").getByText("EXP-009").waitFor();
+          await click(p, "Resources");
+        }
         await p.locator(".ct-tree").getByLabel(branch, { exact: true }).check();
         await p.getByText(/3 of \d+ records/).waitFor();
         await p.locator(".ct-tree").getByLabel(leaf, { exact: true }).uncheck();
         await p.getByText(/1 of \d+ records/).waitFor();
+        if (provider === "Microsoft Azure")
+          await p.locator(".nm-internet").waitFor({ state: "hidden" });
         await click(p, "Show entire hierarchy");
         await p
           .locator(".nm-chip")

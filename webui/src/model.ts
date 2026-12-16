@@ -55,6 +55,11 @@ export const snapshotSchema = z
             confidence: field.optional(),
             code: field.optional(),
             score: field.optional(),
+            resource: field.optional(),
+            mechanism: field.optional(),
+            protection: field.optional(),
+            recommendation: field.optional(),
+            resourceId: z.string().min(1).max(1024).optional(),
             policy: z
               .enum(["Enabled", "Disabled", "Secured by perimeter", "Other"])
               .optional(),
@@ -98,6 +103,12 @@ export const snapshotSchema = z
               .optional(),
             sku: field.optional(),
             access: field.optional(),
+            exposure: field.optional(),
+            exposureScore: field.optional(),
+            blobAccess: field.optional(),
+            defaultAction: field.optional(),
+            ipRules: field.optional(),
+
             settings: field.optional(),
             privateEndpoints: field.optional(),
             subnets: field.optional(),
@@ -117,6 +128,8 @@ export const snapshotSchema = z
   .refine((s) => {
     const ids = new Set(s.resources.map((r) => r.id));
     const seen = new Set<string>();
+    if (s.review?.some((r) => r.resourceId && !ids.has(r.resourceId)))
+      return false;
     return (s.connections ?? []).every((c) => {
       const key = JSON.stringify([c.source, c.target, c.kind]);
       if (
@@ -151,6 +164,7 @@ export const labels = {
 };
 
 export const reviewFields = {
+  resource: "Resource",
   category: "Category",
   environment: "Environment",
   rating: "Rating",
@@ -158,6 +172,10 @@ export const reviewFields = {
   code: "Code",
   score: "Score",
   policy: "Public network access",
+  mechanism: "Mechanism",
+  protection: "Protection",
+  recommendation: "Recommendation",
+  resourceId: "Resource ID",
 };
 export type ReviewRow = NonNullable<Snapshot["review"]>[number];
 export const reviewKeys = Object.keys(
@@ -181,6 +199,12 @@ export const columns = {
   endpointScope: "Endpoint scope",
   sku: "SKU",
   access: "Network access",
+  exposure: "Exposure rating",
+  exposureScore: "Exposure score",
+  blobAccess: "Anonymous blob policy",
+  defaultAction: "Default action",
+  ipRules: "IP rules",
+
   settings: "Settings",
   privateEndpoints: "Private endpoints",
   subnets: "Subnets",
@@ -259,7 +283,10 @@ const branchSets = new WeakMap<string[], Set<string>>();
 export function scopedReview(snapshot: Snapshot, rows: Resource[]) {
   if (rows.length === snapshot.resources.length) return snapshot.review;
   const owners = new Set(rows.map((r) => r.owner ?? r.id));
-  return snapshot.review?.filter((r) => r.owner && owners.has(r.owner));
+  const ids = new Set(rows.map((r) => r.id));
+  return snapshot.review?.filter((r) =>
+    r.resourceId ? ids.has(r.resourceId) : r.owner && owners.has(r.owner),
+  );
 }
 export function changes(now: Snapshot, before?: Snapshot): Change[] {
   if (!before || source(now) !== source(before)) return [];
@@ -366,6 +393,12 @@ export const viewSchema = z
       "endpointScope",
       "sku",
       "access",
+      "exposure",
+      "exposureScore",
+      "blobAccess",
+      "defaultAction",
+      "ipRules",
+
       "settings",
       "privateEndpoints",
       "subnets",
@@ -567,6 +600,14 @@ export function investigation(
           .join(", ") + (records.length > 4 ? " +" + (records.length - 4) : "")
       : "None declared";
   const sections: [string, string][] = [];
+  if (focus.access) sections.push(["Network access", focus.access]);
+  if (focus.blobAccess)
+    sections.push(["Anonymous blob policy", focus.blobAccess]);
+  if (focus.exposure)
+    sections.push([
+      "Exposure review",
+      focus.exposure + " · " + (focus.exposureScore ?? "Unscored"),
+    ]);
   if (apps) {
     // Declared roles and same-scope inventory are deliberately distinct.
     for (const [label, pattern] of [
@@ -596,7 +637,9 @@ export function investigation(
                 r.state + (r.settings ? " · " + r.settings + " settings" : ""),
             )
             .join(", ")
-        : "Unreported",
+        : focus.settings
+          ? focus.settings + " settings"
+          : "Unreported",
     ]);
   } else {
     sections.push(

@@ -197,8 +197,9 @@ export function CloudTwin({
                 <>
                   <p>
                     Only this snapshot goes to the account that created the
-                    code. Check all names and resource IDs before publishing.
-                    Local history and CLI credentials stay on this device.
+                    code. Review names, resource IDs, relationships,
+                    configuration findings and ratings before publishing. Local
+                    history and CLI credentials stay on this device.
                   </p>
                   <a href={lab} rel="noreferrer" target="_blank">
                     Sign in at {new URL(lab!).host} and select Connect CLI ↗

@@ -454,24 +454,41 @@ function Start({
                         placeholder="Optional label"
                       />
                     </label>
+                    {selected === "azure" && (org || mode !== "basic") && (
+                      <label className="ct-deep">
+                        <input
+                          type="checkbox"
+                          name="deep"
+                          defaultChecked={prior?.collection?.detailed ?? false}
+                        />{" "}
+                        Include additional settings
+                        <small>
+                          Optional read-only requests per resource for SQL
+                          firewall policy, App Service restrictions, messaging
+                          rules and diagnostics. Large tenants can take longer.
+                        </small>
+                      </label>
+                    )}
                     <p className="ct-permission">
                       <ShieldCheck />{" "}
                       {org
                         ? selected === "azure"
-                          ? "Reads management groups, subscriptions and resources in this tenant via Resource Graph"
+                          ? "Reads tenant hierarchy, inventory and network configuration via Resource Graph for local exposure review"
                           : selected === "aws"
                             ? "Reads roots, organizational units and accounts. Include an aggregator to read its recorded resources in the selected region"
                             : "Reads folders, projects and supported resources via Cloud Asset Inventory"
                         : selected === "azure" && wide
                           ? mode === "basic"
                             ? "Basic subscription inventory without peerings or access policies"
-                            : "Subscription inventory, public access policy totals and recorded in-scope VNet peerings via Resource Graph"
-                          : selected === "gcp" && vmOnly
-                            ? "Compute Engine VMs only"
-                            : coverage[selected]}{" "}
+                            : "Subscription inventory, peerings and network configuration via Resource Graph for local exposure review"
+                          : selected === "azure"
+                            ? "Resource group inventory and scoped network configuration for exposure review"
+                            : selected === "gcp" && vmOnly
+                              ? "Compute Engine VMs only"
+                              : coverage[selected]}{" "}
                       · names, IDs, locations, resource types and status.
                     </p>
-                    {working === "read" && org && progress && (
+                    {working === "read" && progress && (
                       <p role="status">{progress}</p>
                     )}
                     <button className="ct-primary" disabled={!!working}>

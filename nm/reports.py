@@ -1,5 +1,9 @@
 """Offline compatibility and local workbook export."""
 import datetime
+if __package__:
+    from . import assessment
+else:
+    import assessment
 import json
 import sqlite3
 from contextlib import closing
@@ -58,7 +62,7 @@ def workbook(snapshot):
     summary.column_dimensions["B"].width = 48
     for key, title, headings in [
         ("connections","Connections",["source","target","kind"]),
-        ("review","Review",["table","owner","name","count","category","environment","rating","confidence","code","score","policy"]),
+        ("review","Review",["table","owner","name","count","category","environment","rating","confidence","code","score","policy","resource","resourceId","mechanism","protection","recommendation"]),
     ]:
         if key not in snapshot:
             continue
@@ -113,7 +117,7 @@ def read_inventory(path, *, with_review=False):
     import hashlib
     stamp, _ = read_summary(path)
     rows, subscriptions, missing = [], {}, []
-    networks, links, review = {}, [], []
+    networks, links, review, index = {}, [], [], {}
     def digest(table, key):
         return table+"-"+hashlib.sha256(key.lower().encode()).hexdigest()[:32]
 
@@ -135,7 +139,7 @@ def read_inventory(path, *, with_review=False):
                 raise ValueError(f"Unsupported {table} schema.")
             allowed = ("name","sub","sub_name","mg_path","env","location","region","role",
                        "type_label","rg",identity,status,"max_sev","hub_family","egress",
-                       "n_settings","n_pe","n_vnets","n_subnets","sku","tier","public_access")
+                       "n_settings","n_pe","n_vnets","n_subnets","sku","tier","public_access","blob_public","type","default_action","ip_rules")
             allowed += {"pes": ("cross_sub",), "gateways": ("kind",)}.get(table, ())
             fields = ", ".join(f'"{k}"' for k in dict.fromkeys(allowed) if k in columns)
             for raw in conn.execute(f'SELECT {fields} FROM "{table}" LIMIT 100001'):
@@ -172,6 +176,14 @@ def read_inventory(path, *, with_review=False):
                 }.items():
                     if value:
                         row[field] = value
+                if table == "paas":
+                    if r.get("type","").lower()=="microsoft.storage/storageaccounts" and "blob_public" in r:
+                        row["blobAccess"]="Allowed" if r["blob_public"].lower() in ("true","1") else "Not flagged"
+                    for source,field in [("default_action","defaultAction"),("ip_rules","ipRules")]:
+                        if source in r:
+                            row[field]=r[source]
+                if table != "diag" and r.get("id"):
+                    index[r["id"].lower()] = row
                 if table == "pes" and r.get("cross_sub","").lower() in ("0","1","true","false"):
                     row["endpointScope"] = ("Cross-subscription" if r["cross_sub"].lower() in ("1","true")
                                             else "Same subscription")
@@ -236,6 +248,61 @@ def read_inventory(path, *, with_review=False):
                 missing.append("Peering")
             if unseen:
                 review.append(dict(table="Coverage",name="Peerings with unavailable endpoints",count=unseen))
+            # Completed reviews have resource identity. Retain grouped fallback only for older files.
+            detailed=set()
+            def select_fields(table, keys):
+                cols=fields_for(table)
+                sql=", ".join('"'+k+'"' for k in keys if k in cols)
+                return [dict(r) for r in conn.execute(f'SELECT {sql} FROM "{table}" LIMIT 100001')]
+            owners={key:digest("subs",key) for key in subscriptions}
+            def related(table, keys):
+                return select_fields(table,keys) if "id" in fields_for(table) else []
+            assessment.relationships(index,related("paas",("id","type","hostnames","fqdn")),
+                related("appgws",("id","hosts","backends")),related("pes",("id","target")),links)
+            if {"id","name","type","sub","mechanism"} <= fields_for("exposure"):
+                exposures=select_fields("exposure",("id","name","type","sub","category","env","rating","score","confidence","code","mechanism","protection"))
+                for e in exposures:
+                    rid=str(e["id"]).lower()
+                    if not rid or rid in index:
+                        continue
+                    sub=str(e["sub"]).lower()
+                    parent=subscriptions.get(sub,{})
+                    row=dict(id=digest("exposure",rid),name=clean(e["name"]) or "Unreported",
+                             type=clean(e["type"]) or "Unclassified",region=parent.get("region","Unreported"),
+                             state="Recorded in review",category="Network service")
+                    if sub in owners:
+                        row.update(owner=owners[sub],subscription=parent["name"])
+                    for k,v in (("management",parent.get("mg_path")),("environment",parent.get("env"))):
+                        if v:
+                            row[k]=v
+                    rows.append(row)
+                    index[rid]=row
+                assessment.project(review,index,owners,exposures,[])
+                detailed.add("exposure")
+                review.append(dict(table="Coverage",name="Azure configuration review",category="Imported review",count=1))
+            if {"resource","resource_name","code","sub"} <= fields_for("findings"):
+                findings=select_fields("findings",("resource","resource_name","code","severity","confidence","env","sub"))
+                # NSGs can have a finding without being in a standalone inventory table.
+                for f in findings:
+                    rid=str(f["resource"] or "").lower()
+                    if not rid or rid in index:
+                        continue
+                    sub=str(f["sub"]).lower()
+                    parent=subscriptions.get(sub,{})
+                    kind="Network security group" if f["code"] in ("EXP-001","EXP-002") else "Reviewed resource"
+                    row=dict(id=digest("finding",rid),name=clean(f["resource_name"]) or kind,
+                             type=kind,region=parent.get("region","Unreported"),state="Recorded in review",category=kind)
+                    if sub in owners:
+                        row.update(owner=owners[sub],subscription=parent["name"])
+                    for k,v in (("management",parent.get("mg_path")),("environment",parent.get("env"))):
+                        if v:
+                            row[k]=v
+                    rows.append(row)
+                    index[rid]=row
+                assessment.project(review,index,owners,[],findings)
+                detailed.add("findings")
+            if len(review)>100000:
+                raise ValueError("Too many review records.")
             # Keep audit totals without transferring rule contents, hostnames, addresses or evidence.
             for table, title, dims in [
                 ("findings","Findings",("sub","severity","code")),
@@ -244,6 +311,8 @@ def read_inventory(path, *, with_review=False):
                 ("nvas","NVA next hops",("family","region")),
                 ("coverage","Coverage",("area",)),
             ]:
+                if table in detailed:
+                    continue
                 cols = fields_for(table)
                 if not cols:
                     missing.append(title)
