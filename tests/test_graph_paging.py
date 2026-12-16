@@ -39,10 +39,18 @@ class GraphPaging(unittest.TestCase):
         self.assertEqual(counts["example/service"],2)
         self.assertEqual(cli.history(),[s])
 
+    def test_normalize_only_display_fields(self):
+        snapshot = self.read({"data":[dict(resource(1),name="a\x00"+"🌎"*240)]})
+        row=snapshot["resources"][0]
+        self.assertNotIn("\x00",row["name"])
+        self.assertLessEqual(len(row["name"].encode("utf-16-le")),512)
+        with self.assertRaises(providers.ReadError):
+            self.read({"data":[dict(resource(1),id=resource(1)["id"]+"\x00")]})
+
     def test_conflicting_versions_marked(self):
         s=self.read({"data":[resource(1),dict(resource(1),publicPolicy="Disabled")]})
         self.assertEqual(len(s["resources"]),1)
-        self.assertTrue(any(x.get("category")=="Partial" for x in s["review"]))
+        self.assertTrue(any(x.get("category")=="Changed" for x in s["review"]))
         self.assertEqual([r["policy"] for r in s["review"] if r["table"]=="Access policies"],["Enabled"])
 
     def test_graph_safety_checks(self):

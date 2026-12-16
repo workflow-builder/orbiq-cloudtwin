@@ -1,5 +1,9 @@
 """Exercise the default transport without contacting Azure or reading user credentials."""
 import gzip
+import sys
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "dist" / "orbiq-cloudtwin.pyz"))
 import json
 import threading
 import unittest
@@ -149,11 +153,49 @@ class AzureHTTP(unittest.TestCase):
         self.assertEqual(json.loads(fresh.request.call_args.args[2])["options"]["$top"],250)
         self.assertEqual(self.run.call_count,2)
 
+    def test_secure_and_authenticated_proxies_reuse_one_tunnel_pool(self):
+        import urllib3
+        for proxy in ("https://proxy.example:8443","http://alpha:p%40ss@proxy.example:8080"):
+            self.run.side_effect = [self.cloud,self.token]
+            messages = []
+            with patch("urllib.request.getproxies",return_value={"https":proxy}), \
+                 patch("urllib.request.proxy_bypass",return_value=False), \
+                 patch.object(urllib3,"ProxyManager") as create,providers.azure_session("s",messages.append) as client:
+                pool = create.return_value
+                pool.request.return_value=Mock(headers={},status=200,data=b'{"data":[]}')
+                client.graph({})
+                client.graph({})
+                self.assertEqual(pool.request.call_count,2)
+                self.assertIn("persistent HTTPS via proxy",messages[0])
+                self.assertNotIn("alpha",str(messages))
+                self.assertNotIn("proxy.example",str(messages))
+                self.assertNotIn("alpha",create.call_args.args[0])
+                self.assertNotIn("proxy-authorization",pool.request.call_args.kwargs["headers"])
+                self.assertFalse(pool.request.call_args.kwargs["redirect"])
+                self.assertFalse(create.call_args.kwargs["use_forwarding_for_https"])
+                if "alpha" in proxy:
+                    self.assertEqual(create.call_args.kwargs["proxy_headers"],urllib3.make_headers(proxy_basic_auth="alpha:p@ss"))
+                pool.request.side_effect=urllib3.exceptions.ProxyError("private",OSError("secret"))
+                with self.assertRaises(providers.ReadError) as exc:
+                    client.graph({})
+                self.assertNotIn("secret",str(exc.exception))
+            pool.clear.assert_called_once()
+            self.assertIn("3 requests",messages[-1])
+
+    def test_proxy_without_scheme_and_no_proxy(self):
+        for bypass in [True, False]:
+            self.run.side_effect = [self.cloud,self.token]
+            self.connect.return_value.getresponse.return_value = response()
+            with patch("urllib.request.getproxies",return_value={"https":"proxy.example:3128"}), \
+                 patch("urllib.request.proxy_bypass",return_value=bypass), providers.azure_session("s") as client:
+                client.graph({})
+                self.assertEqual(client.proxy, None if bypass else ("proxy.example",3128))
+
     def test_custom_cloud_and_proxy_keep_cli_auth(self):
         for endpoint, proxies in [("https://management.azure.com.example.org/",{}),
                                   (self.cloud,{"https":"proxy"}),
-                                  (self.cloud,{"https":"http://user:password@proxy.example:8080"}),
-                                  (self.cloud,{"https":"https://proxy.example:8080"})]:
+                                  (self.cloud,{"https":"socks5://proxy.example:8080"}),
+                                  (self.cloud,{"https":"https://proxy.example:8080/bad"})]:
             self.run.side_effect = [endpoint, {"data":[]}]
             with patch("urllib.request.getproxies",return_value=proxies), \
                  patch("urllib.request.proxy_bypass",return_value=False), providers.azure_session("s") as client:

@@ -47,6 +47,9 @@ def db():
     conn = sqlite3.connect(HOME / "history.sqlite")
     conn.execute("CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY, captured TEXT, payload TEXT)")
     conn.execute("CREATE INDEX IF NOT EXISTS snapshot_dates ON snapshots(captured)")
+    conn.execute("CREATE TABLE IF NOT EXISTS catalog (id TEXT PRIMARY KEY, summary BLOB NOT NULL)")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS forget_summary AFTER DELETE ON snapshots
+                    BEGIN DELETE FROM catalog WHERE id = OLD.id; END""")
     conn.execute("CREATE TABLE IF NOT EXISTS labels (id TEXT PRIMARY KEY, label TEXT)")
     conn.execute("CREATE TABLE IF NOT EXISTS saved_views (source TEXT PRIMARY KEY, views TEXT)")
     return conn
@@ -87,7 +90,10 @@ def save(provider, account, scope, rows, captured=None, missing=None, checks=Non
     if missing is not None:
         snap["missing"] = missing
     with closing(db()) as conn, conn:
-        conn.execute("INSERT INTO snapshots VALUES(?,?,?)", (snap["id"], snap["capturedAt"], payload(snap).decode()))
+        raw = payload(snap)
+        conn.execute("INSERT INTO snapshots VALUES(?,?,?)", (snap["id"], snap["capturedAt"], raw.decode()))
+        if len(raw) > SUMMARY_BYTES:
+            cache_summary(conn, snap)
         if label.strip():
             conn.execute("INSERT INTO labels VALUES(?,?)", (snap["id"], label.strip()))
     return snap
@@ -105,30 +111,105 @@ def stored(conn, sid):
     return json.loads(row[0])
 
 
+SUMMARY_BYTES = 4_000_000
+DIRECTORY = {"Management group", "Folder", "Organizational unit", "Subscription", "Account", "Project"}
+
+
+def cache_summary(conn, snap):
+    # Derived metadata only. Existing snapshots are indexed on first open.
+    header = dict(snap)
+    header["summary"] = {k:len(snap.get(k, [])) for k in ("resources","connections","review")}
+    header["resources"] = [r for r in snap["resources"] if r.get("category") in DIRECTORY]
+    if "review" in snap:
+        header["review"] = [r for r in snap["review"] if r["table"] == "Coverage"]
+    if "connections" in snap:
+        header["connections"] = []
+    if "activity" in snap:
+        header["activity"] = dict(snap["activity"], events=[])
+    raw = payload(header)
+    conn.execute("INSERT OR REPLACE INTO catalog VALUES(?,?)", (snap["id"], raw))
+    return raw
+
+
+def history_doc(conn, sid):
+    cached = conn.execute("SELECT summary FROM catalog WHERE id=?", (sid,)).fetchone()
+    if cached:
+        return cached[0]
+    row = conn.execute("SELECT CAST(payload AS blob) FROM snapshots WHERE id=?", (sid,)).fetchone()
+    if row:
+        return row[0] if len(row[0]) <= SUMMARY_BYTES else cache_summary(conn, json.loads(row[0]))
+
+
+class BrowserIndex:
+    """One immutable snapshot in the terminal. Pages never accumulate across scopes."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.sid = self.key = None
+
+    def page(self, conn, request):
+        sid = str(uuid.UUID(request["id"]))
+        branches, offset = request["branches"], request["offset"]
+        if (not isinstance(branches, list) or len(branches)>250000 or
+                not all(isinstance(s,str) and 0 < len(s) <= 4096 for s in branches)
+                or type(offset) is not int or offset < 0):
+            raise ValueError("Invalid scope")
+        with self.lock:
+            if not conn.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone():
+                raise KeyError(sid)
+            if sid != self.sid:
+                self.sid = self.key = None
+                self.rows = self.scope = None
+                snap = stored(conn, sid)
+                self.rows = [snap["resources"], snap.get("review", []), snap.get("connections", []),
+                             snap.get("activity", {}).get("events", [])]
+                self.owners = {r["id"]:r.get("owner",r["id"]) for r in self.rows[0]}
+                self.sid = sid
+            key = frozenset(branches)
+            if self.key != key:
+                self.scope = self.rows
+                if key:
+                    owner = self.owners.get
+                    self.scope = [
+                        [r for r in self.rows[0] if owner(r["id"]) in key],
+                        [r for r in self.rows[1] if r.get("table")=="Coverage" or
+                         (owner(r.get("resourceId")) or r.get("owner")) in key],
+                        [r for r in self.rows[2] if owner(r["source"]) in key and owner(r["target"]) in key],
+                        [r for r in self.rows[3] if owner(r["resourceId"]) in key],
+                    ]
+                self.key = key
+            pos = offset
+            for kind, rows in zip(("resources","review","connections","events"), self.scope):
+                if pos >= len(rows):
+                    pos -= len(rows)
+                    continue
+                page = rows[pos:pos+2500]
+                while len(page)>1 and len(payload(page))>2_900_000:
+                    page = page[:len(page)//2]
+                end = offset + len(page)
+                return dict(kind=kind, rows=page, next=end if end < sum(map(len,self.scope)) else None)
+            return dict(kind="resources", rows=[], next=None)
+
+
 def history_page(conn, offset, selected, budget=16_000_000):
-    # Fetch only the requested page and optional pinned selection. Keep large JSON
-    # documents serialized from SQLite to the browser instead of rebuilding every row.
-    conn.execute("BEGIN")
-    # Avoid scanning up to fifty entire JSON documents just to display the newest map.
     entries = conn.execute("""SELECT id FROM snapshots
                               ORDER BY captured DESC,rowid DESC LIMIT 51 OFFSET ?""", (offset,)).fetchall()
-    ids, used = [], 0
+    ids, docs, used = [], [], 0
     for (sid,) in entries[:50]:
         if used >= budget:
             break
-        size, = conn.execute("SELECT length(CAST(payload AS blob)) FROM snapshots WHERE id=?", (sid,)).fetchone()
-        if ids and used + size > budget:
+        raw = history_doc(conn, sid)
+        if raw is None:
+            continue
+        if ids and used + len(raw) > budget:
             break
         ids.append(sid)
-        used += size
+        docs.append(raw)
+        used += len(raw)
     next_offset = offset + len(ids) if len(entries)>len(ids) else None
     if selected and selected not in ids:
-        ids.append(selected)
-    docs = []
-    for sid in ids:
-        row = conn.execute("SELECT CAST(payload AS blob) FROM snapshots WHERE id=?", (sid,)).fetchone()
-        if row:
-            docs.append(row[0])
+        raw = history_doc(conn, selected)
+        if raw:
+            docs.append(raw)
     return docs, next_offset
 
 
@@ -262,7 +343,7 @@ def publish(snapshot, code):
     if sum(len(snapshot.get(k, [])) for k in ("resources","review","connections")) > 30000 and snapshot.get("provider"):
         return publish_batches(snapshot, code, client, target)
     data = payload(snapshot)
-    if len(data)>12_000_000:
+    if len(data)>12_000_000 or (len(data)>SUMMARY_BYTES and snapshot.get("provider")):
         return publish_batches(snapshot, code, client, target)
     headers = {"Content-Type":"application/json", "X-CloudTwin-Code":code}
     if len(data)>LIMIT:
@@ -364,8 +445,16 @@ def demo_data():
             previous=save(provider, "demo", scope, rows, activity_data=info, connections=links, review=review, captured=stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
 
 
+def saved_status(snap):
+    if snap.get("missing") or any(r["table"]=="Coverage" and r.get("category")=="Partial"
+                                  for r in snap.get("review", [])):
+        return "Saved with coverage gaps. See Coverage for details."
+    return ""
+
+
 def console(port=0, browser=True, demo=False, open_latest=False):
     operation = threading.Lock()
+    browse = BrowserIndex()
     pending = {}
     # A read belongs to the terminal, not the browser connection that started it.
     state_lock = threading.Lock()
@@ -379,15 +468,23 @@ def console(port=0, browser=True, demo=False, open_latest=False):
     def read_worker(job, req, profile):
         started = time.monotonic()
         def progress(message):
-            if message.startswith(("Azure ·", "Reading Azure configuration", "Reviewing Azure", "Saving the", "Resource Graph · waiting", "Resource Graph · retrying")):
+            if message.startswith(("Azure ·", "Reading Azure configuration", "Reading remaining Azure", "Reviewing Azure", "Saving the", "Resource Graph · waiting", "Resource Graph · retrying")):
                 print(f"{time.monotonic()-started:6.1f}s  {message}", flush=True)
             with state_lock:
                 job["progress"] = message
 
+        owner_rows = {}
         def preview(rows):
             # A projection detached from mutable analysis data, never a saved snapshot.
             keys = ("id","name","type","state","region","owner","subscription","management","category","group")
             batch = [{k:row[k] for k in keys if k in row} for row in rows]
+            for row in batch:
+                if row.get("category") in DIRECTORY:
+                    owner_rows[row["id"]] = row
+                parent = owner_rows.get(row.get("owner"))
+                if parent:
+                    row["subscription"] = parent["name"]
+                    row["management"] = parent.get("management")
             with state_lock:
                 live.extend(batch)
                 job["available"] = len(live)
@@ -410,7 +507,7 @@ def console(port=0, browser=True, demo=False, open_latest=False):
             else:
                 snap = read_scope(provider, account, req["scope"].strip(), profile, label,
                                   inventory == "subscription", inventory == "basic", deep, progress, preview, network)
-            result = dict(state="ready", snapshot=snap["id"], count=len(snap["resources"]))
+            result = dict(state="ready", snapshot=snap["id"], count=len(snap["resources"]), note=saved_status(snap))
         except ReadError as exc:
             result["error"] = str(exc)
         except (sqlite3.Error, PermissionError):
@@ -424,7 +521,7 @@ def console(port=0, browser=True, demo=False, open_latest=False):
                 job.update(result, progress="", available=0)
                 operation.release()
         if result["state"] == "ready":
-            print(f"{time.monotonic()-started:6.1f}s  Saved", result["count"], "records to", HOME / "history.sqlite", "·", result["snapshot"], flush=True)
+            print(f"{time.monotonic()-started:6.1f}s  Saved", result["count"], "records to", HOME / "history.sqlite", "·", result["snapshot"], result["note"], flush=True)
         else:
             print(result["error"], flush=True)
 
@@ -496,7 +593,7 @@ def console(port=0, browser=True, demo=False, open_latest=False):
                 return self.send(payload(rows))
             if self.path == "/alive":
                 return self.send(payload(dict(ok=True, read=read_status())))
-            if self.path.startswith("/history?"):
+            if self.path == "/history" or self.path.startswith("/history?"):
                 try:
                     params = parse_qs(urlsplit(self.path).query)
                     offset = int(params.get("offset",["0"])[0])
@@ -508,25 +605,54 @@ def console(port=0, browser=True, demo=False, open_latest=False):
                 except ValueError:
                     return self.send_error(400)
                 read = read_status()
-                with closing(db()) as conn:
+                with closing(db()) as conn, conn:
                     docs, cursor = history_page(conn, offset, selected)
                     meta = payload(dict(read=read, lab=LAB, demo=demo, providers=detected, **launch,
                                         storage=str(HOME / "history.sqlite"), library=library(conn), cursor=cursor))
                 return self.send(meta[:-1] + b',"history":[' + b",".join(docs) + b"]}")
-            if self.path != "/history":
-                return self.send_error(403)
-            with closing(db()) as conn:
-                self.send(payload(dict(read=read_status(), history=history(), lab=LAB, demo=demo, providers=detected, **launch,
-                                       storage=str(HOME / "history.sqlite"), library=library(conn))))
+            return self.send_error(403)
 
         def do_POST(self):
-            if self.path not in ("/publish","/edit","/activity","/session","/signin","/read") or not self.authorized() or self.headers.get("Origin") != origin:
+            if self.path not in ("/publish","/edit","/activity","/session","/signin","/read","/browse","/export","/preview") or not self.authorized() or self.headers.get("Origin") != origin:
                 return self.send_error(403)
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 65536:
+                if not 0 < size <= (2_000_000 if self.path == "/browse" else 65536):
                     return self.send_error(400)
                 req = json.loads(self.rfile.read(size))
+                if self.path == "/preview":
+                    if not isinstance(req,dict) or not isinstance(req.get("search"),str) or len(req["search"])>1024:
+                        return self.send_error(400)
+                    term = req["search"].strip().lower()
+                    with state_lock:
+                        active = current and current["state"]=="running" and req.get("job")==current["id"]
+                        count = len(live) if active else 0
+                        changed = count != req.get("count")
+                        rows = live[:] if changed and active else []
+                    # Return a bounded map while retaining search across the entire read.
+                    matches, seen = [], 0
+                    for r in rows:
+                        if term and not any(term in str(v).lower() for v in r.values()):
+                            continue
+                        if r.get("category") in DIRECTORY or seen < 1000:
+                            matches.append(r)
+                        if r.get("category") not in DIRECTORY:
+                            seen += 1
+                    return self.send(payload(dict(rows=matches if changed else None,count=count,limited=seen>1000)))
+                if self.path in ("/browse","/export"):
+                    try:
+                        with closing(db()) as conn:
+                            if self.path == "/export":
+                                snap = stored(conn, str(uuid.UUID(req["id"])))
+                                if req.get("ticket"):
+                                    key, report = pending[req["ticket"]]
+                                    if key != snap["id"]:
+                                        return self.send_error(400)
+                                    snap["activity"] = report
+                                return self.send(payload(snap))
+                            return self.send(payload(browse.page(conn, req)))
+                    except (ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+                        return self.send(b'{"error":"Scope unavailable. Refresh snapshot history."}',status=400)
                 if self.path in ("/activity","/session","/signin","/read"):
                     if demo or not isinstance(req,dict):
                         return self.send_error(403)
@@ -706,7 +832,7 @@ def main():
             parser.error("Invalid --deep-filter expression")
     if args.cmd in (None,"console","serve","status"):
         mode = "Local console" if args.cmd else "Local connector"
-        print(f"ORBIQ CloudTwin 0.12.3 · {mode}" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
+        print(f"ORBIQ CloudTwin 0.12.4 · {mode}" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
         if args.cmd == "status":
             sessions()
         else:
@@ -750,7 +876,7 @@ def main():
             snap = read_organization("azure", context, label=args.label, deep=args.deep_filter or args.deep, network=args.network)
         else:
             snap = read_scope("azure",context,"","default",args.label,True,deep=args.deep_filter or args.deep,network=args.network)
-        print("Saved locally:",snap["id"],len(snap["resources"]),"records in",HOME / "history.sqlite",flush=True)
+        print("Saved locally:",snap["id"],len(snap["resources"]),"records in",HOME / "history.sqlite",saved_status(snap),flush=True)
         if args.open:
             del snap
             console(open_latest=True)

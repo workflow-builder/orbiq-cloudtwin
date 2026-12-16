@@ -221,7 +221,42 @@ export const snapshotSchema = snapshotFields
           s.resources.length &&
         s.checks.every((c) => "error" in c === !!s.missing?.includes(c.kind))),
   );
-export type Snapshot = z.infer<typeof snapshotSchema>;
+// Only history responses may carry a directory preview. Uploads remain strict.
+export type Snapshot = z.infer<typeof snapshotSchema> & {
+  summary?: { resources: number; connections: number; review: number };
+};
+export type Page = {
+  kind: "resources" | "connections" | "review" | "events";
+  rows: unknown[];
+  next: number | null;
+};
+export type Browse = (
+  id: string,
+  branches: string[],
+  offset: number,
+  signal: AbortSignal,
+) => Promise<Page>;
+export const inventoryGaps = (s?: Snapshot) =>
+  (s?.missing ?? []).filter(
+    (k) => s?.provider !== "azure" || k !== "Inactive subscriptions",
+  );
+export const partialReview = (s?: Snapshot) =>
+  s?.provider === "azure" &&
+  !!s.review?.some(
+    (r) =>
+      r.table === "Coverage" &&
+      r.name === "Azure configuration review" &&
+      r.category === "Partial",
+  );
+export const incompleteMap = (s?: Snapshot) =>
+  s?.provider === "azure" &&
+  !!s.review?.some(
+    (r) =>
+      r.table === "Coverage" &&
+      (r.name.startsWith("Unfinished queries · ") ||
+        r.name.startsWith("Missing configuration records · subnet")),
+  );
+
 export const source = (s: Snapshot) =>
   JSON.stringify([s.provider, s.account, s.scope]);
 export const labels = {
@@ -399,6 +434,7 @@ export function scopedReview(snapshot: Snapshot, rows: Resource[]) {
 export function changes(now: Snapshot, before?: Snapshot): Change[] {
   if (!before || source(now) !== source(before)) return [];
   const { detailed, excluded } = collectionGaps(now, before);
+  const incomplete = incompleteMap(now) || incompleteMap(before);
   const comparable = (r: Resource) =>
     !(
       (detailed && r.category === "Diagnostics") ||
@@ -425,7 +461,7 @@ export function changes(now: Snapshot, before?: Snapshot): Change[] {
     const prev = old.get(r.id);
     const common = { id: r.id, name: r.name };
     if (!prev) {
-      if (!before.missing?.includes(r.category ?? r.type))
+      if (!incomplete && !before.missing?.includes(r.category ?? r.type))
         rows.push({
           ...common,
           field: "Newly visible",
@@ -455,7 +491,7 @@ export function changes(now: Snapshot, before?: Snapshot): Change[] {
     old.delete(r.id);
   }
   for (const r of old.values())
-    if (!now.missing?.includes(r.category ?? r.type))
+    if (!incomplete && !now.missing?.includes(r.category ?? r.type))
       rows.push({
         id: r.id,
         name: r.name,
@@ -464,7 +500,7 @@ export function changes(now: Snapshot, before?: Snapshot): Change[] {
         current: "—",
       });
   // An omitted link list means unknown. Only compare two declared sets.
-  if (now.connections && before.connections) {
+  if (!incomplete && now.connections && before.connections) {
     const encode = (c: NonNullable<Snapshot["connections"]>[number]) =>
       JSON.stringify([c.source, c.target, c.kind]);
     for (const [a, b, added] of [

@@ -99,6 +99,36 @@ class AssessmentTests(unittest.TestCase):
             self.assertEqual(next(r for r in rows if r["name"]=="db")["access"],"public-vnet-only")
             self.assertTrue(all(args[1][:3]==["rest","--method","get"] for args,_ in run.call_args_list))
 
+    def test_full_tenant_reads_disjoint_inventory_and_retries_basics_for_failed_types(self):
+        storage = service(STORAGE,"closed",pna="Disabled")
+        vm = service("microsoft.compute/virtualmachines","app")
+        pip = service("microsoft.network/publicipaddresses","ip")
+        subs = {"s":"Lab", **{f"a{n}":"Other" for n in range(501)}}
+        queries_seen=[]
+        def page(client,query,batch,top=1000):
+            queries_seen.append(query)
+            if batch is None:
+                self.assertIn("where tenantId =~ 'tenant'",query)
+                if "net=pack" in query:
+                    return [dict(storage,invState="Succeeded",invSku="Standard",invPolicy="Disabled")]
+                if "type =~ 'microsoft.network/publicipaddresses'" in query:
+                    raise providers.DatasetError("failure")
+                return []
+            self.assertLessEqual(len(batch),500)
+            self.assertIn("type !in~",query)
+            self.assertIn("'microsoft.storage/storageaccounts'",query)
+            self.assertNotIn("'microsoft.network/publicipaddresses'",query)
+            return [vm,pip] if "s" in batch else []
+        with patch.object(providers,"graph_rows",side_effect=page):
+            _,rows,_,review=providers.azure_resources("s",subs,hierarchy=True,tenant_scope="tenant",progress=lambda _:None)
+        self.assertEqual(sum("net=pack" in q for q in queries_seen),1)
+        self.assertEqual(len(rows),3)
+        self.assertEqual(rows[0]["state"],"Succeeded")
+        self.assertEqual(rows[0]["sku"],"Standard")
+        self.assertEqual(rows[0]["access"],"private")
+        self.assertEqual(review[-1]["category"],"Partial")
+        self.assertTrue(any(r["name"]=="Unfinished queries · pips" for r in review))
+
     def test_network(self):
         pip=service("microsoft.network/publicipaddresses","unused")
         front=service("microsoft.network/frontdoors","front")

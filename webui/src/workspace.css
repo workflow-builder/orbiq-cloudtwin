@@ -1096,7 +1096,9 @@
   border-radius: 14px;
   color: #1f2937;
   background: white;
-  font: 14px/1.5 system-ui, sans-serif;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
 }
 .ct-demo-help::backdrop {
   background: #14133255;
@@ -1187,4 +1189,30 @@
   color: var(--muted);
   font-size: 14px;
   line-height: 1.6;
+}
+
+.ct-workspace .ct-owner-count {
+  display: inline-block;
+  margin-left: 4px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.ct-workspace .ct-directory #side .ct-tree .ct-branches {
+  max-height: none;
+}
+.ct-workspace .ct-directory #side .ct-tree label {
+  display: inline;
+}
+.ct-workspace .ct-directory #side .ct-tree input[type="checkbox"] {
+  width: auto;
+}
+.ct-workspace .ct-directory #side p {
+  line-height: 1.45;
+}
+.ct-workspace .ct-load-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 10px 0;
 }

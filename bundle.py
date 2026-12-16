@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+from build_proxy import add_proxy
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 # Deterministic project metadata. No machine, user, Git or cloud session data.
@@ -33,6 +34,8 @@ with ZipFile("dist/orbiq-cloudtwin.pyz", "w") as archive:
             origin["sha256"][name] = hashlib.sha256(raw).hexdigest()
     archive.writestr(ZipInfo("ORIGIN.json"), json.dumps(origin, sort_keys=True, indent=2) + "\n", ZIP_DEFLATED)
 
+    add_proxy(archive)
+
 # A pure-Python wheel for pipx. Package the same assets as the zip application.
 meta = f"orbiq_cloudtwin-{version}.dist-info/"
 with ZipFile(f"dist/orbiq_cloudtwin-{version}-py3-none-any.whl", "w") as wheel:
@@ -46,10 +49,11 @@ with ZipFile(f"dist/orbiq_cloudtwin-{version}-py3-none-any.whl", "w") as wheel:
 
     add(meta+"LICENSE", Path("LICENSE").read_bytes())
     add(meta+"WHEEL", "Wheel-Version: 1.0\nGenerator: orbiq\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
-    add(meta+"METADATA", f"Metadata-Version: 2.1\nName: orbiq-cloudtwin\nVersion: {version}\nLicense: MIT\nRequires-Python: >=3.10\n")
+    add(meta+"METADATA", f"Metadata-Version: 2.1\nName: orbiq-cloudtwin\nVersion: {version}\nLicense: MIT\nRequires-Python: >=3.10\nRequires-Dist: urllib3==2.8.1\n")
     add(meta+"entry_points.txt", "[console_scripts]\norbiq-cloudtwin = orbiq_cloudtwin.__main__:entry\n")
     add("orbiq_cloudtwin/__init__.py", "")
     with ZipFile("dist/orbiq-cloudtwin.pyz") as app:
         for name in app.namelist():
-            add("orbiq_cloudtwin/"+name,app.read(name))
+            if not name.startswith(("urllib3/", "licenses/urllib3-")):
+                add("orbiq_cloudtwin/"+name,app.read(name))
     wheel.writestr(ZipInfo(meta+"RECORD"), "\n".join([*records,meta+"RECORD,,",""]))

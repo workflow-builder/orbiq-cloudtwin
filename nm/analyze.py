@@ -1206,7 +1206,7 @@ class Analysis:
             s["hubs"] = ", ".join(self.hubs[h]["name"] for h in hubs)
             s["hub_ids"] = hubs
             s["hub_family"] = ", ".join(sorted({self.hubs[h]["family"] for h in hubs}))
-            s["regions"] = ", ".join(sorted({v["location"] for v in vs}))
+            s["regions"] = ", ".join(sorted({v["location"] for v in vs if v.get("location")}))
             s["region"] = Counter(v["location"] for v in vs).most_common(1)[0][0] if vs else ""
             egs = [v["egress"] for v in vs if v["role"] != "hub"]
             s["egress"] = max(egs, key=lambda k: EGRESS_RANK.get(k, 0)) if egs else ("hub" if vs else "")

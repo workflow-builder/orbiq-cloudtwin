@@ -6,7 +6,7 @@ import {
   Database,
   Layers,
 } from "lucide-react";
-import { labels, type Snapshot } from "./model";
+import { inventoryGaps, partialReview, labels, type Snapshot } from "./model";
 
 export function Overview({
   snap,
@@ -20,7 +20,7 @@ export function Overview({
   const rows = snap.resources;
   const oldGcp =
     snap.provider === "gcp" && snap.account !== "demo" && !snap.checks;
-  const partial = !!snap.missing?.length;
+  const partial = !!inventoryGaps(snap).length;
   const types = Array.from(new Set(rows.map((r) => r.type)));
   const regions = new Set(
     rows.map((r) => r.region).filter((x) => x !== "Unreported" && x !== "All"),
@@ -61,11 +61,13 @@ export function Overview({
           {partial || !rows.length ? <AlertTriangle /> : <CheckCircle2 />}{" "}
           {partial
             ? "Partial inventory"
-            : !rows.length
-              ? "No resources returned"
-              : oldGcp
-                ? "VM inventory only"
-                : "Inventory saved"}
+            : partialReview(snap)
+              ? "Saved with gaps in the exposure review"
+              : !rows.length
+                ? "No resources returned"
+                : oldGcp
+                  ? "VM inventory only"
+                  : "Inventory saved"}
         </h3>
         {oldGcp ? (
           <p>
@@ -83,13 +85,33 @@ export function Overview({
             account and scope before trying again.
           </p>
         ) : null}
+        {partialReview(snap) && (
+          <p>
+            Open Coverage for the affected datasets. The records that were read
+            are available.
+          </p>
+        )}
+        {snap.review
+          ?.filter((r) => r.table === "Coverage" && r.category === "Excluded")
+          .map((r) => (
+            <div className="ct-check" key={r.name}>
+              <span>{r.name}</span>
+              <strong>{r.count}</strong>
+            </div>
+          ))}
         {checks.map((c) => (
           <div key={c.kind} className="ct-check">
             <span>
               <Database /> {c.kind}
             </span>
             {"error" in c ? (
-              <b className="ct-warning">{c.error}</b>
+              <b
+                className={
+                  inventoryGaps(snap).includes(c.kind) ? "ct-warning" : ""
+                }
+              >
+                {c.error}
+              </b>
             ) : (
               <strong>
                 {c.count} {c.count === 1 ? "record" : "records"}

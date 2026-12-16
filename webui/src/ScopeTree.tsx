@@ -3,6 +3,7 @@ import {
   branchId,
   hierarchyLabels,
   isDirectory,
+  isOwner,
   type Resource,
   type View,
   type Snapshot,
@@ -12,11 +13,13 @@ type Branch = {
   children: Map<string, Branch>;
   ids: Set<string>;
   leaves: Map<string, string>;
+  count: number;
 };
 const branch = (): Branch => ({
   children: new Map(),
   ids: new Set(),
   leaves: new Map(),
+  count: 0,
 });
 
 export function ScopeTree({
@@ -32,7 +35,10 @@ export function ScopeTree({
 }) {
   const tree = React.useMemo(() => {
     const root = branch();
-    for (const r of resources) {
+    const directory = resources.filter((r) => isOwner(r) || isDirectory(r));
+    // Organization snapshots list their owners separately from the workloads.
+    const entries = directory.some(isOwner) ? directory : resources;
+    for (const r of entries) {
       if (!r.management && !r.subscription) continue;
       const id = branchId(r);
       let parent = root;
@@ -45,6 +51,18 @@ export function ScopeTree({
       if (!isDirectory(r) && r.subscription)
         parent.leaves.set(id, r.subscription);
     }
+    function total(node: Branch): number {
+      node.count = node.leaves.size;
+      node.children = new Map(
+        [...node.children].sort(([a], [b]) => a.localeCompare(b)),
+      );
+      node.leaves = new Map(
+        [...node.leaves].sort(([, a], [, b]) => a.localeCompare(b)),
+      );
+      for (const child of node.children.values()) node.count += total(child);
+      return node.count;
+    }
+    total(root);
     return root;
   }, [resources]);
   const [query, setQuery] = React.useState("");
@@ -59,12 +77,14 @@ export function ScopeTree({
           ? child
           : filter(child);
         if (next.ids.size) {
+          out.count += next.count;
           out.children.set(name, next);
           for (const id of next.ids) out.ids.add(id);
         }
       }
       for (const [id, name] of node.leaves)
         if (name.toLowerCase().includes(needle)) {
+          out.count++;
           out.leaves.set(id, name);
           out.ids.add(id);
         }
@@ -73,7 +93,8 @@ export function ScopeTree({
     return filter(tree);
   }, [tree, needle]);
   const selected = new Set(view.branches);
-  if (!resources.some((r) => r.management)) return null;
+  const [expanded, expand] = React.useState<Record<string, boolean>>({});
+  if (!tree.children.size) return null;
   function checkbox(label: string, ids: Set<string>) {
     let count = 0;
     for (const id of ids) if (selected.has(id)) count++;
@@ -98,17 +119,39 @@ export function ScopeTree({
       </label>
     );
   }
-  function render(node: Branch): React.ReactNode {
+  function render(node: Branch, path: string[] = []): React.ReactNode {
     return (
       <ul>
-        {Array.from(node.children, ([segment, child]) => (
-          <li key={"group-" + segment}>
-            <details open>
-              <summary>{checkbox(segment, child.ids)}</summary>
-              {render(child)}
-            </details>
-          </li>
-        ))}
+        {Array.from(node.children, ([segment, child]) => {
+          const next = [...path, segment];
+          const key = JSON.stringify([needle, ...next]);
+          const open =
+            expanded[key] ??
+            (needle
+              ? child.leaves.size < 50
+              : path.length < 3 && child.leaves.size < 35);
+          return (
+            <li key={"group-" + segment}>
+              <details
+                open={open}
+                onToggle={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  const value = event.currentTarget.open;
+                  if (value !== open)
+                    expand((prev) => ({ ...prev, [key]: value }));
+                }}
+              >
+                <summary>
+                  {checkbox(segment, child.ids)}{" "}
+                  <span className="ct-owner-count" title={names.leaves}>
+                    {child.count.toLocaleString()}
+                  </span>
+                </summary>
+                {open && render(child, next)}
+              </details>
+            </li>
+          );
+        })}
         {Array.from(node.leaves, ([key, label]) => (
           <li key={"leaf-" + key}>{checkbox(label, new Set([key]))}</li>
         ))}
@@ -119,7 +162,8 @@ export function ScopeTree({
   return (
     <details open className="ct-tree">
       <summary>
-        {names.groups} and {names.leaves.toLowerCase()}
+        {names.groups} and {names.leaves.toLowerCase()}{" "}
+        <span className="ct-owner-count">{tree.count.toLocaleString()}</span>
       </summary>
       {selected.size > 0 && (
         <button onClick={() => update({ ...view, branches: [] })}>

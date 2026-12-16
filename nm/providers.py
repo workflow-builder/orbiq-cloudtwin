@@ -1,5 +1,6 @@
 """Scoped configuration inventory. Provider CLIs supply local authentication."""
 import hashlib
+from itertools import chain
 import json
 import time
 import sys
@@ -70,6 +71,8 @@ def run(provider, args, login=False):
             if stage == "Azure Resource Graph" and re.search(
                     r"throttl|too ?many ?requests|\b(?:429|502|503|504)\b|serviceunavailable", message, re.I):
                 raise TransientGraphError(error)
+            if graph and ("Access denied." in error or "Azure rejected the query." in error):
+                raise DatasetError(error)
             raise ReadError(error)
         raise ReadError(failure(message))
     if not login:
@@ -186,7 +189,11 @@ class ReadError(ValueError):
     """Safe user feedback. Provider stderr can include account details."""
 
 
-class TransientGraphError(ReadError):
+class DatasetError(ReadError):
+    """A dataset can be incomplete without invalidating other authorized datasets."""
+
+
+class TransientGraphError(DatasetError):
     """Retry just this page, keeping the same scope and continuation token."""
 
 
@@ -405,7 +412,7 @@ def graph_rows(client, query, subscriptions=None, top=1000):
                     client.progress(f"Resource Graph · retrying page {len(tokens)+1} in {delay}s · up to {options['$top']} rows · {exc}")
                 time.sleep(delay)
         if not isinstance(page, dict) or not isinstance(page.get("data"), list) or page.get("error"):
-            raise ReadError("Resource Graph did not return inventory.")
+            raise DatasetError("Resource Graph did not return inventory.")
         count += len(page["data"])
         # Bound raw work separately. Overlapping pages do not consume the unique inventory budget.
         if count > 2 * MAX_RECORDS:
@@ -414,10 +421,10 @@ def graph_rows(client, query, subscriptions=None, top=1000):
         token = page.get("$skipToken")
         if not token:
             if str(page.get("resultTruncated")).lower()=="true" or page.get("totalRecords",count)>count:
-                raise ReadError("Incomplete Resource Graph result. No partial result was saved.")
+                raise DatasetError("Incomplete Resource Graph result.")
             return
         if not isinstance(token,str) or token in tokens or not page["data"]:
-            raise ReadError("Resource Graph paging stalled.")
+            raise DatasetError("Resource Graph paging stalled.")
         tokens.add(token)
         options["$skipToken"] = token
 
@@ -440,6 +447,9 @@ def _resources(client, subscriptions, hierarchy, progress, deep, directory, prev
     duplicates = conflicts = streamed = 0
     networks, peers, policies = {}, set(), {}
     datasets = {}
+    coverage = assessment.Coverage()
+    combined = not network and bool(tenant_scope)
+    normalized = 0
     api = sys.modules[__name__]
     query = ("Resources | project id, name, type, region=location, resourceGroup, "
              "publicPolicy=tostring(properties.publicNetworkAccess), "
@@ -454,8 +464,12 @@ def _resources(client, subscriptions, hierarchy, progress, deep, directory, prev
             scope = "1 subscription" if len(subscription_ids)==1 else f"subscriptions {start+1}–{start+len(batch)} of {len(subscription_ids)}"
             progress(f"Resource Graph · {scope} · {len(rows):,} records")
         allowed = set(batch)
-        source = (assessment.network_rows(api, client, batch, datasets, progress or print, tenant_scope)
-                  if network else graph_rows(client, query, batch))
+        if network or combined:
+            source = assessment.network_rows(api, client, batch, datasets, progress or print, coverage, tenant_scope, combined)
+            if combined:
+                source = chain(source, assessment.remaining_inventory(api, client, batch, coverage, progress or print))
+        else:
+            source = graph_rows(client, query, batch)
         for item in source:
             row = {k: item.get(k) or "Unreported" for k in ("id", "name", "type", "region", "state")}
             parts = str(row["id"]).lower().split("/")
@@ -467,9 +481,17 @@ def _resources(client, subscriptions, hierarchy, progress, deep, directory, prev
                 row["owner"] = owner
             if item.get("skuName"):
                 row["sku"]=item["skuName"]
-            if any(not isinstance(v, str) or not v or len(v) > (1024 if k=="id" else 256)
-                   or any(ord(c)<32 or ord(c)==127 for c in v) for k,v in row.items()):
-                raise ReadError("Invalid Resource Graph record.")
+            for key, value in row.items():
+                if not isinstance(value, str) or not value:
+                    raise ReadError("Invalid Resource Graph record.")
+                limit = 1024 if key == "id" else 256
+                if (len(value) > limit or re.search(r"[\x00-\x1f\x7f]", value)
+                        or (not value.isascii() and len(value.encode("utf-16-le")) > 2*limit)):
+                    if key not in ("name", "group", "region", "state", "sku"):
+                        raise ReadError("Invalid Resource Graph identifier or type.")
+                    value = re.sub(r"[\x00-\x1f\x7f]", " ", value).strip()
+                    row[key] = value.encode("utf-16-le")[:2*limit].decode("utf-16-le", "ignore") or "Unreported"
+                    normalized += 1
             rid = row["id"].lower()
             # Pages can overlap on a changing tenant. Deduplicate before any counts,
             # relationships or assessments. Do not retain raw configuration in the index.
@@ -509,6 +531,8 @@ def _resources(client, subscriptions, hierarchy, progress, deep, directory, prev
                 progress(f"Resource Graph · {scope} · {len(rows):,} records")
             if len(rows)>MAX_RECORDS:
                 raise ReadError("More than 250,000 unique resources. Select a smaller scope.")
+    if not rows and coverage.first_error:
+        raise coverage.first_error
     if preview and streamed<len(rows):
         preview(rows[streamed:])
     del fingerprints
@@ -519,17 +543,16 @@ def _resources(client, subscriptions, hierarchy, progress, deep, directory, prev
     review = [dict(table="Access policies", name=kind, policy=label, count=count,
                    **({"owner":owner} if hierarchy else {}))
               for (owner,kind,label),count in sorted(policies.items())]
-    if network:
+    if normalized:
+        review.append(dict(table="Coverage", name="Display fields shortened or cleaned", count=normalized))
+    if network or combined:
         assessment.review_network(api, client, subscriptions, rows, review, hierarchy,
-                                  progress or print, deep, directory or {}, links, datasets)
+                                  progress or print, deep, directory or {}, links, datasets, coverage, combined)
     else:
         assessment.collect(api,client,subscriptions,rows,review,hierarchy,progress or print,deep,directory or {},links)
     if duplicates:
         review.append(dict(table="Coverage",name="Repeated Resource Graph rows removed",count=duplicates))
     if conflicts:
         review.append(dict(table="Coverage",name="Changed during paging · first version retained",
-                           count=conflicts,category="Partial"))
-        for entry in review:
-            if entry["table"]=="Coverage" and entry["name"]=="Azure configuration review":
-                entry["category"]="Partial"
+                           count=conflicts,category="Changed"))
     return client.sid.lower(), rows, links, review

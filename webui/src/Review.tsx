@@ -1,6 +1,12 @@
 import { ToolbarMenu, ResourcesMenu } from "./ToolbarMenu";
 import { Overview } from "./Overview";
-import { labels } from "./model";
+import {
+  type Browse,
+  inventoryGaps,
+  incompleteMap,
+  partialReview,
+  labels,
+} from "./model";
 import { CloudMark, CloudTwinBrand } from "./CloudMark";
 import {
   type Item,
@@ -17,6 +23,7 @@ import { Hierarchy } from "./Hierarchy";
 import { report, download, csv } from "./reports";
 import {
   scopedReview,
+  branchId,
   hierarchyLabels,
   isOwner,
   isDirectory,
@@ -62,6 +69,8 @@ import {
 } from "./Analysis";
 import type { Scoring, Activity } from "./model";
 type Props = {
+  browse?: Browse;
+  changeScope?: React.ReactNode;
   sketch: () => void;
   attach: (a?: Attachment) => void;
   attachment?: Attachment;
@@ -448,7 +457,256 @@ function History({
   );
 }
 
+async function loadRows(
+  header: Snapshot,
+  branches: string[],
+  browse: Browse,
+  signal: AbortSignal,
+  progress: (n: number) => void,
+) {
+  const { summary, ...s } = header;
+  const result: Snapshot = { ...s, resources: [] };
+  if (s.connections) result.connections = [];
+  if (s.review) result.review = [];
+  if (s.activity) result.activity = { ...s.activity, events: [] };
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const page = await browse(header.id, branches, offset, signal);
+    if (signal.aborted) throw Error("Cancelled");
+    const dest: unknown[] | undefined =
+      page.kind === "events" ? result.activity?.events : result[page.kind];
+    if (!dest || (page.next !== null && page.next <= offset))
+      throw Error("Invalid snapshot page");
+    for (const r of page.rows) dest.push(r);
+    progress(result.resources.length);
+    offset = page.next;
+  }
+  if (
+    !branches.length &&
+    summary &&
+    (result.resources.length !== summary.resources ||
+      (result.connections?.length ?? 0) !== summary.connections ||
+      (result.review?.length ?? 0) !== summary.review)
+  )
+    throw Error("Incomplete snapshot");
+  if (branches.length)
+    result.checks = [
+      { kind: "Selected scope", count: result.resources.length },
+      ...(s.checks ?? []).filter((c) => "error" in c),
+    ];
+  return result;
+}
+
 export function Review(props: Props) {
+  const { snap, series, browse, library, select } = props;
+  const [selection, setSelection] = useState<View>(emptyView);
+  const [requested, request] = useState<string[] | undefined>();
+  const [loaded, store] = useState<Snapshot>();
+  const [count, progress] = useState(0);
+  const [error, fail] = useState(false);
+  const rows = snap.resources;
+  const names = hierarchyLabels[snap.provider];
+  const overlay = React.useMemo(
+    () => ({
+      active: [],
+      data: layerData(snap.summary ? rows : [], [], snap.provider),
+    }),
+    [snap],
+  );
+  const empty = React.useMemo(() => new Set<string>(), []);
+  const noLinks = React.useMemo(() => [], []);
+  React.useEffect(() => {
+    if (!requested || !browse || !snap.summary) return;
+    const task = new AbortController();
+    progress(0);
+    fail(false);
+    loadRows(snap, requested, browse, task.signal, progress)
+      .then((result) => {
+        if (!task.signal.aborted) store(result);
+      })
+      .catch(() => {
+        if (!task.signal.aborted) {
+          fail(true);
+          request(undefined);
+        }
+      });
+    return () => task.abort();
+  }, [requested, snap]);
+  if (!snap.summary) return <Detail {...props} />;
+  if (loaded && requested)
+    return (
+      <Detail
+        {...props}
+        snap={loaded}
+        series={series.map((s) => (s.id === snap.id ? loaded : s))}
+        changeScope={
+          <button
+            className="chip"
+            onClick={() => {
+              store(undefined);
+              request(undefined);
+            }}
+          >
+            {requested.length ? "Change scope" : "Directory"}
+          </button>
+        }
+        loadedBranches={requested}
+      />
+    );
+  const selected = selection.branches ?? [];
+  const ownerCount = rows.filter(isOwner).length;
+  const label = (s: Snapshot) =>
+    [library.labels[s.id], display(s)].filter(Boolean).join(" · ");
+  function choose(item?: Item) {
+    if (item)
+      setSelection({
+        ...emptyView,
+        branches: Array.from(new Set(item.members.map((r) => r.owner ?? r.id))),
+      });
+  }
+  return (
+    <>
+      <div id="top">
+        {props.connector}
+        <CloudTwinBrand />
+        <label>
+          Snapshot{" "}
+          <select
+            aria-label="Snapshot"
+            value={snap.id}
+            onChange={(e) => select(e.target.value)}
+          >
+            {series.map((s) => (
+              <option key={s.id} value={s.id}>
+                {label(s)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="spacer" />
+        {props.controls}
+      </div>
+      <div className="ct-sketch ct-directory">
+        <aside id="side">
+          <section>
+            <h3>Scope</h3>
+            <select
+              aria-label="Cloud source"
+              value={source(snap)}
+              onChange={(e) =>
+                select(
+                  props.sources.find((s) => source(s) === e.target.value)!.id,
+                )
+              }
+            >
+              {props.sources.map((s) => (
+                <option key={s.id} value={source(s)}>
+                  {labels[s.provider]} · {s.account} / {s.scope}
+                </option>
+              ))}
+            </select>
+            {props.loadMore && (
+              <button onClick={props.loadMore}>Load older sources</button>
+            )}
+            <p>
+              <b>{snap.summary.resources.toLocaleString()}</b> records ·{" "}
+              {snap.summary.connections.toLocaleString()} connections
+            </p>
+            {ownerCount > 0 && (
+              <p>
+                Select {names.leaves.toLowerCase()} or a{" "}
+                {names.group.toLowerCase()} to load its resources and internal
+                connections.
+              </p>
+            )}
+            {partialReview(snap) || inventoryGaps(snap).length > 0 ? (
+              <p className="ct-warning">
+                Saved with coverage gaps. Open Coverage in the map for details.
+              </p>
+            ) : null}
+            <div className="ct-load-actions">
+              {requested ? (
+                <>
+                  <span role="status">
+                    Loading scope · {count.toLocaleString()} records
+                  </span>
+                  <button onClick={() => request(undefined)}>Cancel</button>
+                </>
+              ) : (
+                <>
+                  {ownerCount > 0 && (
+                    <button
+                      className="primary"
+                      disabled={!selected.length}
+                      onClick={() => request(selected)}
+                    >
+                      Open selected scope
+                    </button>
+                  )}
+                  <button
+                    className={ownerCount ? "" : "primary"}
+                    onClick={() => request([])}
+                  >
+                    Load entire snapshot
+                  </button>
+                </>
+              )}
+            </div>
+            {error && (
+              <p role="alert">
+                Could not load this scope. Retry or refresh history.
+              </p>
+            )}
+            {ownerCount > 0 && (
+              <ScopeTree
+                resources={rows}
+                view={selection}
+                provider={snap.provider}
+                update={(v) => {
+                  request(undefined);
+                  setSelection(v);
+                }}
+              />
+            )}
+          </section>
+        </aside>
+        <div id="graphPane">
+          {rows.length > 0 ? (
+            <Hierarchy
+              provider={snap.provider}
+              rows={rows}
+              connections={noLinks}
+              resourcesMenu={null}
+              group="management"
+              overlay={overlay}
+              changed={empty}
+              compare={false}
+              levels
+              select={choose}
+              investigate={choose}
+              focus={undefined}
+              file="cloudtwin-directory"
+              changesOnly={false}
+              setChanges={() => {}}
+              reset={() => setSelection(emptyView)}
+            />
+          ) : (
+            <div className="ct-sketch-empty">
+              <CloudTwinBrand />
+              <h2>{snap.summary.resources.toLocaleString()} saved records</h2>
+              <p>
+                Open this snapshot to load its resources, connections and
+                review.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Detail(props: Props & { loadedBranches?: string[] }) {
   const {
     series: originals,
     snap: captured,
@@ -477,13 +735,15 @@ export function Review(props: Props) {
         : "type",
   };
   const [tab, setTab] = useState(
-      snap.missing?.length || !snap.resources.length
+      inventoryGaps(snap).length || !snap.resources.length
         ? "Overview"
         : props.compareTo
           ? "Changes"
           : "Resources",
     ),
     [baseline, compare] = useState(props.compareTo ?? ""),
+    [loadedBaseline, setBaseline] = useState<Snapshot>(),
+    [baselineError, setBaselineError] = useState(false),
     [view, setView] = useState<View>(initial),
     [choice, choose] = useState<Item>(),
     [focus, pick] = useState<Resource>(),
@@ -515,10 +775,52 @@ export function Review(props: Props) {
     [drawer, details] = useState<Resource>(),
     [side, sidebar] = useState(false);
   const older = series.slice(series.indexOf(snap) + 1);
-  const previous =
+  const desired =
     baseline === "none"
       ? undefined
-      : (older.find((s) => s.id === baseline) ?? older[0]);
+      : (older.find((s) => s.id === baseline) ??
+        (older[0]?.summary ? undefined : older[0]));
+  const previous = React.useMemo(() => {
+    if (desired?.summary)
+      return loadedBaseline?.id === desired.id
+        ? profile
+          ? rescore(loadedBaseline, profile)
+          : loadedBaseline
+        : undefined;
+    if (!desired || !props.loadedBranches?.length) return desired;
+    const included = new Set(props.loadedBranches);
+    const resources = desired.resources.filter((r) =>
+      included.has(branchId(r)),
+    );
+    const ids = new Set(resources.map((r) => r.id));
+    return {
+      ...desired,
+      resources,
+      review: scopedReview(desired, resources),
+      connections: desired.connections?.filter(
+        (c) => ids.has(c.source) && ids.has(c.target),
+      ),
+    };
+  }, [desired, loadedBaseline, profile, props.loadedBranches]);
+  React.useEffect(() => {
+    setBaselineError(false);
+    if (!desired?.summary || !props.browse) return;
+    const task = new AbortController();
+    loadRows(
+      desired,
+      props.loadedBranches ?? [],
+      props.browse,
+      task.signal,
+      () => {},
+    )
+      .then((s) => {
+        if (!task.signal.aborted) setBaseline(s);
+      })
+      .catch(() => {
+        if (!task.signal.aborted) setBaselineError(true);
+      });
+    return () => task.abort();
+  }, [desired?.id]);
   const attached =
     props.attachment?.id === snap.id ? props.attachment.report : snap.activity;
   const activity =
@@ -534,7 +836,10 @@ export function Review(props: Props) {
   const options = library.views[source(snap)] ?? [];
   const label = (s: Snapshot) =>
     [library.labels[s.id], display(s)].filter(Boolean).join(" · ");
-  const available = keys.filter((k) => snap.resources.some((r) => !!r[k]));
+  const available = React.useMemo(
+    () => keys.filter((k) => snap.resources.some((r) => !!r[k])),
+    [snap.resources],
+  );
   const group = available.includes(view.group) ? view.group : "type";
   const names = hierarchyLabels[snap.provider];
   const scopeKey = JSON.stringify([
@@ -618,7 +923,11 @@ export function Review(props: Props) {
       );
       const encoded = (c: { source: string; target: string; kind: string }) =>
         JSON.stringify([c.source, c.target, c.kind]);
-      const known = !!previous?.connections && !!snap.connections;
+      const known =
+        !!previous?.connections &&
+        !!snap.connections &&
+        !incompleteMap(snap) &&
+        !incompleteMap(previous);
       const old = new Set(previous?.connections?.map(encoded));
       const next = new Set(snap.connections?.map(encoded));
       const annotated = within.map((c) => ({
@@ -649,7 +958,7 @@ export function Review(props: Props) {
         connections,
         shown,
       };
-    }, [key, types, previous?.id, result?.onMap ? result : undefined]);
+    }, [key, types, snap, previous, result?.onMap ? result : undefined]);
   React.useEffect(() => {
     choose(undefined);
     pick(undefined);
@@ -790,20 +1099,34 @@ export function Review(props: Props) {
     });
   }
   function exportFile(format: string) {
-    report(format, snap, current, scoped, view, previous, prior);
+    report(
+      format,
+      snap,
+      current,
+      scoped,
+      view,
+      previous,
+      prior,
+      keys,
+      props.loadedBranches,
+    );
   }
-  const stats = metrics(current),
-    priorStats = metrics(prior);
+  const stats = React.useMemo(() => metrics(current), [current]),
+    priorStats = React.useMemo(() => metrics(prior), [prior]);
   const gaps = React.useMemo(
     () => collectionGaps(snap, previous),
     [snap, previous],
   );
   const coverage = [
-    ...new Set([...(snap.missing ?? []), ...(previous?.missing ?? [])]),
+    ...new Set([...inventoryGaps(snap), ...inventoryGaps(previous)]),
   ];
-  const typeCounts = new Map<string, number>();
-  for (const r of result?.onMap ? result.items : current)
-    typeCounts.set(r.type, (typeCounts.get(r.type) ?? 0) + 1);
+  const displayed = result?.onMap ? result.items : current;
+  const typeCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of displayed)
+      counts.set(r.type, (counts.get(r.type) ?? 0) + 1);
+    return counts;
+  }, [displayed]);
 
   const audits = React.useMemo(
     () => scopedReview(snap, current) ?? [],
@@ -826,8 +1149,9 @@ export function Review(props: Props) {
       ),
     };
   }, [active, info, rows, index, snap, neighbours, result?.onMap, types]);
-  const logs = current.filter(
-    (r) => r.category === "Diagnostics" || !!r.settings,
+  const logs = React.useMemo(
+    () => current.filter((r) => r.category === "Diagnostics" || !!r.settings),
+    [current],
   );
   const coverageReview = snap.review?.find(
     (r) => r.table === "Coverage" && r.name === "Azure configuration review",
@@ -858,43 +1182,47 @@ export function Review(props: Props) {
           onprem: "Gateways",
           egress: "Recorded egress",
         };
-  const subsets: [string, Resource[]][] = [
-    [names.groups, current.filter(isDirectory)],
-    [names.leaves, current.filter(isOwner)],
-    [networks[snap.provider].plural, current.filter(isNetwork)],
-    ["Subnets", current.filter(isSubnet)],
-    ["Egress", info.egress],
-    ["Gateways", info.gateways],
-    [
-      "Private endpoints",
-      snap.provider === "azure" ? current.filter(isPrivateEndpoint) : [],
+  const subsets = React.useMemo<[string, Resource[]][]>(
+    () => [
+      [names.groups, current.filter(isDirectory)],
+      [names.leaves, current.filter(isOwner)],
+      [networks[snap.provider].plural, current.filter(isNetwork)],
+      ["Subnets", current.filter(isSubnet)],
+      ["Egress", info.egress],
+      ["Gateways", info.gateways],
+      [
+        "Private endpoints",
+        snap.provider === "azure" ? current.filter(isPrivateEndpoint) : [],
+      ],
+      [peLabel, info.cross],
+      [
+        "PaaS network access",
+        current.filter((r) => r.category === "Managed service"),
+      ],
+      [
+        "Public IPs",
+        current.filter(
+          (r) =>
+            r.category === "Public IP" ||
+            r.type.toLowerCase().endsWith("/publicipaddresses"),
+        ),
+      ],
+      [
+        "App Gateways",
+        current.filter(
+          (r) =>
+            r.category === "Application gateway" ||
+            r.type.toLowerCase().endsWith("/applicationgateways"),
+        ),
+      ],
+      ["Hubs", current.filter((r) => r.role?.toLowerCase() === "hub")],
+      ["Log coverage", logs],
     ],
-    [peLabel, info.cross],
-    [
-      "PaaS network access",
-      current.filter((r) => r.category === "Managed service"),
-    ],
-    [
-      "Public IPs",
-      current.filter(
-        (r) =>
-          r.category === "Public IP" ||
-          r.type.toLowerCase().endsWith("/publicipaddresses"),
-      ),
-    ],
-    [
-      "App Gateways",
-      current.filter(
-        (r) =>
-          r.category === "Application gateway" ||
-          r.type.toLowerCase().endsWith("/applicationgateways"),
-      ),
-    ],
-    ["Hubs", current.filter((r) => r.role?.toLowerCase() === "hub")],
-    ["Log coverage", logs],
-  ];
-  const ownerNames = new Map(
-    snap.resources.filter(isOwner).map((r) => [r.id, r.name]),
+    [current, info, logs, snap.provider],
+  );
+  const ownerNames = React.useMemo(
+    () => new Map(snap.resources.filter(isOwner).map((r) => [r.id, r.name])),
+    [snap.resources],
   );
 
   const auditTabs = [
@@ -906,12 +1234,14 @@ export function Review(props: Props) {
     ]),
   ];
   const auditRows = (
-    tab === "Public exposure"
-      ? (scopedReview(
-          snap,
-          rows.filter((r) => index.has(r.id)),
-        ) ?? [])
-      : audits
+    tab === "Coverage"
+      ? (snap.review ?? [])
+      : tab === "Public exposure"
+        ? (scopedReview(
+            snap,
+            rows.filter((r) => index.has(r.id)),
+          ) ?? [])
+        : audits
   ).filter((r) => r.table === tab);
   const selectedIds = new Set(choice?.members.map((r) => r.id));
   const selectedChanges = scoped.filter((d) => selectedIds.has(d.id));
@@ -1008,7 +1338,7 @@ export function Review(props: Props) {
           Compare with{" "}
           <select
             aria-label="Baseline"
-            value={previous?.id ?? "none"}
+            value={desired?.id ?? "none"}
             onChange={(e) => {
               props.attach(undefined);
               compare(e.target.value);
@@ -1023,8 +1353,19 @@ export function Review(props: Props) {
             ))}
           </select>
         </label>
+        {desired?.summary && !previous && (
+          <span role="status">
+            {baselineError ? "Baseline unavailable" : "Loading baseline…"}
+          </span>
+        )}
+        {props.changeScope}
         <button className="chip warn" onClick={() => show("Coverage")}>
-          Coverage{coverage.length ? " · " + coverage.length : ""}
+          Coverage
+          {partialReview(snap)
+            ? " · Gaps"
+            : coverage.length
+              ? " · " + coverage.length
+              : ""}
         </button>
         {profile && (
           <button onClick={() => apply(undefined)}>Reset score preview</button>
@@ -1034,7 +1375,9 @@ export function Review(props: Props) {
         <button className="primary" onClick={() => exportFile("xlsx")}>
           Export Excel
         </button>
-        <button onClick={() => exportFile("zip")}>Snapshot bundle</button>
+        <button onClick={() => exportFile("zip")}>
+          {props.loadedBranches?.length ? "Scope bundle" : "Snapshot bundle"}
+        </button>
         {controls}
       </div>
       <div id="app" className={side ? "side-open" : ""}>
@@ -1116,6 +1459,12 @@ export function Review(props: Props) {
                 ✕
               </button>
             </div>
+            {!!props.loadedBranches?.length && (
+              <p>
+                Selected scope · internal connections only. Use Change scope to
+                include other branches.
+              </p>
+            )}
             <ScopeTree
               provider={snap.provider}
               resources={snap.resources}
@@ -1624,7 +1973,17 @@ export function Review(props: Props) {
                       pick={locate}
                       available={available}
                       exportRows={(rs, f, cols) =>
-                        report(f, snap, rs, scoped, view, previous, prior, cols)
+                        report(
+                          f,
+                          snap,
+                          rs,
+                          scoped,
+                          view,
+                          previous,
+                          prior,
+                          cols,
+                          props.loadedBranches,
+                        )
                       }
                     />
                   </>
@@ -1777,6 +2136,12 @@ export function Review(props: Props) {
                           })}
                         </details>
                       )}
+                      {(incompleteMap(snap) || incompleteMap(previous)) && (
+                        <div className="ct-note">
+                          A dataset is incomplete. Visibility and connection
+                          changes are omitted.
+                        </div>
+                      )}
                       {gaps.detailed && (
                         <div className="ct-note">
                           Collection depth changed. Diagnostics excluded.
@@ -1916,7 +2281,7 @@ export function Review(props: Props) {
                     </p>
                     <p>
                       Missing categories ·{" "}
-                      {snap.missing?.join(", ") || "None reported"}
+                      {inventoryGaps(snap).join(", ") || "None reported"}
                     </p>
                     <p>
                       Records show what the collecting account could read at

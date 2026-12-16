@@ -43,8 +43,8 @@ class Capture(unittest.TestCase):
         if "managementgroups" in query:
             raw = {"data":[]}
         elif "ResourceContainers" in query:
-            raw = {"data":[dict(tenantId="t",subscriptionId=sid,name=sid,state="Disabled" if sid=="inactive" else "Enabled") for sid in self.subs]}
-        elif query.replace("where tenantId =~ 't' | ", "") == queries.DATASETS["vnets"][0]:
+            raw = {"data":[dict(tenantId="t",subscriptionId=sid,name=sid,state="Disabled" if sid.startswith("inactive") else "Enabled") for sid in self.subs]}
+        elif "nsubnets=array_length" in query:
             self.requests.append(request)
             raw = next(self.pages)
         else:
@@ -74,11 +74,36 @@ class Capture(unittest.TestCase):
         self.assertTrue(all(not path.exists() for path in self.files))
         self.assertEqual(self.sleep.call_count,2)
 
-    def test_excluded_accounts_keep_explicit_batches(self):
-        self.subs.append("inactive")
+    def test_inactive_accounts_remain_in_tree_without_forcing_batches(self):
+        self.subs.extend([f"s{i}" for i in range(500,1098)] + ["inactive"])
+        self.pages = iter([{"data":[]}])
+        snap = cli.read_organization("azure","s000",network=True,progress=lambda *_:None)
+        self.assertNotIn("subscriptions", self.requests[0])
+        self.assertIn("where subscriptionId !in~ ('inactive')", self.requests[0]["query"])
+        self.assertEqual(len(snap["resources"]),1099)
+        self.assertEqual(snap["missing"], [])
+        self.assertTrue(any(row.get("category")=="Excluded" for row in snap["review"]))
+
+    def test_many_exclusions_use_bounded_batches(self):
+        self.subs.extend([f"inactive{i}" for i in range(51)])
         self.pages = iter([{"data":[]}])
         cli.read_organization("azure","s000",network=True,progress=lambda *_:None)
-        self.assertEqual(self.requests[0]["subscriptions"],self.subs[:-1])
+        self.assertEqual(self.requests[0]["subscriptions"],self.subs[:500])
+
+    def test_retain_valid_data_after_stalled_page(self):
+        first = dict(id="/subscriptions/s000/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/one",
+                     subscriptionId="s000",name="one",nsubnets=2)
+        self.pages = iter([{"data":[first],"$skipToken":"PRIVATE"},
+                           {"data":[dict(first,name="changed")],"$skipToken":"PRIVATE"}])
+        snap=cli.read_organization("azure","s000",network=True,progress=lambda *_:None)
+        self.assertEqual(snap["resources"][-1]["name"],"one")
+        counts={r["name"]:r["count"] for r in snap["review"]}
+        self.assertEqual(counts["Changed during read · vnets"],1)
+        self.assertEqual(counts["Missing configuration records · subnets"],2)
+        self.assertEqual(counts["Unfinished queries · vnets"],1)
+        self.assertIn("Saved with coverage gaps",cli.saved_status(snap))
+        self.assertNotIn("PRIVATE",str(cli.history()))
+        self.assertEqual(cli.history(),[snap])
 
     def test_tenant_mode_rejects_rows_outside_directory(self):
         self.pages = iter([{"data":[dict(subscriptionId="other",id="/subscriptions/other/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/unknown")]}])

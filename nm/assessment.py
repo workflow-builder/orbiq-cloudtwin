@@ -129,35 +129,71 @@ def apply(result, index, owners, review):
         review.append(dict(table="Coverage",name=clean(area),count=count))
 
 
-def network_rows(api, client, batch, datasets, progress, tenant_scope=None):
-    """Build inventory from the same scoped rows used for analysis, without a Resources sweep."""
+class Coverage:
+    def __init__(self):
+        self.failed = Counter()
+        self.changed = Counter()
+        self.missing = Counter()
+        self.first_error = None
+
+    def record(self, review):
+        for counts, label, category in (
+            (self.failed, "Unfinished queries", "Partial"),
+            (self.missing, "Missing configuration records", "Partial"),
+            (self.changed, "Changed during read", "Changed"),
+        ):
+            for ds, count in sorted(counts.items()):
+                if count:
+                    review.append(dict(table="Coverage", name=f"{label} · {ds}", count=count, category=category))
+
+
+def _read_dataset(api, client, query, scope, top, ds, coverage, progress):
+    # Only recover provider failures. Invalid identities, scope violations, TLS
+    # failures and safety limits must still abort the read.
+    try:
+        yield from api.graph_rows(client, query, scope, top)
+    except api.DatasetError as exc:
+        coverage.first_error = coverage.first_error or exc
+        coverage.failed[ds] += 1
+        progress(f"Azure · {ds} incomplete · continuing with other datasets")
+
+
+def network_rows(api, client, batch, datasets, progress, coverage, tenant_scope=None, full=False):
+    """Project inventory and analysis from the same Resource Graph rows."""
     allowed = set(batch)
     for ds, (query, top) in queries.DATASETS.items():
-        if ds in ("mgs", "subs"):
+        if ds in ("mgs", "subs") or (full and ds == "dnslinks"):
             continue
         if tenant_scope:
             if not query.startswith("resources |"):
                 raise api.ReadError("Unexpected Azure dataset query.")
-            query = query.replace("resources |", f"resources | where tenantId =~ '{api.check(tenant_scope)}' |", 1)
+            where = f"where tenantId =~ '{api.check(tenant_scope)}' |"
+            if client.excluded_subscriptions:
+                excluded = ", ".join(f"'{api.check(s)}'" for s in client.excluded_subscriptions)
+                where += f" where subscriptionId !in~ ({excluded}) |"
+            query = query.replace("resources |", "resources | " + where, 1)
+        if full and ds != "subnets":
+            if ds == "nics":
+                query = query.replace("| where tobool(properties.enableIPForwarding) or tostring(properties.ipConfigurations) contains 'publicIPAddresses'", "")
+            query = query.replace("| project id,", "| project id, invState=tostring(properties.provisioningState), "
+                                  "invPolicy=tostring(properties.publicNetworkAccess), invSku=tostring(sku.name),", 1)
         scope = "tenant" if tenant_scope else "batch"
         progress(f"Reading Azure configuration · {ds} · {scope} · {len(batch)} subscriptions")
         records = datasets.setdefault(ds, {})
-        for item in api.graph_rows(client, query, None if tenant_scope else batch, top):
+        source = _read_dataset(api, client, query, None if tenant_scope else batch, top, ds, coverage, progress)
+        for item in source:
             rid = str(item.get("id") or "").lower()
             sub = str(item.get("subscriptionId") or "").lower()
             if sub not in allowed or not rid.startswith("/subscriptions/"+sub+"/") or "/providers/" not in rid or len(rid.split("/")) < 8:
                 raise api.ReadError("Unexpected subscription in Azure configuration. No snapshot saved.")
             if ds == "subnets":
                 parent = str(item.get("vnetId") or "").lower()
-                if parent not in datasets["vnets"] or not rid.startswith(parent+"/subnets/"):
+                if not parent or not rid.startswith(parent+"/subnets/") or "/providers/microsoft.network/virtualnetworks/" not in parent:
                     raise api.ReadError("Unexpected subnet parent. Retry the read.")
-                if rid in records and records[rid] != item:
-                    raise api.ReadError("Subnet changed during capture. Retry the read.")
-                records[rid] = item
-                if len(records) > api.MAX_RECORDS:
-                    raise api.ReadError("Too many subnets. Choose a smaller scope.")
-                continue
-            if ds == "dnslinks":
+                if parent not in datasets["vnets"]:
+                    coverage.missing["subnet parents"] += 1
+                    continue
+            elif ds == "dnslinks":
                 kind = "microsoft.network/privatednszones/virtualnetworklinks"
             elif ds in NETWORK:
                 kind = "microsoft.network/" + NETWORK[ds]
@@ -165,32 +201,66 @@ def network_rows(api, client, batch, datasets, progress, tenant_scope=None):
                 kind = str(item.get("type") or "").lower()
                 if kind not in TYPES[ds]:
                     raise api.ReadError("Unexpected service in Azure configuration. Retry the read.")
-            if rid in records and records[rid] != item:
-                raise api.ReadError("Azure configuration changed during capture. Retry the read.")
-            records.setdefault(rid, item)
+            if rid in records:
+                if records[rid] != item:
+                    coverage.changed[ds] += 1
+                continue
+            records[rid] = item
+            if ds == "subnets":
+                if len(records) > api.MAX_RECORDS:
+                    raise api.ReadError("Too many subnets. Choose a smaller scope.")
+                continue
             sku = item.get("sku")
             parts = item["id"].split("/")
             yield dict(id=item["id"], name=item.get("name") or parts[-1], type=kind,
                        region=item.get("location"), resourceGroup=item.get("resourceGroup") or parts[4],
-                       state=item.get("state"), skuName=sku.get("name") if isinstance(sku,dict) else sku,
-                       publicPolicy=(item.get("net") or {}).get("pna"), peers=item.get("peerings"),
-                       vm=item.get("vm"), ipcs=item.get("ipcs"))
+                       state=item.get("invState") if full else item.get("state"),
+                       skuName=item.get("invSku") if full else sku.get("name") if isinstance(sku,dict) else sku,
+                       publicPolicy=item.get("invPolicy") if full else (item.get("net") or {}).get("pna"),
+                       peers=item.get("peerings"), vm=item.get("vm"), ipcs=item.get("ipcs"))
         if tenant_scope and client.tenant_limit_hit:
-            raise api.ReadError("Azure capped the tenant query. Choose Full inventory and exposure to read subscriptions in batches.")
+            raise api.ReadError("Azure capped the tenant query. Choose a smaller scope.")
 
 
-def review_network(api, client, subscriptions, rows, review, hierarchy, progress, deep, directory, links, datasets):
+def remaining_inventory(api, client, batch, coverage, progress):
+    # A large tenant's full read covers the same types as the network read.
+    # Only request other types, plus the basic inventory for failed datasets.
+    covered = sorted({t for ds, types in TYPES.items() if ds != "subnets" and ds not in coverage.failed for t in types})
+    exclude = "where type !in~ " + queries._types(covered) + " | " if covered else ""
+    query = ("Resources | " + exclude + "project id, name, type, region=location, resourceGroup, "
+             "publicPolicy=tostring(properties.publicNetworkAccess), state=tostring(properties.provisioningState), "
+             "vm=tostring(properties.virtualMachine.id), ipcs=properties.ipConfigurations, "
+             "skuName=tostring(sku.name), peers=properties.virtualNetworkPeerings | order by id asc")
+    for start in range(0, len(batch), 500):
+        subset = batch[start:start+500]
+        allowed = set(subset)
+        progress(f"Reading remaining Azure inventory · subscriptions {start+1}–{start+len(subset)} of {len(batch)}")
+        for row in api.graph_rows(client, query, subset):
+            parts = str(row.get("id") or "").lower().split("/", 3)
+            if len(parts) != 4 or parts[2] not in allowed:
+                raise api.ReadError("Unexpected subscription in remaining Azure inventory.")
+            yield row
+
+
+def review_network(api, client, subscriptions, rows, review, hierarchy, progress, deep, directory, links, datasets, coverage, full=False):
     index = {r["id"].lower():r for r in rows}
     data = {name:list(items.values()) for name,items in datasets.items()}
     data["subs"] = [directory.get(k) or dict(name=v,subscriptionId=k) for k,v in subscriptions.items()]
-    issue = set()
-    if sum(int(r.get("nsubnets") or 0) for r in data.get("vnets",[])) > len(data.get("subnets",[])):
-        issue.add("subnets")
+    actual = Counter(r["vnetId"].lower() for r in data.get("subnets", []))
+    for vnet in data.get("vnets", []):
+        delta = int(vnet.get("nsubnets") or 0) - actual[vnet["id"].lower()]
+        if delta > 0:
+            coverage.missing["subnets"] += delta
+        elif delta < 0:
+            coverage.changed["subnets"] -= delta
+    coverage.record(review)
+    issue = set(coverage.failed) | set(coverage.missing)
     for link in data.get("dnslinks", []):
         target = index.get(str(link.get("vnet") or "").lower())
         if target and target["type"] == "microsoft.network/virtualnetworks":
             links.append(dict(source=link["id"], target=target["id"], kind="attachment"))
-    review.append(dict(table="Coverage", name="Network and exposure scope", count=len(rows)))
+    if not full and rows:
+        review.append(dict(table="Coverage", name="Network and exposure scope", count=len(rows)))
     owners = {k:k for k in subscriptions} if hierarchy else {}
     _review(api, client, subscriptions, rows, review, owners, progress, deep, links, index, data, issue)
 
@@ -212,7 +282,7 @@ def collect(api, client, subscriptions, rows, review, hierarchy, progress, deep,
         return
     owners={k:k for k in subscriptions} if hierarchy else {}
     data={"subs":[directory.get(k) or dict(name=v,subscriptionId=k) for k,v in subscriptions.items()]}
-    issue=set()
+    coverage = Coverage()
     # Only collect datasets represented in the already authorized inventory.
     for ds,types in TYPES.items():
         selected = sorted(set().union(*(by_type.get(t, set()) for t in types)))
@@ -237,22 +307,33 @@ def collect(api, client, subscriptions, rows, review, hierarchy, progress, deep,
                     if group and not rid.startswith(f"/subscriptions/{sub}/resourcegroups/{group.lower()}/"):
                         raise ValueError("Configuration outside approved resource group.")
                     parent=str(r.get("vnetId") if ds=="subnets" else rid).lower()
-                    if parent not in index or index[parent]["type"].lower() not in types:
-                        issue.add(ds)
+                    if ds=="subnets" and not rid.startswith(parent+"/subnets/"):
+                        raise ValueError("Unexpected subnet parent.")
+                    if parent not in index:
+                        coverage.changed[ds] += 1
                         continue
+                    if index[parent]["type"].lower() not in types:
+                        raise ValueError("Unexpected service in Azure configuration.")
                     if rid in records and records[rid]!=r:
-                        issue.add(ds)
-                    records[rid]=r
+                        coverage.changed[ds] += 1
+                    records.setdefault(rid,r)
             except api.ReadError:
-                issue.add(ds)
+                coverage.failed[ds] += 1
         data[ds]=list(records.values())
         if group and ds=="nics":
             for rid,item in records.items():
                 networks.azure_interface(index[rid],item.get("vm"),item.get("ipcs"))
-        if ds=="subnets" and sum(int(r.get("nsubnets") or 0) for r in data.get("vnets",[]))>len(records):
-            issue.add(ds)
-        if ds not in ("subnets","nics") and any(r["type"].lower() in types and key not in records for key,r in index.items()):
-            issue.add(ds)
+        if ds == "subnets":
+            actual = Counter(r["vnetId"].lower() for r in records.values())
+            absent = sum(max(0, int(v.get("nsubnets") or 0) - actual[v["id"].lower()]) for v in data.get("vnets", []))
+        elif ds != "nics" or group:
+            absent = sum(r["type"].lower() in types and key not in records for key,r in index.items())
+        else:
+            absent = 0  # The network NIC query intentionally filters non-forwarding, private NICs.
+        if absent:
+            coverage.missing[ds] = absent
+    coverage.record(review)
+    issue = set(coverage.failed) | set(coverage.missing)
     _review(api, client, subscriptions, rows, review, owners, progress, deep, links, index, data, issue)
 
 
@@ -297,10 +378,11 @@ def _review(api, client, subscriptions, rows, review, owners, progress, deep, li
     networks.azure(data,index,rows,links)
     if len(rows)>api.MAX_RECORDS:
         raise api.ReadError("The expanded subnet inventory exceeds 250,000 records.")
-    for ds in sorted(issue):
+    for ds in sorted(issue - set(queries.DATASETS) - {"subnet parents"}):
         review.append(dict(table="Coverage",name="Incomplete configuration · "+ds,count=1))
-    review.append(dict(table="Coverage",name="Azure configuration review",count=len(rows),
-                       category="Partial" if issue else "Resource Graph + settings" if deep else "Resource Graph"))
+    if rows:
+        review.append(dict(table="Coverage",name="Azure configuration review",count=len(rows),
+                           category="Partial" if issue else "Resource Graph + settings" if deep else "Resource Graph"))
     if len(review)>api.MAX_RECORDS:
         raise api.ReadError("More than 250,000 review records. Choose a smaller scope.")
 

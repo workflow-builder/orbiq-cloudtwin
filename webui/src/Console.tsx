@@ -5,11 +5,19 @@ import { download } from "./reports";
 import { Review } from "./Review";
 import { NetworkSketch } from "./NetworkSketch";
 import React, { useState } from "react";
-import { source, type Snapshot, type Library, type Edit } from "./model";
+import {
+  source,
+  type Browse,
+  type Snapshot,
+  type Library,
+  type Edit,
+} from "./model";
 import "./console.css";
 import "./workspace.css";
 
 type Props = {
+  browse?: Browse;
+  exportSnapshot?: (id: string, ticket?: string) => Promise<Blob>;
   initialId?: string;
   preview?: React.ReactNode;
   readState?: "running" | "ready" | "failed";
@@ -31,6 +39,8 @@ type Props = {
   refresh: () => void;
 };
 export function CloudTwin({
+  browse,
+  exportSnapshot,
   initialId,
   preview,
   readState,
@@ -197,6 +207,7 @@ export function CloudTwin({
       ) : snap ? (
         <Review
           key={snap.id}
+          browse={browse}
           sketch={() => draw(true)}
           lookup={lookup}
           attach={attach}
@@ -291,10 +302,11 @@ export function CloudTwin({
               {publish ? (
                 <>
                   <p>
-                    Only this snapshot goes to the account that created the
-                    code. Review names, resource IDs, relationships,
-                    configuration findings and ratings before publishing. Local
-                    history and CLI credentials stay on this device.
+                    The entire saved snapshot, including all branches, goes to
+                    the account that created the code. Review names, resource
+                    IDs, relationships, configuration findings and ratings
+                    before publishing. Local history and CLI credentials stay on
+                    this device.
                   </p>
                   <a href={lab} rel="noreferrer" target="_blank">
                     Sign in at {new URL(lab!).host} and select Connect CLI ↗
@@ -311,26 +323,58 @@ export function CloudTwin({
                       any previous activity attachment for this snapshot.
                     </label>
                   )}
-                  {snap.resources.length +
+                  {snap.summary ||
+                  snap.resources.length +
                     (snap.review?.length ?? 0) +
                     (snap.connections?.length ?? 0) >
-                  10000 ? (
+                    10000 ? (
                     <p>
-                      {snap.resources.length.toLocaleString()} resources ·{" "}
-                      {(snap.connections?.length ?? 0).toLocaleString()}{" "}
+                      {(
+                        snap.summary?.resources ?? snap.resources.length
+                      ).toLocaleString()}{" "}
+                      resources ·{" "}
+                      {(
+                        snap.summary?.connections ??
+                        snap.connections?.length ??
+                        0
+                      ).toLocaleString()}{" "}
                       connections ·{" "}
-                      {(snap.review?.length ?? 0).toLocaleString()} review
-                      records. CloudTwin uploads large snapshots in batches.{" "}
+                      {(
+                        snap.summary?.review ??
+                        snap.review?.length ??
+                        0
+                      ).toLocaleString()}{" "}
+                      review records. CloudTwin uploads large snapshots in
+                      batches.{" "}
                       <button
-                        onClick={() =>
-                          download(
-                            "cloudtwin-upload.json",
-                            JSON.stringify(
-                              include && attachment?.id === snap.id
-                                ? { ...snap, activity: attachment.report }
-                                : snap,
-                            ),
-                          )
+                        onClick={
+                          snap.summary && exportSnapshot
+                            ? async () => {
+                                try {
+                                  download(
+                                    "cloudtwin-upload.json",
+                                    await exportSnapshot(
+                                      snap.id,
+                                      include && attachment?.id === snap.id
+                                        ? attachment.ticket
+                                        : undefined,
+                                    ),
+                                  );
+                                } catch {
+                                  status(
+                                    "Could not download the full snapshot.",
+                                  );
+                                }
+                              }
+                            : () =>
+                                download(
+                                  "cloudtwin-upload.json",
+                                  JSON.stringify(
+                                    include && attachment?.id === snap.id
+                                      ? { ...snap, activity: attachment.report }
+                                      : snap,
+                                  ),
+                                )
                         }
                       >
                         Review full JSON

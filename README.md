@@ -20,7 +20,7 @@ The local connector opens in your browser. Choose a cloud or **View saved snapsh
 
 ## Build from source
 
-Install Git, Python 3.10+ and Node.js 20+ with npm. Run these commands from your projects folder.
+Install Git, Python 3.10+ and Node.js 20+ with npm. The build downloads and verifies the pinned urllib3 wheel from PyPI once. Run these commands from your projects folder.
 
 ```sh
 git clone https://github.com/workflow-builder/orbiq-cloudtwin.git
@@ -46,9 +46,11 @@ Replace `my-profile` with your AWS profile. If the connector is already open, ch
 
 Select the cloud, check the scope and choose **Allow read-only access**. CloudTwin opens immediately and shows progress at the top. Keep the terminal running. You can refresh the tab, explore a saved map or sketch a network while the read runs locally.
 
-For Azure, choose **Coverage → Network and exposure only** to read network topology and supported services directly. **Full inventory and exposure** also scans every resource and takes longer. Each has separate history. From the terminal, add `--network` to `organization azure SUBSCRIPTION_ID` or `collect SUBSCRIPTION_ID`.
+For Azure, choose **Coverage → Network and exposure only** to read network topology and supported services directly. **Full inventory and exposure** includes the other resource types too. For complete Azure directories with over 500 active subscriptions, CloudTwin can use the network queries for both inventory and analysis, then fetch just the remaining types. Each has separate history. From the terminal, add `--network` to `organization azure SUBSCRIPTION_ID` or `collect SUBSCRIPTION_ID`.
 
-For an Azure tenant, **Live preview** shows the directory first and adds searchable inventory while the read runs. When a saved map is open, choose **Live preview** to switch. The preview is temporary. Only the completed snapshot includes the final analysis and can be published.
+For an Azure tenant, **Live preview** shows the directory first and adds searchable inventory while the read runs. When a saved map is open, choose **Live preview** to switch. The preview shows up to 1,000 matching resources plus the directory. Search includes all records received so far. Only the completed snapshot includes the final analysis and can be published.
+
+Large snapshots open with the directory and totals. Expand a group to see its subscriptions, accounts or projects. Choose **Open selected scope** for the selected branches and their internal links, or **Load entire snapshot** for a cross-branch investigation. **Change scope** returns to the directory. Publishing always uses the complete saved snapshot.
 
 The first snapshot opens automatically. If you already have one open, choose **Open snapshot** when the new one is ready. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. A new launch opens the connector even when you have saved maps. Failed reads leave history unchanged.
 
@@ -62,11 +64,11 @@ python3 orbiq-cloudtwin.pyz collect --tenant --network --open
 
 Omit `--tenant` for just the active subscription or pass a specific ID after `collect`. Omit `--network` for full inventory. Omit `--open` to collect without a browser, then use `python3 orbiq-cloudtwin.pyz serve` to view the saved map offline.
 
-Both the connector and the command run the same Python collector. It reuses HTTPS connections and keeps Azure tokens in memory. Custom clouds and some proxy setups use [az rest](https://learn.microsoft.com/en-us/cli/azure/reference-index?view=azure-cli-latest#az-rest). This mode reads each response from a private temporary file and removes it immediately. Set `ORBIQ_AZURE_TRANSPORT=cli` to request it explicitly.
+Both the connector and the command run the same Python collector. It reuses HTTPS connections and keeps Azure tokens in memory. HTTP and HTTPS proxies support connection reuse, including Basic proxy authentication. CloudTwin respects system bypass rules and `REQUESTS_CA_BUNDLE` or `CURL_CA_BUNDLE`. The terminal shows the transport, request count and average request time. Custom clouds and unsupported proxy setups use [az rest](https://learn.microsoft.com/en-us/cli/azure/reference-index?view=azure-cli-latest#az-rest). This mode reads each response from a private temporary file and removes it immediately. Set `ORBIQ_AZURE_TRANSPORT=cli` to request it explicitly.
 
-Azure reads remove repeated Resource Graph IDs before counting resources and report the total in **Coverage**. If a resource changes between pages, CloudTwin keeps the first version and flags the conflict. Large maps open in expandable ranges. Choose **Load older sources** to bring earlier snapshots into memory.
+Azure reads remove repeated Resource Graph IDs before counting resources and report the total in **Coverage**. If a resource changes between pages, CloudTwin keeps the first version and counts the change separately. Inactive subscriptions stay in the directory. Unfinished queries and missing details are flagged as coverage gaps. A failed read with no usable inventory leaves the previous snapshot intact. Large maps open in expandable ranges. Choose **Load older sources** to bring earlier snapshots into memory.
 
-Local Azure inventory supports up to 250,000 records including the directory and subnets. Large snapshots publish in batches and open as a single map in ORBIQ.
+Local Azure inventory supports up to 250,000 records including the directory and subnets. Large snapshots publish in batches. The local and hosted maps use the same scope picker.
 
 If Azure rejects Resource Graph, check the subscription and sign-in, then try **Subscription · Resource list** for basic inventory. It has separate history and skips peerings and policy totals.
 
@@ -165,7 +167,7 @@ The legend shows the full diagram key. Select **Visible only** to match the curr
 
 ## Test a large Azure read
 
-From the repository root on macOS or Linux with OpenSSL 3, run `python3 tests/benchmark_azure.py`. It compares CLI and HTTPS reads of 248,000 fictional resources across 620 subscriptions on localhost, including the SQLite save. Add `--paced` to test HTTPS with a simulated quota of 15 requests per five seconds. Neither test uses your Azure account.
+From the repository root on macOS or Linux with OpenSSL 3, run `python3 tests/benchmark_azure.py`. It compares CLI and HTTPS reads of 248,000 fictional resources across 620 active subscriptions and one inactive subscription on localhost, including the SQLite save. Add `--paced` to test HTTPS with a simulated quota of 15 requests per five seconds. Neither test uses your Azure account.
 
 ## Publish to ORBIQ
 

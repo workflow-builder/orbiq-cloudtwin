@@ -159,9 +159,10 @@ export function report(
   previous?: Snapshot,
   prior: Resource[] = [],
   fields: Column[] = keys,
+  scope?: string[],
 ) {
   const columns = providerColumns(s.provider);
-  const file = s.id + "." + format;
+  const file = s.id + (scope?.length ? ".scope." : ".") + format;
   const ids = new Set(rows.map((r) => r.id));
   const connections = s.connections?.filter(
     (c) => ids.has(c.source) && ids.has(c.target),
@@ -198,19 +199,20 @@ export function report(
       explain(d),
     ]),
   ];
+  const previousStats = previous ? metrics(prior) : undefined;
   const stats = [
     ["Metric", "Current", "Baseline"],
     ...metrics(rows).map(([name, value], i) => [
       name,
       String(value),
-      previous ? String(metrics(prior)[i][1]) : "—",
+      previousStats ? String(previousStats[i][1]) : "—",
     ]),
   ];
   const overview = [
     ["ORBIQ CloudTwin", "Scope"],
     ["Source", s.provider],
     ["Account", s.account],
-    ["Scope", s.scope],
+    ["Scope", scope?.length ? s.scope + " · selected branches only" : s.scope],
     ["Captured", s.capturedAt],
     ["Compared with", previous?.capturedAt ?? "None"],
     ["Missing categories", s.missing?.join(", ") || "None reported"],
@@ -273,7 +275,12 @@ export function report(
     download(
       file,
       zipSync({
-        "snapshot.json": strToU8(JSON.stringify(s)),
+        [scope?.length ? "scope.json" : "snapshot.json"]: strToU8(
+          JSON.stringify(s),
+        ),
+        ...(scope?.length
+          ? { "branches.json": strToU8(JSON.stringify(scope)) }
+          : {}),
         "view.json": strToU8(JSON.stringify(view)),
         "inventory.csv": strToU8(csv(grid)),
         "changes.csv": strToU8(csv(drift)),

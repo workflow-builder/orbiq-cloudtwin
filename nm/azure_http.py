@@ -9,7 +9,8 @@ import ssl
 import threading
 import time
 import urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, unquote
+from types import SimpleNamespace
 import zlib
 from datetime import datetime
 from email.utils import parsedate_to_datetime
@@ -50,7 +51,10 @@ class Session:
         self.known_tenants = {}
         self.tenant_limit_hit = False
         self.token = self.host = None
-        self.proxy = self.context = None
+        self.proxy = self.context = self.pool = None
+        self.excluded_subscriptions = ()
+        self.calls = 0
+        self.elapsed = 0
         self.mode = "CLI compatibility mode"
         self.refresh_at = self.resume = 0
         self.generation = 0
@@ -65,10 +69,14 @@ class Session:
             connection.close()
         self.connections.clear()
         self.known_tenants.clear()
+        if self.pool:
+            self.pool.clear()
+            self.pool = None
+        if self.progress and self.calls:
+            self.progress(f"Azure · {self.mode} · {self.calls:,} requests · {self.elapsed/self.calls:.2f}s average")
 
     def _start(self):
-        # Leave custom clouds and proxy authentication to the CLI. A normal HTTP
-        # CONNECT proxy can carry the same verified, reusable ARM connection.
+        # Honor system proxy selection, bypass rules and configured trust roots.
         if os.getenv("ORBIQ_AZURE_TRANSPORT") == "cli":
             self.mode += " (requested)"
             return
@@ -84,16 +92,6 @@ class Session:
             return
         proxies = urllib.request.getproxies()
         proxy = proxies.get("https") or proxies.get("all")
-        if proxy and not urllib.request.proxy_bypass(host):
-            try:
-                parsed = urlsplit(proxy)
-                if (parsed.scheme != "http" or not parsed.hostname or parsed.username is not None
-                        or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
-                    raise ValueError()
-                self.proxy = (parsed.hostname, parsed.port or 80)
-            except ValueError:
-                self.mode += " (CLI-managed proxy)"
-                return
         bundle = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE")
         if bundle:
             try:
@@ -102,12 +100,79 @@ class Session:
             except (OSError, ValueError):
                 self.mode += " (CLI-managed certificate bundle)"
                 return
+        if proxy and not urllib.request.proxy_bypass(host):
+            try:
+                if re.fullmatch(r"[^/@?#\s]+:\d+", proxy):
+                    proxy = "http://" + proxy
+                parsed = urlsplit(proxy)
+                if (parsed.scheme not in ("http", "https") or not parsed.hostname
+                        or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+                        or parsed.port == 0):
+                    raise ValueError()
+                if parsed.scheme == "http" and parsed.username is None:
+                    self.proxy = (parsed.hostname, parsed.port or 80)
+                else:
+                    self._proxy_pool(parsed)
+            except (ValueError, ImportError, OSError):
+                self.mode += " (CLI-managed proxy)"
+                return
         self.host = host
         self.mode = "persistent HTTPS"
-        if self.proxy:
+        if self.proxy or self.pool:
             self.mode += " via proxy"
         if self.context:
             self.mode += " with configured certificates"
+
+    def _proxy_pool(self, parsed):
+        import urllib3
+        # Proxy credentials belong only on CONNECT, never on the ARM request.
+        headers = {}
+        if parsed.username is not None:
+            user = unquote(parsed.username)
+            password = unquote(parsed.password or "")
+            headers = urllib3.make_headers(proxy_basic_auth=user + ":" + password)
+        address = parsed.scheme + "://" + parsed.netloc.rsplit("@", 1)[-1]
+        context = self.context or ssl.create_default_context()
+        self.pool = urllib3.ProxyManager(address, proxy_headers=headers,
+            ssl_context=context, proxy_ssl_context=context, use_forwarding_for_https=False,
+            maxsize=8, block=True)
+
+    def _via_pool(self, method, path, body, headers):
+        from urllib3.exceptions import HTTPError, ProxyError, SSLError
+        try:
+            reply = self.pool.request(method, "https://" + self.host + path, body=body,
+                headers=headers, retries=False, redirect=False, decode_content=False, timeout=120)
+            return SimpleNamespace(getheader=reply.headers.get), reply.data, reply.status
+        except (SSLError, ProxyError):
+            raise self.api.ReadError("Azure proxy or TLS negotiation failed. Check proxy access and trusted certificates or use ORBIQ_AZURE_TRANSPORT=cli.") from None
+        except HTTPError:
+            raise OSError("Azure connection failed.") from None
+
+    def _timed(self, operation, *args):
+        start = time.perf_counter()
+        try:
+            return operation(*args)
+        finally:
+            with self.lock:
+                self.calls += 1
+                self.elapsed += time.perf_counter() - start
+
+    def _exchange(self, method, path, body, headers):
+        if self.pool:
+            return self._via_pool(method, path, body, headers)
+        worker = threading.get_ident()
+        connection = self.connections.get(worker)
+        if connection is None:
+            connection = self._connect()
+            self.connections[worker] = connection
+        connection.request(method, path, body, headers)
+        response = connection.getresponse()
+        return response, response.read(), response.status
+
+    def _disconnect(self):
+        connection = self.connections.pop(threading.get_ident(), None)
+        if connection:
+            connection.close()
 
     def _connect(self):
         kwargs = {"timeout": 120}
@@ -181,26 +246,17 @@ class Session:
                 args = ["rest", "--method", method.lower(), "--url", path, "--subscription", subscription]
                 if body is not None:
                     args.extend(["--headers", "Content-Type=application/json", "--body", body])
-                return self.api.run("azure", [*args, "-o", "json"])
+                return self._timed(self.api.run, "azure", [*args, "-o", "json"])
 
-            worker = threading.get_ident()
-            connection = self.connections.get(worker)
             delay = 0
             try:
-                if connection is None:
-                    connection = self._connect()
-                    self.connections[worker] = connection
-                connection.request(method, path, body, {"Authorization": "Bearer " + token,
-                                   "Content-Type": "application/json", "Accept": "application/json"})
-                response = connection.getresponse()
-                payload = response.read()
-                status = response.status
+                response, payload, status = self._timed(self._exchange, method, path, body,
+                    {"Authorization": "Bearer " + token, "Content-Type": "application/json",
+                     "Accept": "application/json", "Accept-Encoding": "gzip, deflate"})
             except ssl.SSLCertVerificationError:
                 raise self.api.ReadError("Azure TLS verification failed. Check trusted certificates or use ORBIQ_AZURE_TRANSPORT=cli.") from None
             except (OSError, HTTPException):
-                if connection:
-                    connection.close()
-                    del self.connections[worker]
+                self._disconnect()
                 status = 0
             if status == 200:
                 if method == "POST":
@@ -217,7 +273,7 @@ class Session:
                         raise self.api.ReadError("Azure returned an unsupported response encoding.")
                     return self.api.azure_response(payload, method == "POST", "HTTPS")
                 except (OSError, EOFError, zlib.error, self.api.IncompletePage) as exc:
-                    self.connections.pop(worker).close()
+                    self._disconnect()
                     if isinstance(exc, self.api.IncompletePage):
                         raise
                     error = self.api.IncompletePage if method == "POST" else self.api.ReadError
@@ -240,4 +296,5 @@ class Session:
                       401: "Sign in again with az login --use-device-code.",
                       403: "Check Reader access for this scope.", 429: "Azure rate limited the read."}
             code = f" (HTTP {status})" if status else ""
-            raise self.api.ReadError(f"Azure {method} failed{code}. " + reason.get(status, "Retry the read."))
+            error = self.api.DatasetError if method == "POST" and status in (400, 403, 408, 429, 500, 502, 503, 504) else self.api.ReadError
+            raise error(f"Azure {method} failed{code}. " + reason.get(status, "Retry the read."))

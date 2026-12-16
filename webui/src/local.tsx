@@ -6,13 +6,7 @@ import { CloudTwin } from "./Console";
 import { NetworkSketch } from "./NetworkSketch";
 import { Hierarchy } from "./Hierarchy";
 import { layerData, type Item } from "./topology";
-import {
-  isOwner,
-  type Resource,
-  labels,
-  type Snapshot,
-  type Library,
-} from "./model";
+import { type Resource, labels, type Snapshot, type Library } from "./model";
 const resumeKey = "cloudtwin-local-snapshot";
 const opening = !!location.hash;
 if (opening) sessionStorage.removeItem(resumeKey);
@@ -20,8 +14,13 @@ const token = location.hash.slice(1) || sessionStorage.getItem("ct") || "";
 sessionStorage.setItem("ct", token);
 history.replaceState(null, "", "/");
 const root = createRoot(document.getElementById("root")!);
-async function request<T>(path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const r = await fetch(path, {
+    signal,
     headers: { "X-CloudTwin": token, "Content-Type": "application/json" },
     method: body ? "POST" : "GET",
     body: JSON.stringify(body),
@@ -679,7 +678,7 @@ function Start({
                       {s.account === "demo" ? "· Fictional" : ""}
                     </small>
                   </span>
-                  <b>{s.resources.length} records</b>
+                  <b>{s.summary?.resources ?? s.resources.length} records</b>
                   <ArrowRight />
                 </button>
               ))}
@@ -696,7 +695,7 @@ function Start({
 }
 type ReadJob = { id: string; provider: Provider; available?: number } & (
   | { state: "running"; progress: string }
-  | { state: "ready"; snapshot: string; count: number }
+  | { state: "ready"; snapshot: string; count: number; note?: string }
   | { state: "failed"; error: string }
 );
 function LiveMap({ job }: { job: ReadJob }) {
@@ -707,49 +706,42 @@ function LiveMap({ job }: { job: ReadJob }) {
   useEffect(() => {
     let closed = false;
     let timer: number;
-    const owners = new Map<string, Resource>();
-    let offset = 0;
+    let count = -1;
+    const task = new AbortController();
     async function load() {
-      let interval = offset ? 1200 : 350;
       try {
-        const next = await request<Resource[]>(
-          "/preview?job=" + job.id + "&offset=" + offset,
+        const next = await request<{
+          rows: Resource[] | null;
+          count: number;
+          limited: boolean;
+        }>(
+          "/preview",
+          { job: job.id, search: query.slice(0, 1024), count },
+          task.signal,
         );
         if (closed) return;
-        for (const row of next) {
-          if (isOwner(row)) owners.set(row.id, row);
-          const owner = row.owner && owners.get(row.owner);
-          if (owner) {
-            row.subscription = owner.name;
-            row.management = owner.management;
-          }
-        }
-        if (next.length) {
-          offset += next.length;
-          update((old) => old.concat(next));
-          if (next.length === 10000) interval = 250;
+        if (next.rows) {
+          count = next.count;
+          update(next.rows);
+          setTotal(count);
+          limit(next.limited);
         }
         delay(false);
       } catch {
         if (!closed) delay(true);
       }
-      if (!closed) timer = window.setTimeout(load, interval);
+      if (!closed) timer = window.setTimeout(load, 1000);
     }
-    void load();
+    timer = window.setTimeout(load, query ? 180 : 0);
     return () => {
       closed = true;
+      task.abort();
       clearTimeout(timer);
     };
-  }, [job.id]);
-  const visible = React.useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((r) =>
-      [r.name, r.id, r.subscription, r.management, r.region, r.type].some((s) =>
-        s?.toLowerCase().includes(q),
-      ),
-    );
-  }, [rows, query]);
+  }, [job.id, query]);
+  const [total, setTotal] = useState(0);
+  const [limited, limit] = useState(false);
+  const visible = rows;
   const overlay = React.useMemo(
     () => ({ active: [], data: layerData(visible, [], job.provider) }),
     [visible, job.provider],
@@ -761,7 +753,13 @@ function LiveMap({ job }: { job: ReadJob }) {
       <aside id="side">
         <section>
           <h3>Live preview</h3>
-          <p>{rows.length.toLocaleString()} records received</p>
+          <p>{total.toLocaleString()} records received</p>
+          {limited && (
+            <p>
+              Preview shows up to 1,000 matching resources plus the directory.
+              Search covers all received records.
+            </p>
+          )}
           <p>
             Inventory is incomplete. Connections, exposure and drift will appear
             after analysis.
@@ -841,7 +839,7 @@ function ReadBar({
           {job.state === "running"
             ? "Reading metadata"
             : job.state === "ready"
-              ? "Snapshot ready"
+              ? job.note || "Snapshot ready"
               : "Read failed"}
         </strong>
         <span>
@@ -1059,6 +1057,21 @@ function Local() {
           readState={job?.state}
           readProvider={job?.provider}
           history={data.history}
+          browse={(id, branches, offset, signal) =>
+            request("/browse", { id, branches, offset }, signal)
+          }
+          exportSnapshot={async (id, ticket) => {
+            const response = await fetch("/export", {
+              method: "POST",
+              headers: {
+                "X-CloudTwin": token,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ id, ticket }),
+            });
+            if (!response.ok) throw Error("Export failed");
+            return response.blob();
+          }}
           loadMore={data.cursor != null ? more : undefined}
           initialId={id}
           resumeKey={resumeKey}
