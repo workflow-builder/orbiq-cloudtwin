@@ -3,6 +3,9 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
+from contextlib import ExitStack
+from pathlib import Path
 
 TOOLS = {"azure": "az", "aws": "aws", "gcp": "gcloud"}
 LOGIN = {"azure": ["login", "--use-device-code", "--output", "none"],
@@ -19,12 +22,34 @@ def run(provider, args, login=False):
     tool = shutil.which(TOOLS[provider])
     if not tool:
         raise ValueError(f"Install {TOOLS[provider]} and sign in first.")
-    result = subprocess.run([tool, *args], timeout=600 if login else 120,
-                            capture_output=not login)
+    stage = {
+        "account":"Subscription check", "rest":"Azure Resource Graph",
+        "group":"Resource group check", "resource":"Azure resource list",
+        "login":"Azure sign-in",
+    }.get(args[0], "Azure CLI") if provider == "azure" else None
+    with ExitStack() as stack:
+        if provider=="azure" and args[0]=="rest":
+            # Avoid shell/Windows CLI quoting of the KQL and paging token.
+            path = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "query.json"
+            args = list(args)
+            i = args.index("--body")+1
+            path.write_text(args[i], encoding="utf-8")
+            args[i] = "@"+str(path)
+        try:
+            result = subprocess.run([tool, *args], timeout=600 if login else 120,
+                                    capture_output=not login, stdin=None if login else subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            raise ReadError((stage or TOOLS[provider])+" timed out. Check the network and retry.") from None
     if result.returncode:
-        raise ReadError(failure((result.stderr or b"").decode(errors="replace")))
+        message=(result.stderr or b"").decode(errors="replace")
+        if stage:
+            raise ReadError(azure_failure(stage,message,result.returncode))
+        raise ReadError(failure(message))
     if not login:
-        return json.loads(result.stdout)
+        try:
+            return json.loads(result.stdout)
+        except ValueError:
+            raise ReadError((stage or TOOLS[provider])+" returned invalid JSON. Check the CLI version and retry.") from None
 
 
 def sign_in(provider, profile):
@@ -83,7 +108,7 @@ def session(provider):
         result = subprocess.run([tool, *args], capture_output=True, timeout=12,
                                 stdin=subprocess.DEVNULL)
         if result.returncode:
-            if provider == "azure" and b"az login" in result.stderr:
+            if provider == "azure" and b"az login" in result.stderr.lower():
                 return {}
             raise ValueError("Unable to check CLI")
         return json.loads(result.stdout)
@@ -93,8 +118,13 @@ def session(provider):
             data = local("account", "show", "--query", "{id:id,state:state}", "-o", "json")
             if not data.get("id"):
                 return {"state":"signin"}
+            try:
+                choices = local("account","list","--query","[?state=='Enabled'].{name:name,id:id}","-o","json")
+                choices = [c for c in choices if isinstance(c,dict) and c.get("id") and c.get("name")]
+            except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+                choices = []
             return dict(state="active" if data.get("state")=="Enabled" else "unknown",
-                        account=data["id"])
+                        account=data["id"],subscriptions=choices)
         if provider == "gcp":
             auth = local("auth","list","--filter=status:ACTIVE","--format=json(status)","--quiet")
             config = local("config","list","--format=json(core.project,compute.zone)","--quiet")
@@ -127,6 +157,34 @@ def sessions():
 
 class ReadError(ValueError):
     """Safe user feedback. Provider stderr can include account details."""
+
+
+def azure_failure(stage, message, exit_code):
+    # Only return fixed diagnostics. Raw CLI output can contain account data.
+    text=message.lower()
+    if any(s in text for s in ("aadsts", "interaction_required","unauthorized","authenticationfailed","invalid_grant","expired","az login","401")):
+        reason="Sign in again with az login --use-device-code and choose Check again."
+    elif any(s in text for s in ("subscriptionnotfound","no subscriptions","doesn't exist in cloud","cannot find subscription","subscription not found")):
+        reason="That subscription is unavailable. Check the tenant and select an enabled subscription."
+    elif "resourcegroupnotfound" in text:
+        reason="The resource group was not found. Check its name and subscription."
+    elif any(s in text for s in ("authorizationfailed","forbidden","does not have authorization","403","permission denied")):
+        reason="Access denied. Check the tenant, subscription and Reader access for this scope."
+    elif any(s in text for s in ("invalidquery","parserfailure","badrequest","invalidapiversion","invalidrequest","invalid query")):
+        reason="Azure rejected the query. Try Subscription · Resource list for basic inventory."
+    elif any(s in text for s in ("unrecognized arguments","not a valid command","misspelled","invalid choice")):
+        reason="The installed Azure CLI rejected the command. Check az version and update the CLI."
+    elif "certificate" in text or "ssl" in text:
+        reason="TLS verification failed. Check your network, proxy and trusted certificates."
+    elif any(s in text for s in ("429","throttl","toomanyrequests")):
+        reason="Azure rate limited this read. Wait a minute before retrying."
+    elif any(s in text for s in ("connection", "timed out", "name resolution","proxyerror")):
+        reason="Azure could not be reached. Check the network or proxy."
+    elif stage=="Azure Resource Graph":
+        reason="Try Subscription · Resource list for basic inventory, or sign in again."
+    else:
+        reason="Run az account show in this terminal and verify the subscription and scope."
+    return f"{stage} failed (exit {exit_code}). {reason}"
 
 
 def failure(message):
@@ -220,30 +278,60 @@ AZURE_CATEGORIES = {
 }
 
 
+def azure_basic_inventory(subscription):
+    """Explicit alternative when Resource Graph is unavailable. Same subscription only."""
+    account = run("azure", ["account", "show", "--subscription", check(subscription),
+                            "--query", "{id:id,name:name}", "-o", "json"])
+    sid = check(account["id"]).lower()
+    data = run("azure", ["resource","list","--subscription",sid,"--query",
+                         "[].{id:id,name:name,type:type,region:location,group:resourceGroup,state:provisioningState}",
+                         "-o","json"])
+    if not isinstance(data,list) or len(data)>100000:
+        raise ReadError("Invalid or oversized Azure inventory. Choose a resource group.")
+    ids, rows = set(), []
+    for item in data:
+        row = {k:item.get(k) or "Unreported" for k in ("region","state","group")}
+        row.update(id=item.get("id"), name=item.get("name"), type=item.get("type"), subscription=account["name"])
+        if any(not isinstance(v,str) or not v or len(v)>(1024 if k=="id" else 256)
+               or not v.isprintable() for k,v in row.items()):
+            raise ReadError("Invalid resource list record. No partial snapshot saved.")
+        rid = row["id"].lower()
+        if not rid.startswith("/subscriptions/"+sid+"/") or rid in ids:
+            raise ReadError("Unexpected subscription or duplicate resource. No partial snapshot saved.")
+        ids.add(rid)
+        category = AZURE_CATEGORIES.get(row["type"].lower())
+        if category:
+            row["category"]=category
+        rows.append(row)
+    return sid, rows
+
+
 def azure_inventory(subscription):
     """Read inventory for the single subscription selected by the operator."""
     account = run("azure", ["account", "show", "--subscription", check(subscription),
                             "--query", "{id:id,name:name}", "-o", "json"])
     sid = check(account["id"])
     rows, ids, tokens = [], set(), set()
-    networks, peers = {}, set()
+    networks, peers, policies = {}, set(), {}
     options = {"resultFormat": "objectArray", "$top": 1000}
-    query = ("Resources | project id, name, type, region=location, "
-             "resourceGroup, state=tostring(properties.provisioningState), "
-             "sku=tostring(sku.name), peers=properties.virtualNetworkPeerings | order by id asc")
+    query = ("Resources | project id, name, type, region=location, resourceGroup, "
+             "publicPolicy=tostring(properties.publicNetworkAccess), "
+             "state=tostring(properties.provisioningState), "
+             "skuName=tostring(sku.name), peers=properties.virtualNetworkPeerings | order by id asc")
     while True:
         request = {"subscriptions": [sid], "query": query, "options": options}
         # az rest resolves the relative path against the CLI's configured cloud.
         page = run("azure", ["rest", "--method", "post", "--url",
-                             "/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+                             "/providers/Microsoft.ResourceGraph/resources?api-version=2024-04-01",
+                             "--headers", "Content-Type=application/json",
                              "--subscription", sid, "--body", json.dumps(request), "-o", "json"])
         if not isinstance(page.get("data"), list) or page.get("error"):
             raise ReadError("Resource Graph did not return inventory.")
         for item in page["data"]:
             row = {k: item.get(k) or "Unreported" for k in ("id", "name", "type", "region", "state")}
             row.update(subscription=account["name"], group=item.get("resourceGroup") or "Unreported")
-            if item.get("sku"):
-                row["sku"]=item["sku"]
+            if item.get("skuName"):
+                row["sku"]=item["skuName"]
             if any(not isinstance(v, str) or not v or len(v) > (1024 if k=="id" else 256)
                    or any(ord(c)<32 or ord(c)==127 for c in v) for k,v in row.items()):
                 raise ReadError("Invalid Resource Graph record.")
@@ -252,6 +340,13 @@ def azure_inventory(subscription):
                 raise ReadError("Inconsistent Resource Graph result. Retry the read.")
             ids.add(rid)
             resource_type = row["type"].lower()
+            # Retain policy totals only. This setting alone cannot establish reachability.
+            policy = str(item.get("publicPolicy") or "").strip().lower()
+            if policy:
+                label = {"enabled":"Enabled", "disabled":"Disabled",
+                         "securedbyperimeter":"Secured by perimeter"}.get(policy, "Other")
+                key = (resource_type, label)
+                policies[key] = policies.get(key, 0) + 1
             category = AZURE_CATEGORIES.get(resource_type)
             if category:
                 row["category"] = category
@@ -271,7 +366,9 @@ def azure_inventory(subscription):
                 raise ReadError("Incomplete Resource Graph result. No partial result was saved.")
             links = [dict(source=networks[a],target=networks[b],kind="peering")
                      for a,b in sorted(peers) if a in networks and b in networks]
-            return sid.lower(), rows, links
+            review = [dict(table="Access policies", name=kind, policy=label, count=count)
+                      for (kind,label),count in sorted(policies.items())]
+            return sid.lower(), rows, links, review
         if not isinstance(token,str) or token in tokens or not page["data"]:
             raise ReadError("Resource Graph paging stalled.")
         tokens.add(token)

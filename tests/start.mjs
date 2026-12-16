@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,11 +38,10 @@ const python =
   (await import("node:child_process"))
     .execFileSync("which", ["python3"], { encoding: "utf8" })
     .trim();
-const srv = spawn(
-  python,
-  ["dist/orbiq-cloudtwin.pyz", "--no-browser"],
-  { env, stdio: ["ignore", "pipe", "inherit"] },
-);
+const srv = spawn(python, ["dist/orbiq-cloudtwin.pyz", "--no-browser"], {
+  env,
+  stdio: ["ignore", "pipe", "inherit"],
+});
 let browser;
 try {
   let url;
@@ -97,6 +96,12 @@ try {
     await page
       .getByRole("button", { name: "Sign in with Microsoft Azure" })
       .waitFor();
+    await page.getByRole("button", { name: /AWS/ }).click();
+    await page.getByText(/aws configure sso/).waitFor();
+    assert.match(
+      await page.locator(".ct-setup a").first().getAttribute("href"),
+      /^https:\/\/docs.aws.amazon.com\//,
+    );
     await page.getByRole("button", { name: /Google Cloud/ }).click();
     await page.getByRole("button", { name: "Check again" }).click();
     await page.getByRole("button", { name: "Check again" }).waitFor();
@@ -138,6 +143,71 @@ try {
     await page.screenshot({ path: join(folder, "review.png"), fullPage: true });
     await page.getByRole("button", { name: "Explore map" }).click();
     await page.getByRole("button", { name: /Orders API/ }).waitFor();
+    await page.getByRole("button", { name: "Read cloud metadata" }).click();
+    await page.getByRole("button", { name: /Microsoft Azure/ }).click();
+    writeFileSync(
+      join(folder, "az"),
+      `#!/bin/sh
+case "$1 $2" in
+ "account show") echo '{"id":"demo-sub","state":"Enabled","name":"Retail"}' ;;
+ "account list") echo '[{"id":"demo-sub","name":"Retail"},{"id":"second-sub","name":"Other"}]' ;;
+ "rest --method")
+   if [ ! -f "$ORBIQ_CLOUD_HOME/attempt" ]; then
+     echo yes > "$ORBIQ_CLOUD_HOME/attempt"
+     echo 'BadRequest InvalidQuery PRIVATE' >&2
+     exit 1
+   fi
+   echo '{"data":[{"name":"Graph fixture","id":"/subscriptions/demo-sub/a","type":"Example"}]}' ;;
+ "resource list") echo '[{"id":"/subscriptions/demo-sub/b","name":"List fixture","type":"Store"}]' ;;
+ "group show") echo '"/subscriptions/demo-sub/resourceGroups/retail"' ;;
+ *) exit 1 ;;
+esac
+`,
+    );
+    await page.getByRole("button", { name: "Check again" }).click();
+    const mode = page.getByLabel("Inventory", { exact: true });
+    await mode.waitFor();
+    assert.equal(
+      await page
+        .getByLabel("Subscription ID", { exact: true })
+        .locator("option")
+        .count(),
+      2,
+    );
+    const read = () =>
+      page.getByRole("button", { name: "Allow read-only access" }).click();
+    await read();
+    await page
+      .getByRole("alert")
+      .filter({ hasText: /Azure Resource Graph failed/ })
+      .waitFor();
+    assert(!(await page.getByRole("alert").innerText()).includes("PRIVATE"));
+    const count = () =>
+      Number(
+        execFileSync(python, [
+          "-c",
+          "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('select count(*) from snapshots').fetchone()[0])",
+          join(folder, "history.sqlite"),
+        ]).toString(),
+      );
+    assert.equal(count(), 1);
+    for (const [choice, total] of [
+      ["subscription", 2],
+      ["basic", 3],
+      ["group", 4],
+    ]) {
+      await mode.selectOption(choice);
+      if (choice === "group")
+        await page.getByLabel("Resource group", { exact: true }).fill("retail");
+      await read();
+      await page.getByRole("button", { name: "Read cloud metadata" }).waitFor();
+      assert.equal(count(), total);
+      await page.getByRole("button", { name: "Read cloud metadata" }).click();
+    }
+    await page.reload();
+    await page
+      .getByRole("button", { name: /View saved snapshots .*4/ })
+      .waitFor();
   }
   const exit = once(srv, "exit");
   srv.kill("SIGINT");

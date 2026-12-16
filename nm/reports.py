@@ -58,7 +58,7 @@ def workbook(snapshot):
     summary.column_dimensions["B"].width = 48
     for key, title, headings in [
         ("connections","Connections",["source","target","kind"]),
-        ("review","Review",["table","owner","name","count"]),
+        ("review","Review",["table","owner","name","count","category","environment","rating","confidence","code","score","policy"]),
     ]:
         if key not in snapshot:
             continue
@@ -222,7 +222,7 @@ def read_inventory(path, *, with_review=False):
             # Keep audit totals without transferring rule contents, hostnames, addresses or evidence.
             for table, title, dims in [
                 ("findings","Findings",("sub","severity","code")),
-                ("exposure","Public exposure",("sub","type","rating")),
+                ("exposure","Public exposure",("sub","type","category","env","rating","confidence","code")),
                 ("nsg_rules","NSG rules",("sub","direction","access")),
                 ("nvas","NVA next hops",("family","region")),
                 ("coverage","Coverage",("area",)),
@@ -236,7 +236,11 @@ def read_inventory(path, *, with_review=False):
                 groups = [k for k in dims if k in cols]
                 clause = ", ".join('"'+k+'"' for k in groups)
                 count = 'SUM("count")' if table=="coverage" and "count" in cols else 'COUNT(*)'
-                sql = f'SELECT {count} AS total' + (', '+clause if clause else '') + f' FROM "{table}"'
+                count += " AS total"
+                if table=="exposure" and "score" in cols:
+                    numeric = "CASE WHEN typeof(score) IN ('real','integer') THEN score END"
+                    count += f", MIN({numeric}) AS low_score, MAX({numeric}) AS high_score"
+                sql = f'SELECT {count}' + (', '+clause if clause else '') + f' FROM "{table}"'
                 if clause:
                     sql += ' GROUP BY '+clause
                 for raw in conn.execute(sql):
@@ -247,6 +251,14 @@ def read_inventory(path, *, with_review=False):
                     sub = str(record.pop("sub","")).lower()
                     title_text = " · ".join(clean(v) for v in record.values() if v)
                     item = dict(table=title, name=clean(title_text) or title, count=n)
+                    if table == "exposure":
+                        item["name"] = clean(record.get("type")) or "Unclassified"
+                        for key in ("category","env","rating","confidence","code"):
+                            if clean(record.get(key)):
+                                item["environment" if key=="env" else key] = clean(record[key])
+                        low, high = record.get("low_score"), record.get("high_score")
+                        if low is not None:
+                            item["score"] = str(low) if low == high else f"{low}–{high}"
                     if sub:
                         item["owner"] = digest("subs", sub)
                     review.append(item)

@@ -790,3 +790,23 @@
 .ct-workspace #side form.row input {
   min-width: 0;
 }
+.ct-workspace .ct-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin: 8px 0 4px;
+  padding: 8px 12px;
+  border-left: 3px solid #5846df;
+  background: #f6f5ff;
+}
+.ct-workspace .ct-stages span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.ct-workspace .ct-note select {
+  max-width: 40%;
+  margin: 0 8px;
+}
+.ct-workspace #tablePane .ct-table {
+  min-height: 105px;
+}

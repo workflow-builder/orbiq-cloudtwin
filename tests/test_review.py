@@ -21,6 +21,21 @@ class Review(unittest.TestCase):
         home.start()
         self.addCleanup(home.stop)
 
+    def test_azure_errors_are_actionable_and_redacted(self):
+        for raw, message in [("AADSTS700082","Sign in again"),("AuthorizationFailed","Reader access"),
+                             ("ResourceGroupNotFound","group was not found"),("InvalidQuery","Resource list"),
+                             ("SubscriptionNotFound","tenant"),("SSLError","TLS")]:
+            error=providers.azure_failure("Azure Resource Graph", raw+" PRIVATE",1)
+            self.assertIn(message,error)
+            self.assertNotIn("PRIVATE",error)
+
+    @patch("nm.providers.run")
+    def test_azure_fallback_stays_in_scope(self,run):
+        run.side_effect=[dict(id="s",name="Retail"),[dict(id="/subscriptions/outside/r",type="App",name="private")]]
+        with self.assertRaises(providers.ReadError):
+            cli.read_scope("azure","s","","default",basic=True)
+        self.assertEqual(cli.history(),[])
+
     def test_collection_depth_and_versions(self):
         old = dict(account="a", provider="azure", scope="prod", resources=[],
                    collection=dict(version="1", detailed=False))
@@ -62,6 +77,10 @@ class Review(unittest.TestCase):
                 INSERT INTO peerings VALUES('v','HUB'),('hub','V'),('v','missing');
                 CREATE TABLE findings(sub,code,severity,evidence);
                 INSERT INTO findings VALUES('s','Example','High','PRIVATE');
+                CREATE TABLE exposure(sub,type,category,env,rating,confidence,code,score,entry,detail);
+                INSERT INTO exposure VALUES('s','Service','Data','Test','Medium','High','Example',4,'PRIVATE','PRIVATE'),
+                  ('s','Service','Data','Test','Medium','High','Example',6,'PRIVATE','PRIVATE'),
+                  ('s','Service','Data','Test','Medium','Low','Example',0,'PRIVATE','PRIVATE');
                 CREATE TABLE nsg_rules(sub,direction,access,source);
                 INSERT INTO nsg_rules VALUES('s','In','Deny','PRIVATE'),('s','In','Deny','PRIVATE');
             """)
@@ -77,18 +96,25 @@ class Review(unittest.TestCase):
         self.assertEqual([r.get("endpointScope") for r in rows if r["category"]=="Private endpoint"],
                          ["Cross-subscription","Same subscription",None])
         self.assertEqual(next(r["type"] for r in rows if r["category"]=="Gateway"),"virtualnetworkgateways")
-        self.assertEqual({i["table"]:i["count"] for i in review},
+        self.assertEqual({i["table"]:i["count"] for i in review if i["table"]!="Public exposure"},
                          {"Coverage":1,"Findings":1,"NSG rules":2})
+        groups = {i["confidence"]:i for i in review if i["table"]=="Public exposure"}
+        self.assertEqual(groups["High"],dict(table="Public exposure",owner=rows[0]["id"],
+            category="Data",environment="Test",name="Service",rating="Medium",
+            code="Example",confidence="High",count=2,score="4–6"))
+        self.assertEqual(groups["Low"]["score"],"0")
 
     @patch("nm.providers.run")
     def test_subscription_pages(self,run):
         def record(i):
-            return dict(id=f"/subscriptions/s/resourceGroups/g/{i}",name=str(i),type="App",secret="PRIVATE")
+            return dict(id=f"/subscriptions/s/resourceGroups/g/{i}",name=str(i),type="App",secret="PRIVATE",publicPolicy="Enabled")
         run.side_effect = [{"id":"s","name":"Retail"},{"data":[record(1)],"$skipToken":"page2"},
                            {"data":[record(2)],"totalRecords":2}]
         result = cli.read_scope("azure","s","","default","Quarterly",True)
         self.assertEqual(len(result["resources"]),2)
         self.assertNotIn("PRIVATE",str(result))
+        self.assertEqual(result["review"],[dict(table="Access policies",name="app",policy="Enabled",count=2)])
+        self.assertNotIn("publicPolicy",str(result["resources"]))
         args=run.call_args.args[1]
         body=json.loads(args[args.index("--body")+1])
         self.assertEqual(body["options"]["$skipToken"],"page2")
@@ -106,6 +132,7 @@ class Review(unittest.TestCase):
         result=cli.read_scope("azure","s","","default","",True)
         self.assertEqual(result["connections"],[dict(source="/subscriptions/s/a",target="/subscriptions/s/b",kind="peering")])
         self.assertNotIn("PRIVATE",str(result))
+        self.assertEqual(result["review"],[])
 
     @patch("nm.providers.run")
     def test_incomplete_page_not_saved(self,run):

@@ -24,11 +24,11 @@ from urllib.parse import urlsplit
 
 if __package__:
     from .library import library, edit
-    from .providers import azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
+    from .providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from .reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
 else:
     from library import library, edit
-    from providers import azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
+    from providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
 
 HOME = Path(os.environ.get("ORBIQ_CLOUD_HOME", Path.home() / ".orbiq-cloudtwin"))
@@ -87,12 +87,16 @@ def history():
         return [json.loads(r[0]) for r in conn.execute("SELECT payload FROM snapshots ORDER BY captured DESC,rowid DESC")]
 
 
-def read_scope(provider, account, scope, profile, label="", subscription_wide=False):
+def read_scope(provider, account, scope, profile, label="", subscription_wide=False, basic=False):
     if not isinstance(label,str) or len(label)>60:
         raise ValueError("Invalid snapshot label.")
+    if provider == "azure" and basic:
+        sid, rows = azure_basic_inventory(account)
+        return save("azure", sid, "azure-resource-list", rows, label=label,
+                    checks=[dict(kind="Subscription resources",count=len(rows))])
     if provider == "azure" and subscription_wide:
-        sid, rows, links = azure_inventory(account)
-        return save("azure", sid, "azure-subscription", rows, label=label, connections=links,
+        sid, rows, links, review = azure_inventory(account)
+        return save("azure", sid, "azure-subscription", rows, label=label, connections=links, review=review,
                     checks=[dict(kind="Subscription resources", count=len(rows))])
     if provider == "gcp" and scope == "project-wide":
         rows, checks = project_inventory(account)
@@ -154,9 +158,13 @@ def demo_data():
     # Fictional relationships are explicit. Never infer connectivity from proximity.
     examples_links = {
         "azure": [("vnet-shared", "vnet-retail-prod", "peering"), ("vnet-shared", "vnet-logistics", "peering"),
-                  ("vnet-shared", "vnet-analytics", "peering")],
-        "aws": [("FulfillmentVpc", "WestSubnetA", "attachment"), ("FulfillmentVpc", "WestSubnetB", "attachment")],
-        "gcp": [("orders-vpc", "orders-central", "attachment"), ("orders-vpc", "orders-west", "attachment")],
+                  ("vnet-shared", "vnet-analytics", "peering"),
+                  ("app-checkout", "sqldb-orders", "dependency"),
+                  ("lb-retail", "app-checkout", "attachment")],
+        "aws": [("FulfillmentVpc", "WestSubnetA", "attachment"), ("FulfillmentVpc", "WestSubnetB", "attachment"),
+                ("PackOrder","Shipments","dependency")],
+        "gcp": [("orders-vpc", "orders-central", "attachment"), ("orders-vpc", "orders-west", "attachment"),
+                ("worker-01","orders-api","dependency")],
     }
     examples = json.loads(asset("demo.json").read_text(encoding="utf-8"))
     today = datetime.datetime.now(datetime.timezone.utc)
@@ -195,7 +203,9 @@ def demo_data():
                                      region=region, state=state, environment="Production",
                                      management="Operations / Retail", subscription="sub-retail-prod", **fields))
                 links.append(dict(source=f"{scope}/app-checkout",target=f"{scope}/checkout-logs",kind="attachment"))
-                review = [dict(table="Public exposure",name="Recorded exceptions",count=2)]
+                review = [dict(table="Public exposure",name="Recorded exceptions",count=3 if days else 2,
+                               category="Managed service",rating="Medium",confidence="High",
+                               environment="Production",code="Review",score="4–6")]
             stamp = today - datetime.timedelta(days=days)
             save(provider, "demo", scope, rows, connections=links, review=review, captured=stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
 
@@ -242,7 +252,8 @@ def console(port=0, browser=True, demo=False):
             if self.path != "/history":
                 return self.send_error(403)
             with closing(db()) as conn:
-                self.send(payload(dict(history=history(), lab=LAB, demo=demo, providers=detected, library=library(conn))))
+                self.send(payload(dict(history=history(), lab=LAB, demo=demo, providers=detected,
+                                       storage=str(HOME / "history.sqlite"), library=library(conn))))
 
         def do_POST(self):
             if self.path not in ("/publish","/edit","/session","/signin","/read") or not self.authorized() or self.headers.get("Origin") != origin:
@@ -271,12 +282,15 @@ def console(port=0, browser=True, demo=False):
                             detected.update(sessions())
                             return self.send(payload(detected))
                         print("Reading approved metadata via", TOOLS[provider], flush=True)
-                        snap = read_scope(provider,req["account"].strip(),req["scope"].strip(),profile,req.get("label",""),req.get("inventory")=="subscription")
-                        print("Saved",len(snap["resources"]),"records locally. Nothing uploaded.",flush=True)
+                        snap = read_scope(provider,req["account"].strip(),req["scope"].strip(),profile,req.get("label",""),req.get("inventory")=="subscription",req.get("inventory")=="basic")
+                        print("Saved",len(snap["resources"]),"records to",HOME / "history.sqlite", "·",snap["id"],flush=True)
                         return self.send(payload({"id":snap["id"]}))
                     except ReadError as exc:
+                        print(str(exc),flush=True)
                         return self.send(payload({"error":str(exc)}),status=400)
-                    except (ValueError, KeyError, AttributeError, TypeError, IndexError, OSError, subprocess.TimeoutExpired, sqlite3.Error):
+                    except (sqlite3.Error, PermissionError):
+                        return self.send(b'{"error":"Local storage unavailable. Check free space and write access to history.sqlite."}',status=500)
+                    except (ValueError, KeyError, AttributeError, TypeError, IndexError, OSError, subprocess.TimeoutExpired):
                         return self.send(b'{"error":"Check CLI sign-in, scope and read permissions. No data was published."}',status=400)
                     finally:
                         operation.release()

@@ -35,9 +35,9 @@ Sign in to **one** provider with its CLI. Choose an account with read access.
 
 | Provider | Sign in | Choose in CloudTwin |
 | --- | --- | --- |
-| Azure | `az login --use-device-code` | One resource group or the whole subscription via Resource Graph |
-| AWS | `aws sso login --profile my-profile` | Configured profile, region and CloudFormation stack |
-| Google Cloud | `gcloud auth login` | Project and supported services or VM zone |
+| [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli) | `az login --use-device-code` | Subscription via Resource Graph or Resource list, or one resource group |
+| [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) | `aws configure sso --profile my-profile` then `aws sso login --profile my-profile` | Configured profile, region and CloudFormation stack |
+| [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install) | `gcloud init` | Project and supported services or VM zone |
 
 Replace `my-profile` with your AWS profile. From the folder containing the downloaded or built file, run without `demo`.
 
@@ -45,7 +45,9 @@ Replace `my-profile` with your AWS profile. From the folder containing the downl
 python3 orbiq-cloudtwin.pyz
 ```
 
-Select the cloud, check the scope and choose **Allow read-only access**. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Restart the same command to reopen them.
+Select the cloud, check the scope and choose **Allow read-only access**. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Restart the same command to reopen them. Failed reads leave history unchanged.
+
+If Azure rejects Resource Graph, check the subscription and sign-in, then try **Subscription · Resource list** for basic inventory. It has separate history and skips peerings and policy totals.
 
 ## Navigate the console
 
@@ -54,7 +56,9 @@ Select the cloud, check the scope and choose **Allow read-only access**. Check *
 - **Legend** shows the diagram symbols on the right. Hide or show it to resize the map. The browser remembers your choice for this site.
 - **Compare with** selects an earlier snapshot. **Drift** lists changes. **Open changes** focuses the diagram.
 - **Layers** shows recorded Internet exposure totals, egress classifications, cross-subscription private endpoints and gateways. Click a count for its table. A dash means no matching evidence in scope.
-- **Investigate** finds resources and App Services by name. Review log coverage, choose **Show on map**, then **Clear investigation** to restore the view.
+- **Blast radius** shows direct dependents, dependencies and attachments. Try `sqldb-orders` in the Azure demo.
+- **Front chain** shows recorded service stages and diagnostics. Try `app-checkout`. A service in the same scope is not proof of a traffic route.
+- **Public exposure** filters imported configuration totals by rating and confidence. Review score ranges and compare counts with the selected baseline. **Access policies** shows separate policy counts for Azure subscription reads.
 - **Connections** lists declared links. Gray lines show group membership. Violet lines summarize supplied links to each group. Inventory alone does not establish connectivity.
 
 ![Azure demo with the scope sidebar, diagram and inventory table](docs/azure.png)
@@ -72,6 +76,23 @@ Select the cloud, check the scope and choose **Allow read-only access**. Check *
 ![Google Cloud project inventory and declared attachments](docs/gcp.png)
 
 </details>
+
+## Import an existing NetMap snapshot
+
+Run these commands beside the downloaded file. Replace the path and use one series name per scope.
+
+```sh
+python3 orbiq-cloudtwin.pyz import-inventory ./snapshot.sqlite production
+python3 orbiq-cloudtwin.pyz
+```
+
+Open **View saved snapshots**. Reimport older snapshots to recover the new exposure columns. Publish the new copy to see it in ORBIQ.
+
+For custom links, run `python3 orbiq-cloudtwin.pyz connections SNAPSHOT_ID links.json`. This creates a copy with the supplied link list. Include existing links you want to keep. A dependency runs from consumer to provider.
+
+```json
+[{"source":"consumer-id","target":"provider-id","kind":"dependency"}]
+```
 
 ## Publish to ORBIQ
 

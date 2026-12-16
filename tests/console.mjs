@@ -123,6 +123,10 @@ try {
         .locator("#tablePane td")
         .getByText("Recorded exceptions")
         .waitFor();
+      await page.getByLabel("Filter rating").selectOption("Medium");
+      await page.getByLabel("Filter confidence").selectOption("High");
+      await page.getByText("-1 vs baseline", { exact: true }).waitFor();
+      await page.locator("#tablePane td").getByText("4–6").waitFor();
       for (const [label, selector] of [
         ["Egress (NVA / direct internet)", ".nm-flag.egress"],
         ["Private endpoints across subscriptions", ".nm-flag.pe"],
@@ -136,9 +140,28 @@ try {
       await page.getByLabel("Investigate App Service").fill("checkout");
       await click("Find App Service");
       await page.locator("#tablePane td").getByText("app-checkout").waitFor();
+      await page.locator(".ct-stages").getByText("1 attached").waitFor();
+      await page
+        .locator(".ct-stages")
+        .getByText("Configured · 2 settings")
+        .waitFor();
       await click("Show on map");
       await page.getByText(/Temporary map/).waitFor();
       await click("Restore map");
+      await page.getByLabel("Investigate resource").fill("sqldb-orders");
+      await click("Find resource");
+      await page
+        .locator(".ct-stages")
+        .getByText("Direct dependents (1)")
+        .waitFor();
+      await page.locator(".ct-stages").getByText("app-checkout").waitFor();
+      await page.getByLabel("Investigate resource").fill("vnet-shared");
+      await click("Find resource");
+      await page
+        .locator(".ct-stages")
+        .getByText("Direct dependents (0)")
+        .waitFor();
+      assert.equal(await page.locator("#tablePane tbody tr").count(), 1);
       await click("Log coverage");
       await page.locator("#tablePane td").getByText("checkout-logs").waitFor();
       await click("Clear investigation");

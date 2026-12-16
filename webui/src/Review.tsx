@@ -16,6 +16,12 @@ import { Hierarchy } from "./Hierarchy";
 import { report, download, csv } from "./reports";
 import {
   scopedReview,
+  candidates,
+  investigation,
+  reviewFields,
+  reviewKeys,
+  type ReviewRow,
+  isApplication,
   collectionGaps,
   namePattern,
   columns,
@@ -372,6 +378,12 @@ export function Review(props: Props) {
       title: string;
       items: Resource[];
       onMap: boolean;
+      review?: {
+        apps: boolean;
+        matches: Resource[];
+        focus: Resource;
+        sections: [string, string][];
+      };
     }>(),
     [layers, setLayers] = useState<string[]>([]),
     [neighbours, inspect] = useState<Item>(),
@@ -443,12 +455,12 @@ export function Review(props: Props) {
           }
         }
       const rows = result?.onMap
-        ? result.items
+        ? [...result.items]
         : current.filter(
             (r) =>
               !types.includes(r.type) && (!neighbours || included.has(r.id)),
           );
-      if (links) {
+      if (links && !result?.onMap) {
         const targets = new Set(rows.map((r) => r.id));
         const extra = new Set(
           within
@@ -528,20 +540,26 @@ export function Review(props: Props) {
     setResult({ title, items, onMap: false });
     show("Investigation");
   }
+  function inspectRecord(
+    matches: Resource[],
+    apps: boolean,
+    focus = matches[0],
+  ) {
+    const title = apps ? "Front chain" : "Blast radius";
+    if (!focus) return investigate(title, []);
+    inspect(undefined);
+    selectBox();
+    const { items, sections } = investigation(focus, apps, index, connections);
+    setResult({
+      title: title + " · " + focus.name,
+      items,
+      onMap: false,
+      review: { matches, apps, focus, sections },
+    });
+    show("Investigation");
+  }
   function searchRecords(text: string, apps = false) {
-    const term = text.trim().toLowerCase();
-    if (!term) return;
-    const found = current.filter(
-      (r) =>
-        (!apps ||
-          /^(?:app service|web app|microsoft\.web\/sites)$/i.test(r.type)) &&
-        r.name.toLowerCase().includes(term),
-    );
-    const exact = found.filter((r) => r.name.toLowerCase() === term);
-    investigate(
-      (apps ? "App Service · " : "Resource · ") + text.trim(),
-      exact.length ? exact : found,
-    );
+    if (text.trim()) inspectRecord(candidates(current, text, apps), apps);
   }
   function show(t: string) {
     setTab(t === "Topology" ? "Resources" : t);
@@ -705,6 +723,11 @@ export function Review(props: Props) {
   const auditRows = audits.filter((r) => r.table === tab);
   const selectedIds = new Set(choice?.members.map((r) => r.id));
   const selectedChanges = scoped.filter((d) => selectedIds.has(d.id));
+  const investigationChanges = React.useMemo(() => {
+    if (!result?.review || !previous) return [];
+    const included = new Set(result.items.map((r) => r.id));
+    return scoped.filter((d) => included.has(d.id));
+  }, [result, previous, scoped]);
   const subset = subsets.find(([k]) => k === tab);
   const tableRows =
     tab === "Investigation" && result
@@ -1114,7 +1137,7 @@ export function Review(props: Props) {
           </section>
           <section>
             <h3>Investigate</h3>
-            <div className="sub-h">Resource review</div>
+            <div className="sub-h">Blast radius · change impact</div>
             <form
               className="row"
               onSubmit={(e) => {
@@ -1124,7 +1147,7 @@ export function Review(props: Props) {
             >
               <input
                 aria-label="Investigate resource"
-                placeholder="Resource name"
+                placeholder="Resource name or ID"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -1132,7 +1155,7 @@ export function Review(props: Props) {
                 Go
               </button>
             </form>
-            <div className="sub-h">App Service review</div>
+            <div className="sub-h">Front chain · recorded stages</div>
             <form
               className="row"
               onSubmit={(e) => {
@@ -1142,7 +1165,7 @@ export function Review(props: Props) {
             >
               <input
                 aria-label="Investigate App Service"
-                placeholder="App Service name"
+                placeholder="Application name or ID"
                 value={app}
                 onChange={(e) => setApp(e.target.value)}
               />
@@ -1282,8 +1305,35 @@ export function Review(props: Props) {
                 </div>
                 {tab === "Investigation" && result && (
                   <div className="ct-note">
-                    <b>{result.title}</b> · {result.items.length} matching
-                    records.{" "}
+                    <b>{result.title}</b> · {result.items.length} records.
+                    {result.review && result.review.matches.length > 1 && (
+                      <select
+                        aria-label="Choose matching record"
+                        value={result.review.focus.id}
+                        onChange={(e) => {
+                          const review = result.review!;
+                          inspectRecord(
+                            review.matches,
+                            review.apps,
+                            review.matches.find((r) => r.id === e.target.value),
+                          );
+                        }}
+                      >
+                        {result.review.matches.length > 100 && (
+                          <option disabled>
+                            First 100 of {result.review.matches.length} matches
+                            · narrow the search
+                          </option>
+                        )}
+                        {result.review.matches.slice(0, 100).map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {[r.name, r.type, r.subscription, r.group, r.id]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </option>
+                        ))}
+                      </select>
+                    )}{" "}
                     {result.items.length > 0 ? (
                       <button
                         onClick={() => {
@@ -1298,8 +1348,45 @@ export function Review(props: Props) {
                     ) : (
                       "No match in this scope. Check the name or filters."
                     )}
-                    {result.items.length > 0 && (
-                      <span> Select a row to review its saved metadata.</span>
+                    {result.review && (
+                      <>
+                        <div className="ct-stages">
+                          {result.review.sections.map(([label, value]) => (
+                            <div key={label}>
+                              <b>{label}</b>
+                              <span>{value}</span>
+                            </div>
+                          ))}
+                        </div>
+                        {investigationChanges.length > 0 && previous && (
+                          <details>
+                            <summary>
+                              {investigationChanges.length} changes in these
+                              records since {label(previous)}
+                            </summary>
+                            {investigationChanges
+                              .slice(0, 100)
+                              .map((change, i) => (
+                                <div key={i}>
+                                  {change.name} · {change.field}　
+                                  {change.previous || "—"} →{" "}
+                                  {change.current || "—"}
+                                </div>
+                              ))}
+                            {investigationChanges.length > 100 && (
+                              <span>
+                                First 100 changes shown. Open Drift for the full
+                                list.
+                              </span>
+                            )}
+                          </details>
+                        )}
+                        <span className="muted">
+                          {result.review.apps
+                            ? "Only attachments are confirmed. Inventory in scope does not establish a traffic route."
+                            : "Only direct declared dependencies count toward change impact. Missing links leave impact unknown."}
+                        </span>
+                      </>
                     )}
                   </div>
                 )}
@@ -1330,7 +1417,11 @@ export function Review(props: Props) {
                       </div>
                     )}
                     <InventoryTable
-                      key={tab}
+                      key={
+                        tab === "Investigation"
+                          ? result?.title + String(result?.review?.focus.id)
+                          : tab
+                      }
                       rows={tableRows}
                       active={focus?.id ?? ""}
                       pick={locate}
@@ -1347,6 +1438,15 @@ export function Review(props: Props) {
                     rows={auditRows}
                     names={ownerNames}
                     title={tab}
+                    baseline={
+                      previous &&
+                      tab === "Public exposure" &&
+                      !previous.missing?.includes(tab)
+                        ? scopedReview(previous, prior)?.filter(
+                            (r) => r.table === tab,
+                          )
+                        : undefined
+                    }
                   />
                 )}
                 {(tab === "Connections" || tab === "Peerings") && (
@@ -1647,6 +1747,16 @@ export function Review(props: Props) {
               Close
             </button>
             <h3>{drawer.name}</h3>
+            <div className="row">
+              <button onClick={() => inspectRecord([drawer], false)}>
+                Blast radius
+              </button>
+              {isApplication(drawer) && (
+                <button onClick={() => inspectRecord([drawer], true)}>
+                  Front chain
+                </button>
+              )}
+            </div>
             <dl>
               {available.map((k) => (
                 <React.Fragment key={k}>
@@ -1666,27 +1776,99 @@ function Audit({
   rows,
   names,
   title,
+  baseline,
 }: {
-  rows: NonNullable<Snapshot["review"]>;
+  rows: ReviewRow[];
   names: Map<string, string>;
   title: string;
+  baseline?: ReviewRow[];
 }) {
   const [filter, setFilter] = useState(""),
     [limit, more] = useState(200),
-    [reverse, flip] = useState(false);
+    [sort, setSort] = useState(2),
+    [reverse, flip] = useState(true),
+    [rating, setRating] = useState(""),
+    [confidence, setConfidence] = useState("");
+  const exposure = title === "Public exposure",
+    policy = title === "Access policies";
+  const fields = reviewKeys.filter((k) => rows.some((r) => r[k]));
+  const heading = [
+    "Scope",
+    exposure || policy ? "Type" : "Category",
+    "Count",
+    ...fields.map((k) => reviewFields[k]),
+  ];
+  const scope = (r: ReviewRow) =>
+    r.owner ? (names.get(r.owner) ?? "Unavailable") : "Snapshot";
+  const values = (r: ReviewRow) => [
+    scope(r),
+    r.name,
+    String(r.count),
+    ...fields.map((k) => r[k] ?? "—"),
+  ];
+  const matches = (r: ReviewRow) =>
+    (!rating || r.rating === rating) &&
+    (!confidence || r.confidence === confidence) &&
+    (!filter ||
+      values(r).join(" ").toLowerCase().includes(filter.toLowerCase()));
+  const collator = new Intl.Collator(undefined, { numeric: true });
   const filtered = rows
-    .map((r) => [
-      r.owner ? (names.get(r.owner) ?? "Unavailable") : "Snapshot",
-      r.name,
-      String(r.count),
-    ])
-    .filter((r) => r.join(" ").toLowerCase().includes(filter.toLowerCase()))
-    .sort((a, b) => (reverse ? -1 : 1) * (Number(b[2]) - Number(a[2])));
-  const grid = [["Scope", "Category", "Count"], ...filtered];
+    .filter(matches)
+    .map((r) => ({ r, cells: values(r) }))
+    .sort(
+      (a, b) =>
+        (reverse ? -1 : 1) *
+        collator.compare(a.cells[sort] ?? "", b.cells[sort] ?? ""),
+    );
+  const grid = [heading, ...filtered.map((v) => v.cells)];
+  const total = filtered.reduce((sum, v) => sum + v.r.count, 0);
+  const comparable =
+    baseline?.length &&
+    rows.length &&
+    reviewKeys.every((k) => fields.includes(k) === baseline.some((r) => r[k]));
+  const delta = comparable
+    ? total - baseline!.filter(matches).reduce((sum, r) => sum + r.count, 0)
+    : undefined;
   return (
     <>
       <div className="ct-tools">
-        <b>{title} · recorded totals</b>
+        <b>
+          {title} · {total.toLocaleString()} records
+        </b>
+        {delta !== undefined && (
+          <span>
+            {delta > 0 ? "+" : ""}
+            {delta} vs baseline
+          </span>
+        )}
+        {fields.includes("rating") && (
+          <select
+            aria-label="Filter rating"
+            value={rating}
+            onChange={(e) => setRating(e.target.value)}
+          >
+            <option value="">All ratings</option>
+            {[...new Set(rows.map((r) => r.rating).filter(Boolean))]
+              .sort()
+              .map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+          </select>
+        )}
+        {fields.includes("confidence") && (
+          <select
+            aria-label="Filter confidence"
+            value={confidence}
+            onChange={(e) => setConfidence(e.target.value)}
+          >
+            <option value="">All confidence levels</option>
+            {[...new Set(rows.map((r) => r.confidence).filter(Boolean))]
+              .sort()
+              .map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+          </select>
+        )}
         <input
           aria-label="Filter totals"
           value={filter}
@@ -1699,10 +1881,16 @@ function Audit({
             download(
               title + ".json",
               JSON.stringify(
-                filtered.map(([scope, category, count]) => ({
-                  scope,
-                  category,
-                  count: Number(count),
+                filtered.map(({ r }) => ({
+                  scope: scope(r),
+                  category: r.name,
+                  count: r.count,
+                  ...Object.fromEntries(
+                    fields.map((k) => [
+                      k === "category" ? "classification" : k,
+                      r[k],
+                    ]),
+                  ),
                 })),
               ),
             )
@@ -1711,24 +1899,47 @@ function Audit({
           JSON
         </button>
       </div>
+      {exposure && (
+        <div className="ct-note">
+          {!rows.length
+            ? "No matching exposure groups. Clear scope filters to see the full report."
+            : fields.length
+              ? "Recorded configuration by subscription or snapshot. Counts include all records in each matching group."
+              : "This snapshot contains only totals. Reimport the original database for available detail."}
+        </div>
+      )}
+      {policy && (
+        <div className="ct-note">
+          Only resources reporting a public network access setting are counted.
+          This policy alone cannot establish internet reachability.
+        </div>
+      )}
       <div className="ct-table">
         <table>
           <thead>
             <tr>
-              <th>Scope</th>
-              <th>Category</th>
-              <th>
-                <button onClick={() => flip(!reverse)}>
-                  Count {reverse ? "↑" : "↓"}
-                </button>
-              </th>
+              {heading.map((name, i) => (
+                <th key={name}>
+                  <button
+                    onClick={() => {
+                      setSort(i);
+                      flip(i === sort ? !reverse : false);
+                    }}
+                  >
+                    {name}
+                    {i === sort ? (reverse ? " ↓" : " ↑") : ""}
+                  </button>
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {filtered.slice(0, limit).map((r, i) => (
+            {filtered.slice(0, limit).map(({ cells }, i) => (
               <tr key={i}>
-                {r.map((cell, j) => (
-                  <td key={j}>{cell}</td>
+                {cells.map((value, j) => (
+                  <td key={j} title={value}>
+                    {value}
+                  </td>
                 ))}
               </tr>
             ))}

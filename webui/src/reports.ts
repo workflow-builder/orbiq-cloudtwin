@@ -1,6 +1,8 @@
 import { strToU8, zipSync } from "fflate";
 import {
   scopedReview,
+  reviewKeys,
+  reviewFields,
   columns,
   explain,
   type Column,
@@ -169,12 +171,19 @@ export function report(
   ];
   const review = scopedReview(s, rows);
   const audit = [
-    ["Table", "Subscription ID", "Category", "Count"],
+    [
+      "Table",
+      "Subscription ID",
+      "Name",
+      "Count",
+      ...reviewKeys.map((k) => reviewFields[k]),
+    ],
     ...(review ?? []).map((r) => [
       r.table,
       r.owner ?? "",
       r.name,
       String(r.count),
+      ...reviewKeys.map((k) => r[k] ?? ""),
     ]),
   ];
   const drift = [

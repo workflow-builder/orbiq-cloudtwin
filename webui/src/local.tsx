@@ -33,17 +33,85 @@ type Session = {
   account?: string;
   scope?: string;
   profiles?: string[];
+  subscriptions?: { id: string; name: string }[];
 };
 type Providers = Record<Provider, Session>;
 type Data = {
   history: Snapshot[];
   library: Library;
   demo: boolean;
+  storage: string;
   lab: string;
   providers: Providers;
 };
 const providers: Provider[] = ["azure", "gcp", "aws"];
-const tools = { azure: "az", gcp: "gcloud", aws: "aws" };
+const setup = {
+  azure: {
+    install: "https://learn.microsoft.com/en-us/cli/azure/install-azure-cli",
+    help: "https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively",
+    version: "az version",
+    login: "az login --use-device-code",
+    verify: "az account show",
+    scope:
+      "Choose a subscription in the correct tenant. Select Resource Graph for a subscription, Resource list for basic inventory, or enter a single resource group.",
+  },
+  gcp: {
+    install: "https://docs.cloud.google.com/sdk/docs/install",
+    help: "https://docs.cloud.google.com/sdk/docs/initializing",
+    version: "gcloud version",
+    login: "gcloud init",
+    verify: "gcloud config get-value project",
+    scope:
+      "Choose your account and project during setup. Select project inventory or enter a Compute Engine zone.",
+  },
+  aws: {
+    install:
+      "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+    help: "https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html",
+    version: "aws --version",
+    login:
+      "aws configure sso --profile my-profile\naws sso login --profile my-profile",
+    verify: "aws sts get-caller-identity --profile my-profile",
+    scope:
+      "Replace my-profile with your profile name. Choose the profile, region and CloudFormation stack.",
+  },
+};
+function Setup({
+  provider,
+  missing,
+}: {
+  provider: Provider;
+  missing: boolean;
+}) {
+  const guide = setup[provider];
+  return (
+    <details className="ct-setup" open={missing} key={provider}>
+      <summary>
+        {missing ? "CLI not found · " : ""}Set up {labels[provider]}
+      </summary>
+      <ol>
+        <li>
+          <a href={guide.install} target="_blank" rel="noopener noreferrer">
+            Install the {labels[provider]} CLI
+          </a>{" "}
+          for your operating system. Open a new terminal and check the
+          installation.<pre>{guide.version}</pre>
+        </li>
+        <li>
+          <a href={guide.help} target="_blank" rel="noopener noreferrer">
+            Sign in and verify your account
+          </a>{" "}
+          in the terminal.<pre>{guide.login + "\n" + guide.verify}</pre>
+          {guide.scope}
+        </li>
+        <li>
+          Choose <b>Check again</b>. If the CLI is still missing, stop CloudTwin
+          with Ctrl+C and restart the same .pyz file from the new terminal.
+        </li>
+      </ol>
+    </details>
+  );
+}
 const fields = {
   azure: ["Subscription ID", "Resource group"],
   gcp: ["Project", "Zone"],
@@ -72,9 +140,14 @@ function Start({
       providers.find((k) => data.providers[k].state !== "missing") ??
       "azure",
   );
-  const [wide, setWide] = useState(
-    prior?.provider === "azure" && prior.scope === "azure-subscription",
+  const [mode, setMode] = useState(
+    prior?.scope === "azure-resource-list"
+      ? "basic"
+      : prior?.provider === "azure" && prior.scope !== "azure-subscription"
+        ? "group"
+        : "subscription",
   );
+  const wide = mode !== "group";
   const [vmOnly, limitVM] = useState(false);
   const [working, setWorking] = useState(""),
     [error, setError] = useState("");
@@ -185,25 +258,38 @@ function Start({
                 </datalist>
               </label>
             )}
-            {!canSignIn ? (
-              <p>
-                Install the {labels[selected]} CLI ({tools[selected]}), then
-                restart CloudTwin from the terminal.
-              </p>
-            ) : (
+            <Setup provider={selected} missing={!canSignIn} />
+            {canSignIn && (
               <>
                 {session.state !== "signin" && (
                   <>
                     <div className="ct-fields">
                       <label>
                         {fields[selected][0]}
-                        <input
-                          required
-                          name="account"
-                          defaultValue={session.account}
-                          maxLength={128}
-                          placeholder={fields[selected][0]}
-                        />
+                        {selected === "azure" &&
+                        session.subscriptions?.some(
+                          (c) => c.id === session.account,
+                        ) ? (
+                          <select
+                            aria-label="Subscription ID"
+                            name="account"
+                            defaultValue={session.account}
+                          >
+                            {session.subscriptions.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} · {c.id}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            required
+                            name="account"
+                            defaultValue={session.account}
+                            maxLength={128}
+                            placeholder={fields[selected][0]}
+                          />
+                        )}
                       </label>
                       {selected === "gcp" && (
                         <label>
@@ -224,15 +310,17 @@ function Start({
                         <label>
                           Inventory
                           <select
+                            aria-label="Inventory"
                             name="inventory"
-                            value={wide ? "subscription" : "group"}
-                            onChange={(e) =>
-                              setWide(e.target.value === "subscription")
-                            }
+                            value={mode}
+                            onChange={(e) => setMode(e.target.value)}
                           >
                             <option value="group">One resource group</option>
                             <option value="subscription">
                               Subscription · Resource Graph
+                            </option>
+                            <option value="basic">
+                              Subscription · Resource list
                             </option>
                           </select>
                         </label>
@@ -276,7 +364,9 @@ function Start({
                     <p className="ct-permission">
                       <ShieldCheck />{" "}
                       {selected === "azure" && wide
-                        ? "Subscription inventory and recorded in-scope VNet peerings via Resource Graph"
+                        ? mode === "basic"
+                          ? "Basic subscription inventory without peerings or access policies"
+                          : "Subscription inventory, public access policy totals and recorded in-scope VNet peerings via Resource Graph"
                         : selected === "gcp" && vmOnly
                           ? "Compute Engine VMs only"
                           : coverage[selected]}{" "}
@@ -305,8 +395,16 @@ function Start({
                 )}
               </>
             )}
-            {error && <p role="alert">{error}</p>}
+            {error && (
+              <p role="alert">
+                {error} {working === "" && "No new snapshot was saved."}
+              </p>
+            )}
           </form>
+          <p className="ct-storage">
+            Successful reads are saved locally in <code>{data.storage}</code>.{" "}
+            {data.history.length} saved snapshots.
+          </p>
           {data.history.length > 0 && (
             <div className="ct-recent">
               <h3>Recent snapshots</h3>

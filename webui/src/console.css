@@ -811,3 +811,31 @@
   color: var(--sub);
   font-size: 13px;
 }
+.ct-launcher .ct-setup {
+  margin: 12px 0;
+  font-size: 13px;
+}
+.ct-launcher .ct-setup summary {
+  color: var(--vio);
+  cursor: pointer;
+  font-weight: 600;
+}
+.ct-launcher .ct-setup ol {
+  padding-inline-start: 20px;
+}
+.ct-launcher .ct-setup pre {
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+.ct-launcher .ct-storage {
+  font-size: 12px;
+}
+.ct-launcher form [role="alert"] {
+  border-left: 3px solid #d97706;
+  padding: 8px 12px;
+  color: var(--ink);
+}

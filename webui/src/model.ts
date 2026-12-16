@@ -38,11 +38,21 @@ export const snapshotSchema = z
               "Coverage",
               "Findings",
               "Public exposure",
+              "Access policies",
               "NSG rules",
               "NVA next hops",
             ]),
             name: field,
             count: z.number().int().positive().max(1e12),
+            category: field.optional(),
+            environment: field.optional(),
+            rating: field.optional(),
+            confidence: field.optional(),
+            code: field.optional(),
+            score: field.optional(),
+            policy: z
+              .enum(["Enabled", "Disabled", "Secured by perimeter", "Other"])
+              .optional(),
             owner: field.optional(),
           })
           .strict(),
@@ -135,6 +145,19 @@ export const labels = {
   gcp: "Google Cloud",
 };
 
+export const reviewFields = {
+  category: "Category",
+  environment: "Environment",
+  rating: "Rating",
+  confidence: "Confidence",
+  code: "Code",
+  score: "Score",
+  policy: "Public network access",
+};
+export type ReviewRow = NonNullable<Snapshot["review"]>[number];
+export const reviewKeys = Object.keys(
+  reviewFields,
+) as (keyof typeof reviewFields)[];
 export type Resource = Snapshot["resources"][number];
 export const columns = {
   name: "Name",
@@ -418,4 +441,148 @@ export function metrics(rows: Resource[]) {
     ],
     ["Unreported state", rows.filter((r) => r.state === "Unreported").length],
   ] as const;
+}
+
+type Links = NonNullable<Snapshot["connections"]>;
+export const isApplication = (r: Resource) =>
+  /^(app service|web app|microsoft\.web\/sites|cloud run( service)?|lambda function|AWS::Lambda::Function|ecs service|AWS::ECS::Service)$/i.test(
+    r.type,
+  );
+export function candidates(rows: Resource[], text: string, apps: boolean) {
+  const term = text.trim().toLowerCase();
+  const exact: Resource[] = [],
+    partial: Resource[] = [];
+  for (const r of rows) {
+    if (apps && !isApplication(r)) continue;
+    const name = r.name.toLowerCase(),
+      id = r.id.toLowerCase();
+    if (id === term) return [r];
+    if (name === term) exact.push(r);
+    else if (name.includes(term) || id.includes(term)) partial.push(r);
+  }
+  return exact.length
+    ? exact
+    : partial.sort(
+        (a, b) => a.name.length - b.name.length || a.name.localeCompare(b.name),
+      );
+}
+
+// Only declared consumer -> provider relationships carry change impact.
+// Inventory co-location, attachment and peering never imply dependence.
+export function investigation(
+  focus: Resource,
+  apps: boolean,
+  index: Map<string, Resource>,
+  links: Links,
+) {
+  const consumers: Resource[] = [],
+    providers: Resource[] = [],
+    attached: Resource[] = [];
+  const seenAttachments = new Set<string>();
+  const items = new Map([[focus.id, focus]]);
+  for (const c of links) {
+    if (
+      c.kind === "peering" ||
+      (c.source !== focus.id && c.target !== focus.id)
+    )
+      continue;
+    const consumer = c.target === focus.id;
+    const other = index.get(consumer ? c.source : c.target);
+    if (!other) continue;
+    if (c.kind === "attachment") {
+      if (seenAttachments.has(other.id)) continue;
+      seenAttachments.add(other.id);
+      attached.push(other);
+    } else if (!apps) (consumer ? consumers : providers).push(other);
+    else continue;
+    items.set(other.id, other);
+  }
+  // Legacy import hashes the same provider ID with separate table prefixes.
+  if (focus.id.startsWith("paas-")) {
+    const diag = index.get("diag-" + focus.id.slice(5));
+    if (diag?.category === "Diagnostics" && !items.has(diag.id)) {
+      attached.push(diag);
+      items.set(diag.id, diag);
+    }
+  }
+  const owner =
+    focus.owner ?? (focus.category === "Subscription" ? focus.id : undefined);
+  const scope = Array.from(index.values()).filter((r) =>
+    owner
+      ? r.owner === owner
+      : focus.subscription
+        ? r.subscription === focus.subscription
+        : !r.subscription && !r.owner,
+  );
+  const summary = (records: Resource[]) =>
+    records.length
+      ? records
+          .slice(0, 4)
+          .map((r) => r.name)
+          .join(", ") + (records.length > 4 ? " +" + (records.length - 4) : "")
+      : "None declared";
+  const sections: [string, string][] = [];
+  if (apps) {
+    // Declared roles and same-scope inventory are deliberately distinct.
+    for (const [label, pattern] of [
+      ["Edge", /front ?door|cdn|cloudfront/i],
+      ["Gateway / load balancer", /application ?gateway|load ?balancer/i],
+      ["API management", /api ?management|api ?gateway/i],
+    ] as const) {
+      const count = attached.filter((r) => pattern.test(r.type)).length;
+      const inventory = scope.filter((r) => pattern.test(r.type)).length;
+      sections.push([
+        label,
+        count
+          ? count + " attached"
+          : inventory
+            ? inventory + " in scope · link unknown"
+            : "Unreported",
+      ]);
+    }
+    sections.push([focus.type, focus.state]);
+    const logs = attached.filter((r) => r.category === "Diagnostics");
+    sections.push([
+      "Diagnostics",
+      logs.length
+        ? logs
+            .map(
+              (r) =>
+                r.state + (r.settings ? " · " + r.settings + " settings" : ""),
+            )
+            .join(", ")
+        : "Unreported",
+    ]);
+  } else {
+    sections.push(
+      ["Direct dependents (" + consumers.length + ")", summary(consumers)],
+      ["Depends on (" + providers.length + ")", summary(providers)],
+      ["Attachments (" + attached.length + ")", summary(attached)],
+    );
+    if (focus.privateEndpoints)
+      sections.push(["Recorded private endpoints", focus.privateEndpoints]);
+    if (owner || focus.subscription) {
+      const services = scope.filter(
+        (r) => r.category === "Managed service" || isApplication(r),
+      );
+      const networks = scope.filter(
+        (r) => r.category === "Virtual network" || r.type === "Virtual network",
+      );
+      sections.push([
+        "Subscription context",
+        scope.length +
+          " records · " +
+          services.length +
+          " services · " +
+          networks.length +
+          " virtual networks",
+      ]);
+    }
+    // Ownership is certain for an imported subscription even when application dependencies are unavailable.
+    if (focus.category === "Subscription") {
+      for (const r of scope) items.set(r.id, r);
+      sections.push(["Owned inventory", scope.length + " records included"]);
+    }
+  }
+  return { items: Array.from(items.values()), sections };
 }
