@@ -1,6 +1,19 @@
 """Reproducible release with an explicit allowlist. Never traverse user data."""
+import base64
+import hashlib
+import json
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+
+# Deterministic project metadata. No machine, user, Git or cloud session data.
+version = json.loads(Path("package.json").read_text(encoding="utf-8"))["version"]
+origin = {
+    "project": "5faf8d1b-e4c5-42d0-9610-096a2c8a0d1c",
+    "publisher": "ORBIQ Lab",
+    "repository": "https://github.com/workflow-builder/orbiq-cloudtwin",
+    "version": version,
+    "sha256": {},
+}
 
 with ZipFile("dist/orbiq-cloudtwin.pyz", "w") as archive:
     for name, path in {
@@ -14,14 +27,15 @@ with ZipFile("dist/orbiq-cloudtwin.pyz", "w") as archive:
         "LICENSE": "LICENSE", "THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
         "NOTICE.txt": "dist/NOTICE.txt"
     }.items():
-        archive.writestr(ZipInfo(name), Path(path).read_bytes() if path else b"", ZIP_DEFLATED)
+        raw = Path(path).read_bytes() if path else b""
+        archive.writestr(ZipInfo(name), raw, ZIP_DEFLATED)
+        if path and name.endswith((".py", ".js", ".css", ".html")):
+            origin["sha256"][name] = hashlib.sha256(raw).hexdigest()
+    archive.writestr(ZipInfo("ORIGIN.json"), json.dumps(origin, sort_keys=True, indent=2) + "\n", ZIP_DEFLATED)
 
 # A pure-Python wheel for pipx. Package the same assets as the zip application.
-import base64
-import hashlib
-
-meta = "orbiq_cloudtwin-0.12.0.dist-info/"
-with ZipFile("dist/orbiq_cloudtwin-0.12.0-py3-none-any.whl", "w") as wheel:
+meta = f"orbiq_cloudtwin-{version}.dist-info/"
+with ZipFile(f"dist/orbiq_cloudtwin-{version}-py3-none-any.whl", "w") as wheel:
     records = []
 
     def add(name, data):
@@ -32,7 +46,7 @@ with ZipFile("dist/orbiq_cloudtwin-0.12.0-py3-none-any.whl", "w") as wheel:
 
     add(meta+"LICENSE", Path("LICENSE").read_bytes())
     add(meta+"WHEEL", "Wheel-Version: 1.0\nGenerator: orbiq\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
-    add(meta+"METADATA", "Metadata-Version: 2.1\nName: orbiq-cloudtwin\nVersion: 0.12.0\nLicense: MIT\nRequires-Python: >=3.10\n")
+    add(meta+"METADATA", f"Metadata-Version: 2.1\nName: orbiq-cloudtwin\nVersion: {version}\nLicense: MIT\nRequires-Python: >=3.10\n")
     add(meta+"entry_points.txt", "[console_scripts]\norbiq-cloudtwin = orbiq_cloudtwin.__main__:entry\n")
     add("orbiq_cloudtwin/__init__.py", "")
     with ZipFile("dist/orbiq-cloudtwin.pyz") as app:

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ORBIQ Lab | CloudTwin | 5faf8d1b-e4c5-42d0-9610-096a2c8a0d1c
 """ORBIQ CloudTwin — local cloud inventory and snapshot console."""
 import argparse
 import datetime
@@ -694,7 +695,7 @@ def main():
         except re.error:
             parser.error("Invalid --deep-filter expression")
     if args.cmd in (None,"console","serve","status"):
-        print("ORBIQ CloudTwin 0.12.0 · Local console" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
+        print("ORBIQ CloudTwin 0.12.1 · Local console" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
         if args.cmd == "status":
             sessions()
         else:

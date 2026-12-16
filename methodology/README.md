@@ -93,3 +93,7 @@ Publishing with activity replaces the previous attachment for the same snapshot.
 Offline rescoring preserves the recorded classifications. Numeric weights, production multiplier and ordered rating thresholds are editable. Fixed bases still use the production multiplier. Older records without scoring inputs support rating changes only. Reimporting a completed NetMap database replays available input tables in memory to recover scoring factors. Changes to the classification rules themselves require a new review. AWS Config and Google Cloud use equivalent endpoint weights when settings are available. These are configuration signals only. No service is contacted to test reachability.
 
 For maintainers with the reference checkout, run `python3 tests/compare_reference.py /path/to/netmap` to compare rule definitions, queries and scoring. Append `--snapshots` to check saved exposure and subscription scores offline. Run `npm test` for the portable package and browser fixtures.
+
+### Compare a copy offline
+
+Run `python3 tools/compare_origin.py FILE --reference /path/to/trusted/orbiq-cloudtwin.pyz` from the repository root. Use a verified release as the reference. The tool compares exact file contents, including renamed files in ZIPs, wheels and zipapps. It never runs the supplied code. The shared project ID in `ORIGIN.json` identifies the project only. Anyone can remove or copy it.

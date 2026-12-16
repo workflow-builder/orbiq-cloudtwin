@@ -1,3 +1,4 @@
+# ORBIQ Lab | CloudTwin | 5faf8d1b-e4c5-42d0-9610-096a2c8a0d1c
 """Read-only ARM transport. A session belongs to one local read and one Azure account."""
 from http.client import HTTPSConnection, HTTPException
 import json

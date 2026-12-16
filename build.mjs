@@ -49,9 +49,10 @@ execFileSync(process.platform === "win32" ? "python" : "python3", [
   "bundle.py",
 ]);
 const target = "dist/";
+const { version } = JSON.parse(readFileSync("package.json", "utf8"));
 for (const file of [
   "orbiq-cloudtwin.pyz",
-  "orbiq_cloudtwin-0.12.0-py3-none-any.whl",
+  `orbiq_cloudtwin-${version}-py3-none-any.whl`,
 ]) {
   const bytes = readFileSync("dist/" + file);
   writeFileSync(
