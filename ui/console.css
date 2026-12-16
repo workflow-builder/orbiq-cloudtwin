@@ -171,7 +171,7 @@
   background: var(--bg);
   padding: 18px 12px;
   border-right: 1px solid var(--rule);
-  max-height: 660px;
+  max-height: max(660px, 100vh);
   overflow: auto;
 }
 .ct-console small {
@@ -319,7 +319,7 @@
   max-width: 100%;
 }
 .ct-console .ct-canvas {
-  height: clamp(325px, 47vh, 630px);
+  height: clamp(325px, 54vh, 780px);
   overflow: auto;
   resize: vertical;
   background: var(--bg);
@@ -340,7 +340,7 @@
 .ct-console .ct-canvas g {
   cursor: pointer;
 }
-.ct-console .ct-canvas g:hover rect,
+.ct-console .ct-canvas g[role="button"]:hover > rect,
 .ct-console .ct-canvas g:focus-visible rect {
   stroke: var(--vio);
   stroke-width: 2;

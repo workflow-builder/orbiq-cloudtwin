@@ -500,7 +500,15 @@ export function Review(props: Props) {
             <>
               <div className="ct-tools">
                 <b>{snap.scope}</b>
-                <small>Scope → {columns[group]} → Resource</small>
+                <small>
+                  Scope →{" "}
+                  {group === "type" &&
+                  rows.length > 0 &&
+                  rows.every((r) => r.category)
+                    ? "Category → "
+                    : ""}
+                  {columns[group]} → Resource
+                </small>
                 {previous && (
                   <button
                     className="ct-right"

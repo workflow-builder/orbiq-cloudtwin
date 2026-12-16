@@ -1,5 +1,15 @@
 import React, { useRef, useState } from "react";
-import { Maximize2, Minus, Plus } from "lucide-react";
+import {
+  Maximize2,
+  Minus,
+  Plus,
+  Network,
+  Server,
+  Database,
+  Layers,
+  Cloud,
+  Box,
+} from "lucide-react";
 import { columns, type Resource, type View } from "./model";
 import { picture } from "./reports";
 
@@ -29,8 +39,14 @@ export function Hierarchy({
     [error, warn] = useState(""),
     [page, go] = useState(0);
   const groups = new Map<string, Resource[]>();
-  const key = (r: Resource) => r[group] ?? "Unreported";
-  for (const r of rows) {
+  const layered = group === "type" && rows.every((r) => r.category);
+  const offset = layered ? 294 : 0;
+  const key = (r: Resource) =>
+    layered ? JSON.stringify([r.category, r.type]) : (r[group] ?? "Unreported");
+  const ordered = layered
+    ? [...rows].sort((a, b) => a.category!.localeCompare(b.category!))
+    : rows;
+  for (const r of ordered) {
     const k = key(r);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k)!.push(r);
@@ -67,7 +83,7 @@ export function Hierarchy({
   const current = Math.min(page, count - 1);
   const visible = all.slice(current * 80, current * 80 + 80);
   const height = Math.max(320, visible.length * 74 + 72),
-    width = 876;
+    width = 876 + offset;
   const ink = dark ? "#f0f1ff" : "#1b1c32",
     sub = dark ? "#b2b9ce" : "#62657d",
     paper = dark ? "#1c1d27" : "#ffffff",
@@ -99,7 +115,20 @@ export function Hierarchy({
     active: boolean,
     click: () => void,
     delta: number,
+    category?: string,
   ) {
+    const [Icon, tint] =
+      x === 28
+        ? ([Cloud, accent] as const)
+        : category === "Network"
+          ? ([Network, dark ? "#60c5ff" : "#086eaf"] as const)
+          : category === "Compute"
+            ? ([Server, dark ? "#ffba76" : "#ad5106"] as const)
+            : category === "Data"
+              ? ([Database, mint] as const)
+              : x === 616 + offset
+                ? ([Box, mint] as const)
+                : ([Layers, accent] as const);
     const cut = (s: string, n: number) =>
       s.length > n ? s.slice(0, n - 1) + "…" : s;
     nodes.push(
@@ -127,18 +156,26 @@ export function Hierarchy({
           stroke={active ? accent : line}
           strokeWidth={active ? 2 : 1}
         />
-        <circle cx="16" cy="19" r="4" fill={x === 616 ? mint : accent} />
+        <circle cx="24" cy="28" r="16" fill={tint} opacity=".13" />
+        <Icon
+          x="15"
+          y="19"
+          width="18"
+          height="18"
+          color={tint}
+          strokeWidth={1.8}
+        />
         <text
-          x="28"
+          x="47"
           y="24"
           fontSize="14"
           fontWeight="600"
           fill={active ? accent : ink}
         >
-          {cut(label, delta ? 17 : 22)}
+          {cut(label, delta ? 16 : 21)}
         </text>
-        <text x="14" y="43" fontSize="12" fill={sub}>
-          {cut(info, 31)}
+        <text x="47" y="43" fontSize="12" fill={sub}>
+          {cut(info, 26)}
         </text>
         {!!delta && (
           <text
@@ -165,6 +202,38 @@ export function Hierarchy({
     () => fold(!hide),
     rows.filter((r) => changed.has(r.id)).length,
   );
+  const categoryY = new Map<string, number>();
+  if (!hide && layered) {
+    const bands = new Map<string, number[]>();
+    visible.forEach(({ label }, index) => {
+      const category = groups.get(label)![0].category!;
+      if (!bands.has(category)) bands.set(category, []);
+      bands.get(category)!.push(index);
+    });
+    for (const [category, indices] of bands) {
+      const y = (mid(indices[0]) + mid(indices[indices.length - 1])) / 2;
+      categoryY.set(category, y);
+      const members = rows.filter((r) => r.category === category);
+      const keys = new Set(members.map(key));
+      const closed = [...keys].every((k) => collapsed.has(k));
+      const active = members.some((r) => r.id === selected);
+      link(260, rootY, 322, y, active);
+      node(
+        322,
+        y,
+        category,
+        (closed ? "▸ Expand" : "▾ Collapse") + " · " + members.length,
+        active,
+        () => {
+          const next = new Set(collapsed);
+          keys.forEach((k) => (closed ? next.delete(k) : next.add(k)));
+          set(next);
+        },
+        members.filter((r) => changed.has(r.id)).length,
+        category,
+      );
+    }
+  }
   if (!hide)
     visible.forEach(({ label, r }, i) => {
       const first = visible.findIndex((e) => e.label === label),
@@ -173,11 +242,17 @@ export function Hierarchy({
         y = (mid(first) + mid(end)) / 2;
       if (first === i) {
         const active = members.some((m) => m.id === selected);
-        link(260, rootY, 322, y, active);
-        node(
-          322,
+        link(
+          260 + offset,
+          categoryY.get(members[0].category!) ?? rootY,
+          322 + offset,
           y,
-          label,
+          active,
+        );
+        node(
+          322 + offset,
+          y,
+          members[0][group] ?? "Unreported",
           (collapsed.has(label) ? "▸ Expand" : "▾ Collapse") +
             " · " +
             members.length,
@@ -188,18 +263,20 @@ export function Hierarchy({
             set(next);
           },
           members.filter((m) => changed.has(m.id)).length,
+          members[0].category,
         );
       }
       if (r) {
-        link(554, y, 616, mid(i), r.id === selected);
+        link(554 + offset, y, 616 + offset, mid(i), r.id === selected);
         node(
-          616,
+          616 + offset,
           mid(i),
           r.name,
           r.state + " · " + r.region,
           r.id === selected,
           () => pick(r),
           Number(changed.has(r.id)),
+          r.category,
         );
       }
     });
@@ -241,7 +318,7 @@ export function Hierarchy({
             zoom(
               Math.min(
                 (box.current?.clientWidth ?? width) / width,
-                390 / height,
+                (box.current?.clientHeight || 390) / height,
               ),
             )
           }
@@ -332,6 +409,7 @@ export function Hierarchy({
           <rect width={width} height={height} fill="url(#ctdots)" />
           {[
             "ORBIQ  /  CLOUDTWIN",
+            ...(layered ? ["CATEGORY"] : []),
             columns[group].toUpperCase(),
             "RESOURCES",
           ].map((label, i) => (

@@ -107,12 +107,50 @@ def publish(snapshot, code):
 
 
 def demo_data():
-    for p in TOOLS:
-        for revision in range(2):
-            rows = [dict(id=str(i), name=name, type="Application" if i < 2 else "Storage",
-                         region="Demo West", state="Paused" if i == 0 and revision == 0 else "Ready")
-                    for i, name in enumerate(["Storefront", "Orders", "Archive", "Receipts"][:3+revision])]
-            save(p, "demo", "sample", rows)
+    # Two weekly snapshots per scope. These are inventory groups, not traffic paths.
+    examples = {
+        "azure": ("rg-retail-prod", "eastus2", [
+            ("Network", "Virtual network", "vnet-retail-prod", "Succeeded"),
+            ("Network", "Virtual network", "vnet-shared", "Succeeded"),
+            ("Network", "Load balancer", "lb-retail", "Succeeded"),
+            ("Compute", "Virtual machine", "vm-catalog-01", "Running"),
+            ("Compute", "Virtual machine", "vm-catalog-02", "Running"),
+            ("Compute", "App Service", "app-checkout", "Running"),
+            ("Data", "SQL database", "sqldb-orders", "Online"),
+            ("Data", "Storage account", "stretailarchive", "Succeeded"),
+        ]),
+        "aws": ("fulfillment-prod", "us-west-2", [
+            ("Network", "VPC", "FulfillmentVpc", "CREATE_COMPLETE"),
+            ("Network", "Subnet", "WestSubnetA", "CREATE_COMPLETE"),
+            ("Network", "Subnet", "WestSubnetB", "CREATE_COMPLETE"),
+            ("Compute", "Lambda function", "PackOrder", "Active"),
+            ("Compute", "Lambda function", "PrintLabel", "Active"),
+            ("Compute", "ECS service", "ShippingWorker", "Running"),
+            ("Data", "DynamoDB table", "Shipments", "Active"),
+            ("Data", "S3 bucket", "LabelArchive", "CREATE_COMPLETE"),
+        ]),
+        "gcp": ("orders-prod", "us-central1", [
+            ("Network", "VPC network", "orders-vpc", "Ready"),
+            ("Network", "Subnet", "orders-central", "Ready"),
+            ("Compute", "Cloud Run", "storefront", "Ready"),
+            ("Compute", "Cloud Run", "orders-api", "Ready"),
+            ("Compute", "Compute Engine", "worker-01", "Running"),
+            ("Compute", "Compute Engine", "worker-02", "Running"),
+            ("Data", "Cloud SQL", "orders-postgres", "Running"),
+            ("Data", "Cloud Storage", "receipts-archive", "Ready"),
+        ]),
+    }
+    today = datetime.datetime.now(datetime.timezone.utc)
+    for provider, (scope, region, services) in examples.items():
+        for days in (7, 0):
+            rows = []
+            for category, kind, name, state in services[:-1] if days else services:
+                if days and name in ("vm-catalog-01", "ShippingWorker", "storefront"):
+                    state = "Paused"
+                rows.append(dict(id=f"{scope}/{name}", name=name, type=kind, category=category,
+                                 region=region, state=state, environment="Production"))
+            stamp = today - datetime.timedelta(days=days)
+            save(provider, "demo", scope, rows, captured=stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
 
 
 def console(port=0, browser=True, demo=False):

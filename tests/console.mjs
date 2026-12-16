@@ -54,12 +54,43 @@ try {
   page.setDefaultTimeout(4000);
   await page.goto(url);
   const click = (name) => page.getByRole("button", { name }).first().click();
+  if (process.argv.includes("--screenshots")) {
+    await page.setViewportSize({ width: 1456, height: 1230 });
+    for (const [file, provider, item] of [
+      ["azure", /Microsoft Azure/, "vm-catalog-01"],
+      ["aws", /AWS/, "ShippingWorker"],
+      ["gcp", /Google Cloud/, "storefront"],
+    ]) {
+      await click(provider);
+      if (file !== "azure") await click("Toggle color theme");
+      await click(item);
+      await page.locator(".ct-title h1, .ct-title h2").first().click();
+      const canvas = await page.locator(".ct-canvas").boundingBox();
+      await page.screenshot({
+        path: "docs/" + file + ".png",
+        clip: {
+          x: 0,
+          y: 0,
+          width: 1456,
+          height: Math.floor(canvas.y + canvas.height),
+        },
+      });
+    }
+    await page.setViewportSize({ width: 1120, height: 810 });
+  }
   await click(/Microsoft Azure/);
+  await click(/^Network ·/);
+  assert.equal(
+    await page.getByRole("button", { name: /vnet-retail-prod/ }).count(),
+    0,
+  );
+  await click(/^Network ·/);
+  await page.getByRole("button", { name: /vnet-retail-prod/ }).waitFor();
   await click("Changes");
   await page.getByText("Newly visible").waitFor();
   await page.getByText("Paused").waitFor();
   await click(/Google Cloud/);
-  await click("Storefront");
+  await click("storefront");
   await click("Toggle color theme");
   await page.screenshot({ path: join(env.ORBIQ_CLOUD_HOME, "desktop.png") });
   const exact = (name) =>
@@ -83,12 +114,15 @@ try {
   await exact("Fit");
   await exact("Collapse all");
   assert.equal(
-    await page.getByRole("button", { name: /Storefront/ }).count(),
+    await page.getByRole("button", { name: /storefront/ }).count(),
     0,
   );
   await exact("Expand all");
   await click("Changes only");
-  assert.equal(await page.getByRole("button", { name: /Orders/ }).count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: /orders-api/ }).count(),
+    0,
+  );
   await click("Changes only");
   await exact("Reports");
   await saveFile("Excel workbook", "xlsx");
@@ -96,14 +130,14 @@ try {
   await saveFile("KPI Markdown", "md");
   await page.locator("summary").first().click();
   await page.getByLabel("View name").fill("Demo view");
-  await page.getByLabel("Filter resources").fill("Storefront");
+  await page.getByLabel("Filter resources").fill("storefront");
   await exact("Save view");
   await page.getByText("Saved.", { exact: true }).waitFor();
   await page.reload();
   await click(/Google Cloud/);
   await page.locator("summary").first().click();
   await exact("Demo view");
-  await page.getByText("1 of 4 records").waitFor();
+  await page.getByText("1 of 8 records").waitFor();
   await exact("Reset scope");
   await exact("Snapshots");
   await page.getByPlaceholder("Optional label").first().fill("December review");
