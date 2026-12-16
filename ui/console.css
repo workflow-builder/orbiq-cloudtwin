@@ -1,0 +1,813 @@
+.ct-console,
+.ct-download {
+  --paper: #fff;
+  --bg: #f7f8fc;
+  --ink: #191b2d;
+  --sub: #616579;
+  --rule: #e1e3ed;
+  --vio: #5848df;
+  --wash: #efedff;
+  --mint: #047963;
+  --wire: #a8acc8;
+  color-scheme: light;
+  background: var(--paper);
+  color: var(--ink);
+  font:
+    14px/1.5 "Geist Variable",
+    system-ui,
+    sans-serif;
+  container-type: inline-size;
+  border: 1px solid var(--rule);
+  border-radius: 15px;
+  overflow: hidden;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.ct-console.ct-night,
+.dark .ct-download {
+  --paper: #181920;
+  --bg: #111218;
+  --ink: #eff0fa;
+  --sub: #adb2c8;
+  --rule: #343645;
+  --vio: #aca2ff;
+  --wash: #2c2949;
+  --mint: #65dabe;
+  --wire: #555c77;
+  color-scheme: dark;
+}
+.ct-console *,
+.ct-download * {
+  box-sizing: border-box;
+}
+.ct-console :is(header, footer, nav, .ct-title, .ct-tools, .ct-detail),
+.ct-download .ct-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.ct-console :is(button, select, input),
+.ct-download a {
+  font: inherit;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--paper);
+  padding: 7px 11px;
+  max-width: 100%;
+  cursor: pointer;
+  text-decoration: none;
+}
+.ct-console input {
+  width: min(360px, 100%);
+  cursor: text;
+}
+.ct-console button:hover,
+.ct-download a:hover {
+  border-color: var(--vio);
+}
+.ct-console button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ct-console button[aria-pressed="true"] {
+  border-color: var(--vio);
+  color: var(--vio);
+  background: var(--wash);
+  font-weight: 600;
+}
+.ct-console .ct-primary,
+.ct-download .ct-primary {
+  background: #5846df;
+  color: white;
+  border-color: #5846df;
+}
+.ct-console svg,
+.ct-download svg {
+  height: 17px;
+  width: 17px;
+  flex-shrink: 0;
+  color: inherit;
+}
+.ct-console header {
+  font-size: 13px;
+  color: var(--sub);
+}
+.ct-console header strong {
+  letter-spacing: 0.1em;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.ct-console header strong:before {
+  content: "";
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #897bff 21%, transparent 24%),
+    radial-gradient(
+      ellipse 43% 17%,
+      transparent 78%,
+      #8172fa 82% 97%,
+      transparent 100%
+    ),
+    #101628;
+  transform: rotate(-30deg);
+}
+.ct-console header .ct-right {
+  color: var(--mint);
+}
+.ct-console .ct-right,
+.ct-download .ct-right {
+  margin-left: auto;
+}
+.ct-console .ct-title {
+  padding-top: 20px;
+  border: none;
+}
+.ct-console h2 {
+  font-size: 26px;
+  letter-spacing: -0.045em;
+  font-weight: 600;
+  line-height: 1.2;
+  margin: 0;
+}
+.ct-console h3,
+.ct-download h3 {
+  font-size: 18px;
+  margin: 0;
+  font-weight: 600;
+}
+.ct-console nav {
+  padding: 0 20px;
+  gap: 20px;
+}
+.ct-console nav button,
+.ct-console nav button[aria-pressed="true"] {
+  border: 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  padding: 10px 0;
+  background: none;
+}
+.ct-console nav button[aria-pressed="true"] {
+  border-color: var(--vio);
+}
+.ct-console .ct-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 430px;
+}
+.ct-console aside {
+  background: var(--bg);
+  padding: 18px 12px;
+  border-right: 1px solid var(--rule);
+  max-height: 660px;
+  overflow: auto;
+}
+.ct-console small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--sub);
+}
+.ct-console aside > small,
+.ct-console .ct-detail div small {
+  font:
+    11px/1.6 "Geist Mono Variable",
+    monospace;
+  letter-spacing: 0.07em;
+  margin-bottom: 6px;
+}
+.ct-console aside button {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  width: 100%;
+  margin: 9px 0;
+  gap: 9px;
+  text-align: left;
+  min-height: 55px;
+  overflow-wrap: anywhere;
+  padding: 10px;
+  font-size: 13px;
+}
+.ct-console aside span {
+  min-width: 0;
+}
+.ct-console aside button[aria-pressed="false"] {
+  background: none;
+  border-color: transparent;
+}
+.ct-console .ct-tools {
+  padding: 10px 18px;
+  font-size: 13px;
+}
+.ct-console .ct-detail {
+  border-top: 1px solid var(--rule);
+  gap: 18px;
+}
+.ct-console .ct-detail > small {
+  width: 100%;
+  font-family: monospace;
+}
+.ct-console .ct-note,
+.ct-console footer {
+  font-size: 12px;
+  color: var(--sub);
+  padding: 12px 20px;
+  margin: 0;
+}
+.ct-console footer {
+  border-top: 1px solid var(--rule);
+  border-bottom: none;
+}
+.ct-console .ct-table {
+  overflow: auto;
+  max-height: 500px;
+}
+.ct-console table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ct-console :is(th, td) {
+  text-align: left;
+  padding: 11px;
+  border-bottom: 1px solid var(--rule);
+  max-width: 260px;
+}
+.ct-console .ct-panel {
+  padding: 22px;
+}
+.ct-console .ct-panel input {
+  display: block;
+  margin: 16px 0;
+}
+.ct-console .ct-panel a {
+  color: var(--vio);
+}
+.ct-console pre,
+.ct-download pre {
+  background: var(--bg);
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 290px;
+  padding: 15px;
+  font: 13px/1.7 monospace;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.ct-download {
+  margin: 16px 0;
+}
+.ct-download details {
+  padding: 16px 20px;
+}
+.ct-download summary {
+  cursor: pointer;
+  color: var(--vio);
+}
+@container (max-width:850px) {
+  .ct-console .ct-layout {
+    display: block;
+  }
+  .ct-console aside {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px;
+    max-height: 175px;
+  }
+  .ct-console aside > small {
+    display: none;
+  }
+  .ct-console aside button {
+    width: auto;
+    margin: 0;
+    flex: 1 1 160px;
+  }
+}
+@container (max-width:600px) {
+  .ct-console nav {
+    gap: 12px;
+    font-size: 13px;
+  }
+  .ct-console .ct-right,
+  .ct-download .ct-right {
+    margin: 0;
+  }
+  .ct-console nav svg {
+    display: none;
+  }
+  .ct-console :is(input, select) {
+    font-size: 16px;
+  }
+}
+
+.ct-console .ct-body,
+.ct-console .ct-tools > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.ct-console .ct-canvas {
+  height: clamp(325px, 47vh, 630px);
+  overflow: auto;
+  resize: vertical;
+  background: var(--bg);
+  border-bottom: 1px solid var(--rule);
+  cursor: grab;
+}
+.ct-console .ct-canvas:active {
+  cursor: grabbing;
+}
+.ct-console .ct-canvas svg.ct-drawing {
+  width: revert;
+  height: revert;
+  display: block;
+  max-width: none;
+  margin: auto;
+  user-select: none;
+}
+.ct-console .ct-canvas g {
+  cursor: pointer;
+}
+.ct-console .ct-canvas g:hover rect,
+.ct-console .ct-canvas g:focus-visible rect {
+  stroke: var(--vio);
+  stroke-width: 2;
+}
+.ct-console .ct-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.ct-console .ct-settings {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+.ct-console .ct-settings summary {
+  cursor: pointer;
+  color: var(--vio);
+  font-weight: 500;
+  font-size: 13px;
+}
+.ct-console .ct-settings summary svg {
+  display: inline;
+  vertical-align: middle;
+}
+.ct-console .ct-facets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 10px;
+}
+.ct-console fieldset {
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  padding: 8px 10px;
+  max-height: 170px;
+  overflow: auto;
+  min-width: 0;
+}
+.ct-console legend {
+  color: var(--sub);
+  font-size: 12px;
+}
+.ct-console fieldset label {
+  display: block;
+  cursor: pointer;
+  font-size: 13px;
+}
+.ct-console input[type="checkbox"] {
+  display: inline;
+  width: auto;
+  accent-color: var(--vio);
+  vertical-align: middle;
+  margin: 5px;
+}
+.ct-console input[type="number"] {
+  width: 90px;
+}
+.ct-console .ct-tools input {
+  width: min(270px, 100%);
+}
+.ct-console .ct-tools select {
+  display: block;
+  margin-top: 3px;
+}
+.ct-console .ct-tools label {
+  font-size: 12px;
+  color: var(--sub);
+}
+.ct-console .ct-tools label select {
+  color: var(--ink);
+}
+.ct-console .ct-table thead {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+}
+.ct-console .ct-table th input {
+  font-size: 12px;
+  width: 100%;
+  min-width: 96px;
+}
+.ct-console .ct-table th button {
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  font-weight: 600;
+}
+.ct-console .ct-highlight {
+  background: var(--wash);
+}
+.ct-console .ct-table td {
+  font-size: 13px;
+  min-width: 110px;
+}
+.ct-console .ct-table td button {
+  font-size: inherit;
+  color: var(--vio);
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 2px;
+}
+.ct-console .ct-detail {
+  background: var(--bg);
+}
+.ct-console .ct-detail div {
+  min-width: 100px;
+  max-width: 100%;
+}
+.ct-console .ct-detail b {
+  font-size: 13px;
+  font-weight: 500;
+}
+.ct-console .ct-panel p {
+  margin: 12px 0;
+}
+.ct-console .ct-panel {
+  overflow: auto;
+}
+.ct-console .ct-tools button,
+.ct-console nav button {
+  white-space: normal;
+}
+@container (max-width:600px) {
+  .ct-console .ct-tools {
+    padding: 10px;
+  }
+  .ct-console .ct-panel {
+    padding: 12px;
+  }
+  .ct-console .ct-panel :is(td, th) {
+    padding: 7px;
+    font-size: 12px;
+  }
+  .ct-console .ct-title {
+    padding: 12px;
+  }
+  .ct-console .ct-tools input {
+    width: 100%;
+  }
+}
+.ct-console .ct-tree {
+  max-height: 290px;
+  overflow: auto;
+  border-top: 1px solid var(--rule);
+  padding: 10px 0;
+}
+.ct-console .ct-tree ul {
+  list-style: none;
+  padding-left: 16px;
+  margin: 0 0 0 7px;
+  border-left: 1px solid var(--wire);
+}
+.ct-console .ct-tree label {
+  color: var(--ink);
+  cursor: pointer;
+}
+.ct-console .ct-tree p {
+  font-size: 12px;
+  color: var(--sub);
+}
+.ct-console .ct-tree li {
+  margin: 4px 0;
+}
+.ct-console .ct-tools {
+  padding: 8px 15px;
+  gap: 8px;
+}
+.ct-console .ct-tools button {
+  padding: 5px 9px;
+}
+.ct-console .ct-title {
+  padding: 12px 20px 6px;
+}
+.ct-console header {
+  padding: 9px 20px;
+}
+.ct-console .ct-settings {
+  padding: 7px 15px;
+}
+.ct-download .ct-launch {
+  padding: 14px 20px;
+}
+.ct-download .ct-launch pre {
+  margin: 9px 0;
+}
+.ct-local {
+  margin: 0;
+  background: #f6f7fb;
+}
+.ct-local .ct-console {
+  border-radius: 0;
+  min-height: 100vh;
+  border: 0;
+}
+.ct-local .ct-console > header {
+  padding: 15px 26px;
+  min-height: 58px;
+}
+.ct-local .ct-console > .ct-title {
+  padding: 16px 24px 8px;
+}
+.ct-local .ct-console > .ct-layout {
+  min-height: calc(100vh - 222px);
+}
+.ct-console .ct-launcher {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  min-height: calc(100vh - 104px);
+}
+.ct-console .ct-launcher aside {
+  max-height: none;
+  padding: 32px 16px;
+}
+.ct-console .ct-launcher aside > small {
+  margin: 0 12px 18px;
+}
+.ct-console .ct-choices button {
+  min-height: 74px;
+  padding: 12px;
+  gap: 14px;
+  font-size: 14px;
+}
+.ct-console .ct-choices button:hover {
+  background: var(--paper);
+  border-color: var(--rule);
+}
+.ct-console svg.ct-cloudmark {
+  width: 28px;
+  height: 28px;
+}
+.ct-console .ct-launcher aside > button {
+  min-height: auto;
+  justify-content: center;
+  font-weight: 500;
+  margin-top: 20px;
+}
+.ct-console .ct-launcher .ct-panel {
+  width: min(100%, 860px);
+  padding: clamp(24px, 4vw, 64px);
+  margin: 0 auto;
+  overflow: visible;
+}
+.ct-console .ct-launcher .ct-panel > small {
+  font: 11px monospace;
+  letter-spacing: 0.13em;
+  color: var(--vio);
+  margin-bottom: 10px;
+}
+.ct-launcher .ct-panel h2 {
+  font-size: 30px;
+}
+.ct-launcher .ct-panel p {
+  color: var(--sub);
+  line-height: 1.6;
+}
+.ct-launcher form {
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  padding: 24px;
+  border-radius: 14px;
+  margin: 28px 0;
+}
+.ct-launcher form h3,
+.ct-check span,
+.ct-result h3 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.ct-launcher form label {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 0;
+}
+.ct-console .ct-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  gap: 15px;
+  margin: 20px 0;
+}
+.ct-console .ct-launcher form :is(input:not([type="hidden"]), select) {
+  height: 42px;
+  width: 100%;
+  margin: 5px 0 0;
+}
+.ct-console input[type="hidden"] {
+  display: none;
+}
+.ct-launcher .ct-permission {
+  font-size: 13px;
+}
+.ct-launcher .ct-permission svg,
+.ct-check svg,
+.ct-result h3 svg {
+  color: var(--mint);
+  vertical-align: middle;
+}
+.ct-launcher form button {
+  margin: 8px 8px 0 0;
+  font-weight: 500;
+  min-height: 42px;
+}
+.ct-launcher .ct-recent button {
+  display: flex;
+  margin: 8px 0;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  justify-content: start;
+  gap: 14px;
+}
+.ct-launcher .ct-recent button:hover {
+  background: var(--wash);
+}
+.ct-launcher .ct-recent b {
+  margin-left: auto;
+  font-size: 12px;
+}
+.ct-console .ct-overview {
+  padding: clamp(16px, 3vw, 44px);
+  max-width: 1040px;
+  margin: 0 auto;
+}
+.ct-overhead,
+.ct-check {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ct-console .ct-overhead h2 {
+  margin: 5px 0;
+}
+.ct-stats,
+.ct-result {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  margin-top: 24px;
+}
+.ct-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--bg);
+}
+.ct-stats > div {
+  padding: 18px;
+}
+.ct-stats > div + div {
+  border-left: 1px solid var(--rule);
+}
+.ct-stats b {
+  font-size: 26px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ct-result {
+  padding: 22px;
+}
+.ct-result p {
+  color: var(--sub);
+  margin: 12px 0;
+}
+.ct-check {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.ct-check strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.ct-result .ct-row {
+  margin: 20px 0 0;
+}
+.ct-console .ct-warning,
+.ct-console .ct-launcher [role="alert"] {
+  color: var(--ink);
+  background: var(--wash);
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+@container (max-width:850px) {
+  .ct-console .ct-launcher {
+    display: block;
+  }
+  .ct-console .ct-launcher aside {
+    padding: 12px;
+    display: block;
+  }
+  .ct-console .ct-choices {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .ct-console .ct-choices button {
+    flex-direction: column;
+    text-align: center;
+    width: 100%;
+    gap: 6px;
+    padding: 6px;
+    font-size: 12px;
+  }
+  .ct-console .ct-launcher aside > button {
+    margin: 4px auto;
+    width: auto;
+  }
+  .ct-launcher form {
+    padding: 16px;
+    margin: 16px 0;
+  }
+  .ct-console .ct-stats > div {
+    padding: 12px;
+  }
+  .ct-console .ct-cloudmark {
+    flex-shrink: 0;
+  }
+}
+.ct-download .ct-command,
+.ct-download .ct-modes,
+.ct-download .ct-iconset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ct-download .ct-modes strong {
+  margin-right: auto;
+}
+.ct-download .ct-iconset svg {
+  height: 25px;
+  width: 25px;
+}
+.ct-download .ct-command {
+  background: var(--bg);
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+.ct-download .ct-command code {
+  user-select: all;
+  font-family: "Geist Mono Variable", monospace;
+  font-size: 13px;
+}
+.ct-download button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 7px;
+  padding: 6px 10px;
+  border: 1px solid var(--rule);
+  color: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ct-download button[aria-pressed="true"] {
+  background: var(--wash);
+  border-color: var(--vio);
+  color: var(--vio);
+}
+.ct-download .ct-command button {
+  margin-left: auto;
+}
+.ct-download small {
+  color: var(--sub);
+  font-size: 13px;
+}

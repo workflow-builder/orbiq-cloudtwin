@@ -1,0 +1,150 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { once } from "node:events";
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const live = process.argv.includes("--local-status");
+const folder = mkdtempSync(join(tmpdir(), "ct-start-"));
+const env = { ...process.env, ORBIQ_CLOUD_HOME: folder };
+if (!live) {
+  env.PATH = folder;
+  writeFileSync(
+    join(folder, "az"),
+    '#!/bin/sh\necho "Please run az login" >&2\nexit 1\n',
+    { mode: 0o700 },
+  );
+  writeFileSync(
+    join(folder, "gcloud"),
+    `#!/bin/sh
+case "$1" in
+ auth) echo '[{"status":"ACTIVE"}]' ;;
+ config) echo '{"core":{"project":"example-project"}}' ;;
+ compute) echo yes > "$ORBIQ_CLOUD_HOME/read"; echo '[]' ;;
+ run) echo '[{"metadata":{"name":"Orders API","uid":"123","labels":{"cloud.googleapis.com/location":"west"}},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]' ;;
+ sql) echo "Permission denied" >&2; exit 1 ;;
+ storage) echo '[{"name":"Example bucket","location":"US"}]' ;;
+ *) exit 1 ;;
+esac
+`,
+    { mode: 0o700 },
+  );
+}
+const python =
+  process.env.PYTHON ||
+  (await import("node:child_process"))
+    .execFileSync("which", ["python3"], { encoding: "utf8" })
+    .trim();
+const srv = spawn(
+  python,
+  ["dist/orbiq-cloudtwin.pyz", "--no-browser"],
+  { env, stdio: ["ignore", "pipe", "inherit"] },
+);
+let browser;
+try {
+  let url;
+  for await (const line of createInterface({ input: srv.stdout })) {
+    if (line.includes("/#")) {
+      url = line.split(" ").at(-1);
+      break;
+    }
+  }
+  assert(url);
+  browser = await chromium.launch({
+    channel: process.env.CT_BROWSER || "chrome",
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1000, height: 800 },
+  });
+  page.setDefaultTimeout(7000);
+  await page.goto(url);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByText("Choose a cloud").waitFor();
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.getByText("Choose a cloud").waitFor();
+  const project = page.getByLabel("Project", { exact: true });
+  if (live) {
+    console.log(
+      "Local CLI states",
+      await page.locator(".ct-choices small").allTextContents(),
+    );
+    console.log(
+      "Prefilled project",
+      (await project.count()) === 1 && !!(await project.inputValue()),
+    );
+  } else {
+    assert.equal(await project.inputValue(), "example-project");
+    assert.equal(
+      await page.getByLabel("Inventory", { exact: true }).inputValue(),
+      "project",
+    );
+    await page.getByLabel("Inventory", { exact: true }).selectOption("vm");
+    assert.equal(
+      await page.getByLabel("Zone", { exact: true }).inputValue(),
+      "all-zones",
+    );
+    await page.getByLabel("Inventory", { exact: true }).selectOption("project");
+    await page.screenshot({ path: join(folder, "start.png") });
+    await page.getByRole("button", { name: /Microsoft Azure/ }).click();
+    await page
+      .getByRole("button", { name: "Sign in with Microsoft Azure" })
+      .waitFor();
+    await page.getByRole("button", { name: /Google Cloud/ }).click();
+    await page.getByRole("button", { name: "Check again" }).click();
+    await page.getByRole("button", { name: "Check again" }).waitFor();
+    const denied = await fetch(new URL("/read", url), {
+      method: "POST",
+      headers: {
+        Origin: new URL(url).origin,
+        "X-CloudTwin": new URL(url).hash.slice(1),
+      },
+      body: JSON.stringify({
+        provider: "gcp",
+        account: "example-project",
+        scope: "all-zones",
+      }),
+    });
+    assert.equal(denied.status, 403);
+    assert(!existsSync(join(folder, "read")));
+    await page.getByRole("button", { name: "Allow read-only access" }).click();
+    await page.getByText("Partial inventory").waitFor();
+    await page.getByText("Permission denied").waitFor();
+    await page
+      .locator(".ct-check")
+      .filter({ hasText: "Compute instance" })
+      .getByText("0 records")
+      .waitFor();
+    await page.screenshot({ path: join(folder, "review.png"), fullPage: true });
+    await page.getByRole("button", { name: "Explore map" }).click();
+    await page.getByRole("button", { name: /Orders API/ }).waitFor();
+    assert(existsSync(join(folder, "read")));
+    await page.getByRole("button", { name: "Read cloud metadata" }).click();
+    await page.getByRole("button", { name: /View saved snapshots/ }).click();
+    await page.getByText("Partial inventory").waitFor();
+    await page.getByText("Permission denied").waitFor();
+    await page
+      .locator(".ct-check")
+      .filter({ hasText: "Compute instance" })
+      .getByText("0 records")
+      .waitFor();
+    await page.screenshot({ path: join(folder, "review.png"), fullPage: true });
+    await page.getByRole("button", { name: "Explore map" }).click();
+    await page.getByRole("button", { name: /Orders API/ }).waitFor();
+  }
+  const exit = once(srv, "exit");
+  srv.kill("SIGINT");
+  await exit;
+  await page.getByText("Local console disconnected").waitFor();
+  console.log("Startup and shutdown passed", folder);
+} finally {
+  await browser?.close();
+  if (srv.exitCode === null) srv.kill();
+}

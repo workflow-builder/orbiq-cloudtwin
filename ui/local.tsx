@@ -1,0 +1,381 @@
+import { CloudMark } from "./CloudMark";
+import React, { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Cloud, RefreshCw, ArrowRight, ShieldCheck } from "lucide-react";
+import { CloudTwin } from "./Console";
+import { labels, type Snapshot, type Library } from "./model";
+const token = location.hash.slice(1) || sessionStorage.getItem("ct") || "";
+sessionStorage.setItem("ct", token);
+history.replaceState(null, "", "/");
+const root = createRoot(document.getElementById("root")!);
+async function request<T>(path: string, body?: unknown): Promise<T> {
+  const r = await fetch(path, {
+    headers: { "X-CloudTwin": token, "Content-Type": "application/json" },
+    method: body ? "POST" : "GET",
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const problem = await r.json().catch(() => null);
+    throw Error(problem?.error || "Request failed");
+  }
+  return r.json();
+}
+type Provider = keyof typeof labels;
+const states = {
+  missing: "CLI not installed",
+  active: "Local sign-in found",
+  signin: "Sign in required",
+  profile: "Profile available",
+  unknown: "Sign-in unverified",
+};
+type Session = {
+  state: keyof typeof states;
+  account?: string;
+  scope?: string;
+  profiles?: string[];
+};
+type Providers = Record<Provider, Session>;
+type Data = {
+  history: Snapshot[];
+  library: Library;
+  demo: boolean;
+  lab: string;
+  providers: Providers;
+};
+const providers: Provider[] = ["azure", "gcp", "aws"];
+const tools = { azure: "az", gcp: "gcloud", aws: "aws" };
+const fields = {
+  azure: ["Subscription ID", "Resource group"],
+  gcp: ["Project", "Zone"],
+  aws: ["Region", "CloudFormation stack"],
+};
+const coverage = {
+  azure: "Resources in this group",
+  gcp: "Compute Engine, Cloud Run, Cloud SQL and Cloud Storage",
+  aws: "Resources in this stack",
+};
+function Start({
+  data,
+  open,
+  update,
+}: {
+  data: Data;
+  open: (id: string) => void;
+  update: (providers: Providers) => void;
+}) {
+  const [selected, select] = useState<Provider>(
+    () =>
+      providers.find((k) => data.providers[k].state === "active") ??
+      providers.find((k) => data.providers[k].state !== "missing") ??
+      "azure",
+  );
+  const [vmOnly, limitVM] = useState(false);
+  const [working, setWorking] = useState(""),
+    [error, setError] = useState("");
+  const session = data.providers[selected];
+  async function action(
+    kind: "read" | "signin" | "session",
+    form?: HTMLFormElement,
+  ) {
+    setWorking(kind);
+    setError("");
+    const params = {
+      ...Object.fromEntries(form ? new FormData(form) : []),
+      provider: selected,
+      consent: kind !== "session",
+    };
+    try {
+      if (kind === "read") {
+        const result = await request<{ id: string }>("/read", params);
+        open(result.id);
+      } else update(await request<Providers>("/" + kind, params));
+    } catch (problem) {
+      setError(
+        problem instanceof Error &&
+          problem.message !== "Request failed" &&
+          problem.message !== "Failed to fetch"
+          ? problem.message
+          : kind === "read"
+            ? "Could not read this scope. Check sign-in, scope and read permissions. Nothing was uploaded."
+            : "Could not check the session. Check the terminal and try again.",
+      );
+    } finally {
+      setWorking("");
+    }
+  }
+  const canSignIn = session.state !== "missing";
+  return (
+    <section
+      className={
+        "ct-console ct-start" +
+        (matchMedia("(prefers-color-scheme: dark)").matches ? " ct-night" : "")
+      }
+    >
+      <header>
+        <strong>ORBIQ</strong> / CloudTwin{" "}
+        <span className="ct-right">● Local · {location.host}</span>
+      </header>
+      <div className="ct-launcher">
+        <aside>
+          <small>CLOUD CONNECTIONS</small>
+          <div className="ct-choices">
+            {providers.map((p) => (
+              <button
+                key={p}
+                disabled={!!working}
+                aria-pressed={p === selected}
+                onClick={() => {
+                  select(p);
+                  setError("");
+                  limitVM(false);
+                }}
+              >
+                <CloudMark provider={p} />
+                <span>
+                  {labels[p]}
+                  <small>{states[data.providers[p].state]}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            disabled={!!working}
+            onClick={() => action("session")}
+          >
+            <RefreshCw />
+            {working === "session" ? "Checking…" : "Check again"}
+          </button>
+        </aside>
+        <div className="ct-panel">
+          <small>LOCAL WORKSPACE</small>
+          <h2>Choose a cloud</h2>
+          <p>
+            Select a connected account to read inventory. Nothing is published
+            automatically.
+          </p>
+          <form
+            key={selected + JSON.stringify(session)}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void action("read", e.currentTarget);
+            }}
+          >
+            <h3>
+              <CloudMark provider={selected} />
+              {labels[selected]}
+            </h3>
+            {selected === "aws" && canSignIn && (
+              <label>
+                AWS profile
+                <input
+                  name="profile"
+                  required
+                  defaultValue={session.profiles?.[0] ?? "default"}
+                  list="profiles"
+                />
+                <datalist id="profiles">
+                  {session.profiles?.map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </datalist>
+              </label>
+            )}
+            {!canSignIn ? (
+              <p>
+                Install the {labels[selected]} CLI ({tools[selected]}), then
+                restart CloudTwin from the terminal.
+              </p>
+            ) : (
+              <>
+                {session.state !== "signin" && (
+                  <>
+                    <div className="ct-fields">
+                      <label>
+                        {fields[selected][0]}
+                        <input
+                          required
+                          name="account"
+                          defaultValue={session.account}
+                          maxLength={128}
+                          placeholder={fields[selected][0]}
+                        />
+                      </label>
+                      {selected === "gcp" && (
+                        <label>
+                          Inventory
+                          <select
+                            aria-label="Inventory"
+                            value={vmOnly ? "vm" : "project"}
+                            onChange={(e) => limitVM(e.target.value === "vm")}
+                          >
+                            <option value="project">
+                              Project · 4 services
+                            </option>
+                            <option value="vm">Compute Engine only</option>
+                          </select>
+                        </label>
+                      )}
+                      {selected === "gcp" && !vmOnly ? (
+                        <input
+                          type="hidden"
+                          name="scope"
+                          value="project-wide"
+                        />
+                      ) : (
+                        <label>
+                          {fields[selected][1]}
+                          <input
+                            required
+                            name="scope"
+                            defaultValue={
+                              session.scope ||
+                              (selected === "gcp" ? "all-zones" : "")
+                            }
+                            placeholder={fields[selected][1]}
+                            maxLength={128}
+                          />
+                        </label>
+                      )}
+                    </div>
+                    <p className="ct-permission">
+                      <ShieldCheck />{" "}
+                      {selected === "gcp" && vmOnly
+                        ? "Compute Engine VMs only"
+                        : coverage[selected]}{" "}
+                      · names, IDs, locations, resource types and status.
+                    </p>
+                    <button className="ct-primary" disabled={!!working}>
+                      {working === "read"
+                        ? "Reading metadata…"
+                        : "Allow read-only access"}{" "}
+                      <ArrowRight />
+                    </button>
+                  </>
+                )}
+                {(session.state !== "active" ||
+                  !!error ||
+                  working === "signin") && (
+                  <button
+                    type="button"
+                    disabled={!!working}
+                    onClick={(e) => action("signin", e.currentTarget.form!)}
+                  >
+                    {working === "signin"
+                      ? "Finish sign-in in the terminal or provider window…"
+                      : "Sign in with " + labels[selected]}
+                  </button>
+                )}
+              </>
+            )}
+            {error && <p role="alert">{error}</p>}
+          </form>
+          {data.history.length > 0 && (
+            <div className="ct-recent">
+              <h3>Recent snapshots</h3>
+              {data.history.slice(0, 3).map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => open(s.id)}
+                  disabled={!!working}
+                >
+                  <CloudMark provider={s.provider} />
+                  <span>
+                    {s.account} · {s.scope}
+                    <small>
+                      {new Date(s.capturedAt).toLocaleString()}{" "}
+                      {s.account === "demo" ? "· Fictional" : ""}
+                    </small>
+                  </span>
+                  <b>{s.resources.length} records</b>
+                  <ArrowRight />
+                </button>
+              ))}
+              <button
+                disabled={!!working}
+                onClick={() => open(data.history[0].id)}
+              >
+                View saved snapshots ({data.history.length})
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+      <footer>
+        Keep this terminal running while you explore. Press Ctrl+C to stop
+        localhost.
+      </footer>
+    </section>
+  );
+}
+function Local() {
+  const [data, setData] = useState<Data>(),
+    [id, setId] = useState(""),
+    [offline, stop] = useState(false);
+  async function refresh() {
+    try {
+      const data = await request<Data>("/history");
+      if (!data.demo)
+        data.history = data.history.filter(
+          (s) => !(s.scope === "sample" && s.account === "demo"),
+        );
+      setData(data);
+    } catch {
+      stop(true);
+    }
+  }
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => {
+      request("/alive").catch(() => stop(true));
+    }, 4000);
+    return () => clearInterval(timer);
+  }, []);
+  if (offline)
+    return (
+      <section className="ct-console ct-start">
+        <div className="ct-panel">
+          <h2>Local console disconnected</h2>
+          <p>
+            Start CloudTwin again from your downloads folder and use the new
+            private link.
+          </p>
+          <pre>python3 orbiq-cloudtwin.pyz</pre>
+          {data?.lab && (
+            <a href={data.lab}>View published snapshots in ORBIQ</a>
+          )}
+        </div>
+      </section>
+    );
+  if (!data) return <p>Opening ORBIQ CloudTwin…</p>;
+  if (!data.demo && !id)
+    return (
+      <Start
+        data={data}
+        update={(providers) => setData({ ...data, providers })}
+        open={async (next) => {
+          await refresh();
+          setId(next);
+        }}
+      />
+    );
+  return (
+    <CloudTwin
+      history={data.history}
+      initialId={id}
+      connect={data.demo ? undefined : () => setId("")}
+      demo={data.demo}
+      library={data.library}
+      edit={async (edit) => {
+        await request("/edit", edit);
+        await refresh();
+      }}
+      lab={data.lab}
+      refresh={refresh}
+      publish={async (id, code) => {
+        await request("/publish", { id, code });
+      }}
+    />
+  );
+}
+root.render(<Local />);
