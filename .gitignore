@@ -6,8 +6,12 @@ __pycache__/
 .env*
 .DS_Store
 .orbiq-cloudtwin/
-snapshots/
-exports/
+/snapshots/*
+!/snapshots/.gitkeep
+/exports/*
+!/exports/.gitkeep
+/web/app.js
+/web/app.css
 *.sqlite*
 *.db*
 *.xlsx

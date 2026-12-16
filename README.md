@@ -4,7 +4,7 @@ Navigate your Azure, AWS and Google Cloud infrastructure visually. Expand a grou
 
 ## Explore the demo
 
-The diagrams group fictional resources by category and service type. Lines show how resources are grouped. They do not indicate network connections.
+The demo uses fictional data. Lines show which resources belong to each group.
 
 **Azure · Retail platform**
 
@@ -31,9 +31,11 @@ Requires Python 3.10+ and Node.js 20+.
 ```sh
 npm ci
 npm run build
-python3 dist/orbiq-cloudtwin.pyz demo
+python3 cloudtwin.py demo
 ```
 
 For your own inventory, sign in with `az`, `aws` or `gcloud` and omit `demo`. Keep the terminal open. Press Ctrl+C to stop.
 
 Snapshots stay on your computer unless you publish them to ORBIQ.
+
+Developed by **ORBIQ Lab**.

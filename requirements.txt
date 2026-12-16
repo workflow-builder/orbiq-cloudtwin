@@ -1,0 +1,2 @@
+# Optional dependency for the Excel CLI command.
+openpyxl>=3.1,<4

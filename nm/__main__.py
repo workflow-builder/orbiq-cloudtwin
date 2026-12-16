@@ -106,40 +106,17 @@ def publish(snapshot, code):
             raise ValueError("Unexpected upload receipt.")
 
 
+def asset(name):
+    if __package__ == "nm":
+        folder = "config" if name == "demo.json" else "web"
+        return Path(__file__).resolve().parents[1] / folder / name
+    package = f"{__package__}.assets" if __package__ else "assets"
+    return importlib.resources.files(package) / name
+
+
 def demo_data():
     # Two weekly snapshots per scope. These are inventory groups, not traffic paths.
-    examples = {
-        "azure": ("rg-retail-prod", "eastus2", [
-            ("Network", "Virtual network", "vnet-retail-prod", "Succeeded"),
-            ("Network", "Virtual network", "vnet-shared", "Succeeded"),
-            ("Network", "Load balancer", "lb-retail", "Succeeded"),
-            ("Compute", "Virtual machine", "vm-catalog-01", "Running"),
-            ("Compute", "Virtual machine", "vm-catalog-02", "Running"),
-            ("Compute", "App Service", "app-checkout", "Running"),
-            ("Data", "SQL database", "sqldb-orders", "Online"),
-            ("Data", "Storage account", "stretailarchive", "Succeeded"),
-        ]),
-        "aws": ("fulfillment-prod", "us-west-2", [
-            ("Network", "VPC", "FulfillmentVpc", "CREATE_COMPLETE"),
-            ("Network", "Subnet", "WestSubnetA", "CREATE_COMPLETE"),
-            ("Network", "Subnet", "WestSubnetB", "CREATE_COMPLETE"),
-            ("Compute", "Lambda function", "PackOrder", "Active"),
-            ("Compute", "Lambda function", "PrintLabel", "Active"),
-            ("Compute", "ECS service", "ShippingWorker", "Running"),
-            ("Data", "DynamoDB table", "Shipments", "Active"),
-            ("Data", "S3 bucket", "LabelArchive", "CREATE_COMPLETE"),
-        ]),
-        "gcp": ("orders-prod", "us-central1", [
-            ("Network", "VPC network", "orders-vpc", "Ready"),
-            ("Network", "Subnet", "orders-central", "Ready"),
-            ("Compute", "Cloud Run", "storefront", "Ready"),
-            ("Compute", "Cloud Run", "orders-api", "Ready"),
-            ("Compute", "Compute Engine", "worker-01", "Running"),
-            ("Compute", "Compute Engine", "worker-02", "Running"),
-            ("Data", "Cloud SQL", "orders-postgres", "Running"),
-            ("Data", "Cloud Storage", "receipts-archive", "Ready"),
-        ]),
-    }
+    examples = json.loads(asset("demo.json").read_text(encoding="utf-8"))
     today = datetime.datetime.now(datetime.timezone.utc)
     for provider, (scope, region, services) in examples.items():
         for days in (7, 0):
@@ -158,7 +135,8 @@ def console(port=0, browser=True, demo=False):
     detected = {} if demo else sessions()
 
     token = secrets.token_urlsafe(32)
-    assets = importlib.resources.files(f"{__package__}.assets" if __package__ else "assets")
+    if not all(asset(name).is_file() for name in ("app.js", "app.css", "index.html")):
+        raise ValueError("Build the console first with npm ci && npm run build.")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -186,7 +164,7 @@ def console(port=0, browser=True, demo=False):
                      "/app.js": ("app.js", "text/javascript"), "/app.css": ("app.css", "text/css")}
             if self.path in files:
                 name, mime = files[self.path]
-                return self.send((assets / name).read_bytes(), mime)
+                return self.send(asset(name).read_bytes(), mime)
             if not self.authorized():
                 return self.send_error(403)
             if self.path == "/alive":

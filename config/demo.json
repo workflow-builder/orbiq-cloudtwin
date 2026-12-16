@@ -1,0 +1,164 @@
+{
+  "azure": [
+    "rg-retail-prod",
+    "eastus2",
+    [
+      [
+        "Network",
+        "Virtual network",
+        "vnet-retail-prod",
+        "Succeeded"
+      ],
+      [
+        "Network",
+        "Virtual network",
+        "vnet-shared",
+        "Succeeded"
+      ],
+      [
+        "Network",
+        "Load balancer",
+        "lb-retail",
+        "Succeeded"
+      ],
+      [
+        "Compute",
+        "Virtual machine",
+        "vm-catalog-01",
+        "Running"
+      ],
+      [
+        "Compute",
+        "Virtual machine",
+        "vm-catalog-02",
+        "Running"
+      ],
+      [
+        "Compute",
+        "App Service",
+        "app-checkout",
+        "Running"
+      ],
+      [
+        "Data",
+        "SQL database",
+        "sqldb-orders",
+        "Online"
+      ],
+      [
+        "Data",
+        "Storage account",
+        "stretailarchive",
+        "Succeeded"
+      ]
+    ]
+  ],
+  "aws": [
+    "fulfillment-prod",
+    "us-west-2",
+    [
+      [
+        "Network",
+        "VPC",
+        "FulfillmentVpc",
+        "CREATE_COMPLETE"
+      ],
+      [
+        "Network",
+        "Subnet",
+        "WestSubnetA",
+        "CREATE_COMPLETE"
+      ],
+      [
+        "Network",
+        "Subnet",
+        "WestSubnetB",
+        "CREATE_COMPLETE"
+      ],
+      [
+        "Compute",
+        "Lambda function",
+        "PackOrder",
+        "Active"
+      ],
+      [
+        "Compute",
+        "Lambda function",
+        "PrintLabel",
+        "Active"
+      ],
+      [
+        "Compute",
+        "ECS service",
+        "ShippingWorker",
+        "Running"
+      ],
+      [
+        "Data",
+        "DynamoDB table",
+        "Shipments",
+        "Active"
+      ],
+      [
+        "Data",
+        "S3 bucket",
+        "LabelArchive",
+        "CREATE_COMPLETE"
+      ]
+    ]
+  ],
+  "gcp": [
+    "orders-prod",
+    "us-central1",
+    [
+      [
+        "Network",
+        "VPC network",
+        "orders-vpc",
+        "Ready"
+      ],
+      [
+        "Network",
+        "Subnet",
+        "orders-central",
+        "Ready"
+      ],
+      [
+        "Compute",
+        "Cloud Run",
+        "storefront",
+        "Ready"
+      ],
+      [
+        "Compute",
+        "Cloud Run",
+        "orders-api",
+        "Ready"
+      ],
+      [
+        "Compute",
+        "Compute Engine",
+        "worker-01",
+        "Running"
+      ],
+      [
+        "Compute",
+        "Compute Engine",
+        "worker-02",
+        "Running"
+      ],
+      [
+        "Data",
+        "Cloud SQL",
+        "orders-postgres",
+        "Running"
+      ],
+      [
+        "Data",
+        "Cloud Storage",
+        "receipts-archive",
+        "Ready"
+      ]
+    ]
+  ]
+}

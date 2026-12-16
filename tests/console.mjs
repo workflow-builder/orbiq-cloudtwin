@@ -7,7 +7,7 @@ import { once } from "node:events";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
-const cli = "dist/orbiq-cloudtwin.pyz";
+const cli = process.argv.includes("--source") ? "cloudtwin.py" : "dist/orbiq-cloudtwin.pyz";
 const mock = createServer((req, res) => {
   assert.equal(req.url, "/api/cloudtwin/upload");
   assert.equal(req.headers["x-cloudtwin-code"], "a".repeat(43));

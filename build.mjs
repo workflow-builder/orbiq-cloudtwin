@@ -4,13 +4,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
-mkdirSync("dist/assets", { recursive: true });
+mkdirSync("dist", { recursive: true });
 await build({
   absWorkingDir: process.cwd(),
-  entryPoints: ["ui/local.tsx"],
+  entryPoints: ["webui/src/local.tsx"],
   bundle: true,
   minify: true,
-  outfile: "dist/assets/app.js",
+  outfile: "web/app.js",
   define: { "process.env.NODE_ENV": '"production"' },
 });
 const notices = [

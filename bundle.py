@@ -4,9 +4,11 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 with ZipFile("dist/orbiq-cloudtwin.pyz", "w") as archive:
     for name, path in {
-        "__main__.py": "cli/__main__.py", "providers.py": "cli/providers.py", "reports.py": "cli/reports.py", "library.py":"cli/library.py",
-        "assets/__init__.py": None, "assets/index.html": "ui/index.html",
-        "assets/app.js": "dist/assets/app.js", "assets/app.css": "dist/assets/app.css",
+        "__main__.py": "nm/__main__.py", "providers.py": "nm/providers.py", "reports.py": "nm/reports.py", "library.py":"nm/library.py",
+        "assets/__init__.py": None, "assets/index.html": "web/index.html",
+        "assets/app.js": "web/app.js", "assets/app.css": "web/app.css",
+        "assets/demo.json": "config/demo.json",
+        "LICENSE": "LICENSE", "THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
         "NOTICE.txt": "dist/NOTICE.txt"
     }.items():
         archive.writestr(ZipInfo(name), Path(path).read_bytes() if path else b"", ZIP_DEFLATED)
