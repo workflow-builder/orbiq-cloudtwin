@@ -129,15 +129,20 @@ def apply(result, index, owners, review):
         review.append(dict(table="Coverage",name=clean(area),count=count))
 
 
-def network_rows(api, client, batch, datasets, progress):
+def network_rows(api, client, batch, datasets, progress, tenant_scope=None):
     """Build inventory from the same scoped rows used for analysis, without a Resources sweep."""
     allowed = set(batch)
     for ds, (query, top) in queries.DATASETS.items():
         if ds in ("mgs", "subs"):
             continue
-        progress(f"Reading Azure configuration · {ds} · {len(batch)} subscriptions")
+        if tenant_scope:
+            if not query.startswith("resources |"):
+                raise api.ReadError("Unexpected Azure dataset query.")
+            query = query.replace("resources |", f"resources | where tenantId =~ '{api.check(tenant_scope)}' |", 1)
+        scope = "tenant" if tenant_scope else "batch"
+        progress(f"Reading Azure configuration · {ds} · {scope} · {len(batch)} subscriptions")
         records = datasets.setdefault(ds, {})
-        for item in api.graph_rows(client, query, batch, top):
+        for item in api.graph_rows(client, query, None if tenant_scope else batch, top):
             rid = str(item.get("id") or "").lower()
             sub = str(item.get("subscriptionId") or "").lower()
             if sub not in allowed or not rid.startswith("/subscriptions/"+sub+"/") or "/providers/" not in rid or len(rid.split("/")) < 8:
@@ -170,6 +175,8 @@ def network_rows(api, client, batch, datasets, progress):
                        state=item.get("state"), skuName=sku.get("name") if isinstance(sku,dict) else sku,
                        publicPolicy=(item.get("net") or {}).get("pna"), peers=item.get("peerings"),
                        vm=item.get("vm"), ipcs=item.get("ipcs"))
+        if tenant_scope and client.tenant_limit_hit:
+            raise api.ReadError("Azure capped the tenant query. Choose Full inventory and exposure to read subscriptions in batches.")
 
 
 def review_network(api, client, subscriptions, rows, review, hierarchy, progress, deep, directory, links, datasets):

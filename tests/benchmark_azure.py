@@ -51,7 +51,7 @@ elif args[0] == "rest":
         context=ssl.create_default_context(cafile=str(p/"cert.pem")),timeout=10)
     body = Path(args[args.index("--body")+1][1:]).read_bytes()
     conn.request("POST",args[args.index("--url")+1],body,{"Authorization":"Bearer local-fixture"})
-    sys.stdout.buffer.write(conn.getresponse().read())
+    Path(args[args.index("--output-file")+1]).write_bytes(conn.getresponse().read())
     conn.close()
     sys.exit()
 else:
@@ -99,6 +99,9 @@ class Graph(BaseHTTPRequestHandler):
             rows = [dict(name=s, subscriptionId=s, state="Enabled", tenantId="local",
                          chain=[dict(name="root")]) for s in SUBS]
         elif "net=pack" in query:
+            if "subscriptions" not in req:
+                assert "where tenantId =~ 'local'" in query
+                subs = SUBS
             rows = [dict(resource(s, 0), net=dict(pna="Disabled")) for s in subs]
         else:
             rows = None if "publicPolicy=" in query else []

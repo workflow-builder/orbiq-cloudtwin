@@ -30,24 +30,39 @@ def run(provider, args, login=False):
     tool = shutil.which(TOOLS[provider])
     if not tool:
         raise ValueError(f"Install {TOOLS[provider]} and sign in first.")
+    rest = provider == "azure" and args[0] == "rest"
+    graph = rest and "--body" in args
     stage = {
-        "account":"Subscription check", "rest":"Azure Resource Graph",
+        "account":"Subscription check", "rest":"Azure Resource Graph" if graph else "Azure resource settings",
         "group":"Resource group check", "resource":"Azure resource list",
         "login":"Azure sign-in",
     }.get(args[0], "Azure CLI") if provider == "azure" else None
     with ExitStack() as stack:
-        if provider=="azure" and args[0]=="rest" and "--body" in args:
-            # Avoid shell/Windows CLI quoting of the KQL and paging token.
-            path = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "query.json"
-            args = list(args)
-            i = args.index("--body")+1
-            path.write_text(args[i], encoding="utf-8")
-            args[i] = "@"+str(path)
+        args = list(args)
+        if rest:
+            # az rest normally parses and reformats the whole page for the terminal.
+            # Read the original response bytes instead, including on Windows and behind a proxy.
+            folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            response = folder / "response.json"
+            args.extend(["--output-file", str(response)])
+            if graph:
+                path = folder / "query.json"
+                i = args.index("--body")+1
+                path.write_text(args[i], encoding="utf-8")
+                args[i] = "@"+str(path)
+        if provider == "azure" and not login:
+            args.append("--only-show-errors")
         try:
             result = subprocess.run([tool, *args], timeout=600 if login else 120,
                                     capture_output=not login, stdin=None if login else subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
-            raise ReadError((stage or TOOLS[provider])+" timed out. Check the network and retry.") from None
+            error = TransientGraphError if graph else ReadError
+            raise error((stage or TOOLS[provider])+" timed out. Check the network and retry.") from None
+        if rest and not result.returncode:
+            # Some CLI wrappers only support stdout. Never mix streams or substitute
+            # terminal text for an empty or malformed response file.
+            raw = response.read_bytes() if response.is_file() else result.stdout
+            return azure_response(raw, graph, "az rest")
     if result.returncode:
         message=(result.stderr or b"").decode(errors="replace")
         if stage:
@@ -173,6 +188,28 @@ class ReadError(ValueError):
 
 class TransientGraphError(ReadError):
     """Retry just this page, keeping the same scope and continuation token."""
+
+
+class IncompletePage(TransientGraphError):
+    """A successful HTTP/CLI exit with an unreadable response body."""
+
+
+def azure_response(raw, graph, transport):
+    # Never put raw payloads, request bodies or account identifiers in diagnostics.
+    stage = "Azure Resource Graph" if graph else "Azure resource settings"
+    label = f"{stage} ({transport})"
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        prefix = raw[:512].removeprefix(b"\xef\xbb\xbf").lstrip().lower()
+        if prefix.startswith(b"<"):
+            raise ReadError(f"{label} returned a web page instead of JSON. Check the proxy or network sign-in for Azure Resource Manager.") from None
+        kind = "an empty response" if not raw.strip() else "incomplete or malformed JSON"
+        error = IncompletePage if graph else ReadError
+        raise error(f"{label} returned {kind} ({len(raw):,} bytes). Check the network or proxy.") from None
+    if not isinstance(value, dict):
+        raise ReadError(f"{label} returned an unexpected JSON format. Check the Azure endpoint.")
+    return value
 
 
 def azure_failure(stage, message, exit_code):
@@ -354,16 +391,20 @@ def graph_rows(client, query, subscriptions=None, top=1000):
         request = {"query":query, "options":options}
         if subscriptions is not None:
             request["subscriptions"] = subscriptions
-        # CLI compatibility mode reports throttling via stderr. HTTPS handles it directly.
+        # Keep retries inside the current page. Never rewind the directory or lose the cursor.
         for delay in (2, 5, 15, None):
             try:
                 page = client.graph(request)
                 break
-            except TransientGraphError:
+            except TransientGraphError as exc:
                 if delay is None:
-                    raise
+                    raise type(exc)(f"Page {len(tokens)+1} failed after 4 attempts. {exc}") from None
+                if isinstance(exc, IncompletePage) and not tokens:
+                    options["$top"] = max(1, options["$top"] // 2)
+                if getattr(client, "progress", None):
+                    client.progress(f"Resource Graph · retrying page {len(tokens)+1} in {delay}s · up to {options['$top']} rows · {exc}")
                 time.sleep(delay)
-        if not isinstance(page.get("data"), list) or page.get("error"):
+        if not isinstance(page, dict) or not isinstance(page.get("data"), list) or page.get("error"):
             raise ReadError("Resource Graph did not return inventory.")
         count += len(page["data"])
         # Bound raw work separately. Overlapping pages do not consume the unique inventory budget.
@@ -389,12 +430,12 @@ def azure_inventory(subscription, deep=False, progress=print, preview=None, netw
     return azure_resources(sid, {sid.lower():account["name"]}, deep=deep, progress=progress, preview=preview, network=network)
 
 
-def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=False, directory=None, preview=None, client=None, network=False):
+def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=False, directory=None, preview=None, client=None, network=False, tenant_scope=None):
     with nullcontext(client) if client else azure_session(sid, progress) as session:
-        return _resources(session, subscriptions, hierarchy, progress, deep, directory, preview, network)
+        return _resources(session, subscriptions, hierarchy, progress, deep, directory, preview, network, tenant_scope)
 
 
-def _resources(client, subscriptions, hierarchy, progress, deep, directory, preview, network):
+def _resources(client, subscriptions, hierarchy, progress, deep, directory, preview, network, tenant_scope):
     rows, fingerprints = [], {}
     duplicates = conflicts = streamed = 0
     networks, peers, policies = {}, set(), {}
@@ -406,13 +447,14 @@ def _resources(client, subscriptions, hierarchy, progress, deep, directory, prev
              "vm=tostring(properties.virtualMachine.id), ipcs=properties.ipConfigurations, "
              "skuName=tostring(sku.name), peers=properties.virtualNetworkPeerings | order by id asc")
     subscription_ids = sorted(subscriptions)
-    for start in range(0,len(subscription_ids),500):
-        batch = subscription_ids[start:start+500]
+    batch_size = len(subscription_ids) if tenant_scope and subscription_ids else 500
+    for start in range(0,len(subscription_ids),batch_size):
+        batch = subscription_ids[start:start+batch_size]
         if progress:
             scope = "1 subscription" if len(subscription_ids)==1 else f"subscriptions {start+1}–{start+len(batch)} of {len(subscription_ids)}"
             progress(f"Resource Graph · {scope} · {len(rows):,} records")
         allowed = set(batch)
-        source = (assessment.network_rows(api, client, batch, datasets, progress or print)
+        source = (assessment.network_rows(api, client, batch, datasets, progress or print, tenant_scope)
                   if network else graph_rows(client, query, batch))
         for item in source:
             row = {k: item.get(k) or "Unreported" for k in ("id", "name", "type", "region", "state")}

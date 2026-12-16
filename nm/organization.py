@@ -188,8 +188,14 @@ def _tenant(client, tenant, progress, deep, preview, network):
     enabled={key:label for key,(label,_,state) in owners.items()
              if state.lower() not in ("disabled","deleted","expired")}
     preview_directory()
+    # Like the directory queries, network datasets can be paged once per tenant.
+    # Use explicit subscription batches when some accounts were excluded or the
+    # tenant-wide result might have been capped by Azure.
+    tenant_scope = (tenant if network and 1 < len(owners) < 10000 and not missing
+                    and len(enabled) == len(owners) and not client.tenant_limit_hit else None)
     _,resources,links,review=api.azure_resources(sid,enabled,hierarchy=True,progress=progress,deep=deep,
-                                                directory=directory,preview=preview,client=client,network=network)
+                                                directory=directory,preview=preview,client=client,network=network,
+                                                tenant_scope=tenant_scope)
     if len(enabled)!=len(owners):
         notices.append(("Inactive subscriptions",f"{len(owners)-len(enabled)} listed without resource inventory."))
     result=finish(tenant,"azure-tenant-network" if network else "azure-tenant",groups,owners,resources,"Management group","Subscription",

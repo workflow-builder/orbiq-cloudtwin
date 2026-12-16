@@ -26,13 +26,15 @@ elif a[0]=="rest":
   rows=[dict(subscriptionId=k,name=k,tenantId="tenant",state="Enabled",
    chain=[dict(name=k+"-dept",displayName=k+" team"),dict(name="root",displayName="Tenant Root")]) for k in ("retail","other")]
  else:
-  assert request["subscriptions"]==["other","retail"]
+  assert "where tenantId =~ 'tenant'" in q and "subscriptions" not in request
   if "net=pack" in q or "publicPolicy=" in q:
    import time
    time.sleep(2)
-  rows=[dict(name=k+" workload",id="/subscriptions/"+k+"/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/store",subscriptionId=k,type="microsoft.storage/storageaccounts",net=dict(pna="Enabled" if k=="retail" else "Disabled",blobPublic=k=="retail")) for k in request["subscriptions"]]
+  rows=[dict(name=k+" workload",id="/subscriptions/"+k+"/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/store",subscriptionId=k,type="microsoft.storage/storageaccounts",net=dict(pna="Enabled" if k=="retail" else "Disabled",blobPublic=k=="retail")) for k in ("other","retail")]
   if "net=pack" not in q and "publicPolicy=" not in q:rows=[]
- data=dict(data=rows)
+ with open(a[a.index("--output-file")+1],"w") as f:json.dump(dict(data=rows),f)
+ print("Message from CLI wrapper")
+ sys.exit(0)
 elif a[0]=="auth":data=[dict(status="ACTIVE")]
 elif a[0]=="config":data=dict(core=dict(project="demo"))
 elif a[0]=="asset":

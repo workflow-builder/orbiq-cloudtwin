@@ -52,7 +52,17 @@ For an Azure tenant, **Live preview** shows the directory first and adds searcha
 
 The first snapshot opens automatically. If you already have one open, choose **Open snapshot** when the new one is ready. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. A new launch opens the connector even when you have saved maps. Failed reads leave history unchanged.
 
-Azure Resource Graph reuses an HTTPS connection across pages. CloudTwin gets an ARM token from the signed-in Azure CLI and refreshes it in memory during the read. It never saves or publishes that token. Custom clouds, HTTPS proxies and custom CLI certificate bundles use `az rest`. To force this mode, set `ORBIQ_AZURE_TRANSPORT=cli` before launch.
+### Collect from the terminal
+
+After signing in to Azure, use the active subscription to select the tenant. This command reads network and exposure data across its accessible subscriptions, saves the snapshot locally, then opens it.
+
+```sh
+python3 orbiq-cloudtwin.pyz collect --tenant --network --open
+```
+
+Omit `--tenant` for just the active subscription or pass a specific ID after `collect`. Omit `--network` for full inventory. Omit `--open` to collect without a browser, then use `python3 orbiq-cloudtwin.pyz serve` to view the saved map offline.
+
+Both the connector and the command run the same Python collector. It reuses HTTPS connections and keeps Azure tokens in memory. Custom clouds and some proxy setups use [az rest](https://learn.microsoft.com/en-us/cli/azure/reference-index?view=azure-cli-latest#az-rest). This mode reads each response from a private temporary file and removes it immediately. Set `ORBIQ_AZURE_TRANSPORT=cli` to request it explicitly.
 
 Azure reads remove repeated Resource Graph IDs before counting resources and report the total in **Coverage**. If a resource changes between pages, CloudTwin keeps the first version and flags the conflict. Large maps open in expandable ranges. Choose **Load older sources** to bring earlier snapshots into memory.
 

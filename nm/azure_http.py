@@ -1,6 +1,7 @@
 # ORBIQ Lab | CloudTwin | 5faf8d1b-e4c5-42d0-9610-096a2c8a0d1c
 """Read-only ARM transport. A session belongs to one local read and one Azure account."""
 from http.client import HTTPSConnection, HTTPException
+import gzip
 import json
 import os
 import re
@@ -8,6 +9,8 @@ import ssl
 import threading
 import time
 import urllib.request
+from urllib.parse import urlsplit
+import zlib
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 
@@ -45,7 +48,10 @@ class Session:
         self.lock = threading.Lock()
         self.connections = {}
         self.known_tenants = {}
+        self.tenant_limit_hit = False
         self.token = self.host = None
+        self.proxy = self.context = None
+        self.mode = "CLI compatibility mode"
         self.refresh_at = self.resume = 0
         self.generation = 0
         self.started = False
@@ -61,23 +67,57 @@ class Session:
         self.known_tenants.clear()
 
     def _start(self):
-        # The CLI owns custom cloud, proxy and custom CA configuration.
+        # Leave custom clouds and proxy authentication to the CLI. A normal HTTP
+        # CONNECT proxy can carry the same verified, reusable ARM connection.
         if os.getenv("ORBIQ_AZURE_TRANSPORT") == "cli":
+            self.mode += " (requested)"
             return
         try:
             endpoint = self.api.run("azure", ["cloud", "show", "--query",
                                                "endpoints.resourceManager", "-o", "json"])
         except self.api.ReadError:
+            self.mode += " (cloud detection unavailable)"
             return
-        if not isinstance(endpoint, str):
-            return
-        host = ENDPOINTS.get(endpoint.lower().rstrip("/"))
-        if not host or os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE"):
+        host = ENDPOINTS.get(endpoint.lower().rstrip("/")) if isinstance(endpoint, str) else None
+        if not host:
+            self.mode += " (custom or unknown cloud)"
             return
         proxies = urllib.request.getproxies()
-        if (proxies.get("https") or proxies.get("all")) and not urllib.request.proxy_bypass(host):
-            return
+        proxy = proxies.get("https") or proxies.get("all")
+        if proxy and not urllib.request.proxy_bypass(host):
+            try:
+                parsed = urlsplit(proxy)
+                if (parsed.scheme != "http" or not parsed.hostname or parsed.username is not None
+                        or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+                    raise ValueError()
+                self.proxy = (parsed.hostname, parsed.port or 80)
+            except ValueError:
+                self.mode += " (CLI-managed proxy)"
+                return
+        bundle = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE")
+        if bundle:
+            try:
+                self.context = (ssl.create_default_context(capath=bundle) if os.path.isdir(bundle)
+                                else ssl.create_default_context(cafile=bundle))
+            except (OSError, ValueError):
+                self.mode += " (CLI-managed certificate bundle)"
+                return
         self.host = host
+        self.mode = "persistent HTTPS"
+        if self.proxy:
+            self.mode += " via proxy"
+        if self.context:
+            self.mode += " with configured certificates"
+
+    def _connect(self):
+        kwargs = {"timeout": 120}
+        if self.context:
+            kwargs["context"] = self.context
+        if self.proxy:
+            conn = HTTPSConnection(*self.proxy, **kwargs)
+            conn.set_tunnel(self.host, 443)
+            return conn
+        return HTTPSConnection(self.host, **kwargs)
 
     def _auth(self, rejected=None):
         with self.lock:
@@ -85,7 +125,7 @@ class Session:
                 self._start()
                 self.started = True
                 if self.progress:
-                    self.progress("Azure · " + ("persistent HTTPS" if self.host else "CLI compatibility mode"))
+                    self.progress("Azure · " + self.mode)
             if not self.host:
                 return None, None
             if not self.token or time.time() >= self.refresh_at or rejected == self.generation:
@@ -148,7 +188,7 @@ class Session:
             delay = 0
             try:
                 if connection is None:
-                    connection = HTTPSConnection(self.host, timeout=120)
+                    connection = self._connect()
                     self.connections[worker] = connection
                 connection.request(method, path, body, {"Authorization": "Bearer " + token,
                                    "Content-Type": "application/json", "Accept": "application/json"})
@@ -165,13 +205,23 @@ class Session:
             if status == 200:
                 if method == "POST":
                     self.resume = time.monotonic() + quota_delay(response)
+                    if str(response.getheader("x-ms-tenant-subscription-limit-hit")).lower() == "true":
+                        self.tenant_limit_hit = True
                 try:
-                    result = json.loads(payload)
-                except ValueError:
-                    result = None
-                if not isinstance(result, dict):
-                    raise self.api.ReadError("Azure returned invalid JSON. Retry the read.")
-                return result
+                    encoding = (response.getheader("Content-Encoding") or "").lower()
+                    if encoding == "gzip":
+                        payload = gzip.decompress(payload)
+                    elif encoding == "deflate":
+                        payload = zlib.decompress(payload)
+                    elif encoding not in ("", "identity"):
+                        raise self.api.ReadError("Azure returned an unsupported response encoding.")
+                    return self.api.azure_response(payload, method == "POST", "HTTPS")
+                except (OSError, EOFError, zlib.error, self.api.IncompletePage) as exc:
+                    self.connections.pop(worker).close()
+                    if isinstance(exc, self.api.IncompletePage):
+                        raise
+                    error = self.api.IncompletePage if method == "POST" else self.api.ReadError
+                    raise error("Azure returned an incomplete compressed response.") from None
             if status == 401 and rejected is None:
                 rejected = generation
                 continue

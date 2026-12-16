@@ -379,7 +379,7 @@ def console(port=0, browser=True, demo=False, open_latest=False):
     def read_worker(job, req, profile):
         started = time.monotonic()
         def progress(message):
-            if message.startswith(("Azure ·", "Reading Azure configuration", "Reviewing Azure", "Saving the", "Resource Graph · waiting")):
+            if message.startswith(("Azure ·", "Reading Azure configuration", "Reviewing Azure", "Saving the", "Resource Graph · waiting", "Resource Graph · retrying")):
                 print(f"{time.monotonic()-started:6.1f}s  {message}", flush=True)
             with state_lock:
                 job["progress"] = message
@@ -675,12 +675,14 @@ def main():
     org.add_argument("--aggregator",default="",help="Optional AWS Config aggregator name")
     org.add_argument("--label",default="")
     org.add_argument("--deep",action="store_true", help="Include additional Azure or AWS Config settings")
-    collect = commands.add_parser("collect",help="Read a selected Azure subscription through Resource Graph")
+    collect = commands.add_parser("collect",help="Save Azure metadata locally without opening the connector")
+    collect.add_argument("--tenant",action="store_true",help="Read all accessible subscriptions in the selected Azure tenant")
+    collect.add_argument("--open",action="store_true",help="Open the saved map after a successful collection")
     collect.add_argument("--deep",action="store_true",help="Include optional settings via read-only ARM requests")
     for command in (collect,org):
         command.add_argument("--network",action="store_true",help="Azure network and exposure datasets only")
         command.add_argument("--deep-filter",help="Limit extra Azure reads to matching subscription or management group names (regular expression)")
-    collect.add_argument("subscription")
+    collect.add_argument("subscription", nargs="?", help="Context subscription ID (defaults to the active Azure CLI subscription)")
     collect.add_argument("--label",default="")
     inventory_import = commands.add_parser("import-inventory", help="Import selected inventory columns from a completed NetMap snapshot")
     inventory_import.add_argument("file", type=Path)
@@ -704,7 +706,7 @@ def main():
             parser.error("Invalid --deep-filter expression")
     if args.cmd in (None,"console","serve","status"):
         mode = "Local console" if args.cmd else "Local connector"
-        print(f"ORBIQ CloudTwin 0.12.2 · {mode}" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
+        print(f"ORBIQ CloudTwin 0.12.3 · {mode}" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
         if args.cmd == "status":
             sessions()
         else:
@@ -738,8 +740,20 @@ def main():
         snap=read_organization(args.provider,args.account,args.profile,args.aggregator,args.label,deep=args.deep_filter or args.deep,network=args.network)
         print("Saved locally:",snap["id"],len(snap["resources"]),"records")
     elif args.cmd == "collect":
-        snap = read_scope("azure",args.subscription,"","default",args.label,True,deep=args.deep_filter or args.deep,network=args.network)
-        print("Saved locally:",snap["id"],len(snap["resources"]),"resources")
+        context = args.subscription
+        if not context:
+            current = providers.run("azure", ["account", "show", "--query", "{id:id}", "-o", "json"])
+            if not isinstance(current, dict) or not current.get("id"):
+                raise ReadError("No active Azure subscription. Choose one with az account set or pass its ID.")
+            context = check(current["id"])
+        if args.tenant:
+            snap = read_organization("azure", context, label=args.label, deep=args.deep_filter or args.deep, network=args.network)
+        else:
+            snap = read_scope("azure",context,"","default",args.label,True,deep=args.deep_filter or args.deep,network=args.network)
+        print("Saved locally:",snap["id"],len(snap["resources"]),"records in",HOME / "history.sqlite",flush=True)
+        if args.open:
+            del snap
+            console(open_latest=True)
     elif args.cmd == "capture":
         snap = read_scope(args.provider,args.account,args.scope,args.profile,args.label,deep=args.deep)
         print("Saved locally:",snap["id"],len(snap["resources"]),"resources")

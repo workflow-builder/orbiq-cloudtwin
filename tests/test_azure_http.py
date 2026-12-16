@@ -1,4 +1,5 @@
 """Exercise the default transport without contacting Azure or reading user credentials."""
+import gzip
 import json
 import threading
 import unittest
@@ -116,9 +117,43 @@ class AzureHTTP(unittest.TestCase):
             self.assertEqual(conn.request.call_args.args[0],"GET")
             conn.close.assert_called_once()
 
+    def test_configured_ca_and_http_connect_reuse_arm_session(self):
+        messages = []
+        conn = self.connect.return_value
+        compressed = response(headers={"Content-Encoding":"gzip"})
+        compressed.read.return_value = gzip.compress(b'{"data":[1]}')
+        conn.getresponse.side_effect = [compressed, response()]
+        with patch.dict("os.environ", {"REQUESTS_CA_BUNDLE":"/configured/ca.pem"}), \
+             patch("ssl.create_default_context") as tls, \
+             patch("urllib.request.getproxies",return_value={"https":"http://proxy.example:8080"}), \
+             patch("urllib.request.proxy_bypass",return_value=False), providers.azure_session("s", messages.append) as client:
+            self.assertEqual(client.graph({}), {"data":[1]})
+            self.assertEqual(client.graph({}), {"data":[]})
+        self.connect.assert_called_once_with("proxy.example",8080,timeout=120,context=tls.return_value)
+        tls.assert_called_once_with(cafile="/configured/ca.pem")
+        conn.set_tunnel.assert_called_once_with("management.azure.com",443)
+        self.assertIn("persistent HTTPS via proxy",messages[0])
+        self.assertNotIn("proxy.example",messages[0])
+        self.assertEqual(self.run.call_count,2)
+
+    def test_malformed_https_page_reconnects_and_uses_smaller_first_page(self):
+        broken, fresh = Mock(), Mock()
+        self.connect.side_effect = [broken,fresh]
+        bad = response()
+        bad.read.return_value = b'{"data":['
+        broken.getresponse.return_value = bad
+        fresh.getresponse.return_value = response(payload={"data":[1]})
+        with providers.azure_session("s") as client:
+            self.assertEqual(list(providers.graph_rows(client,"Resources",["s"],500)),[1])
+        broken.close.assert_called_once()
+        self.assertEqual(json.loads(fresh.request.call_args.args[2])["options"]["$top"],250)
+        self.assertEqual(self.run.call_count,2)
+
     def test_custom_cloud_and_proxy_keep_cli_auth(self):
         for endpoint, proxies in [("https://management.azure.com.example.org/",{}),
-                                  (self.cloud,{"https":"proxy"})]:
+                                  (self.cloud,{"https":"proxy"}),
+                                  (self.cloud,{"https":"http://user:password@proxy.example:8080"}),
+                                  (self.cloud,{"https":"https://proxy.example:8080"})]:
             self.run.side_effect = [endpoint, {"data":[]}]
             with patch("urllib.request.getproxies",return_value=proxies), \
                  patch("urllib.request.proxy_bypass",return_value=False), providers.azure_session("s") as client:
