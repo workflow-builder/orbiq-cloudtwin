@@ -4,7 +4,7 @@ Explore Azure, AWS and Google Cloud inventory in a local browser. Compare snapsh
 
 ## Quick start
 
-Install Git, Python 3.10+ and Node.js 20+ with npm. While this repository is private, use a GitHub account with access.
+Install Git, Python 3.10+ and Node.js 20+ with npm.
 
 Open Terminal or PowerShell in the folder where you keep projects. Run these commands once.
 
@@ -15,6 +15,8 @@ npm ci
 npm run build
 python3 cloudtwin.py demo
 ```
+
+The build also creates a portable `dist/orbiq-cloudtwin.pyz`. Copy it to a computer with Python 3.10+ and run `python3 orbiq-cloudtwin.pyz demo` from its folder. Node.js is only needed to build from source.
 
 On Windows, use `py -3` instead of `python3`. The demo uses fictional data and needs no cloud login. Your browser opens automatically. If it doesn't, open the private `http://127.0.0.1:…` link printed in the terminal. Keep the terminal open. **Ctrl+C** stops the server and discards the demo.
 
