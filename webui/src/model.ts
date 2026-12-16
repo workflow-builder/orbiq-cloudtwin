@@ -352,7 +352,7 @@ export const networks = {
 };
 export function isNetwork(r: Resource) {
   return (
-    /^(virtual network|vpc|vpc network|microsoft.network\/virtualnetworks|aws::ec2::vpc|compute.googleapis.com\/network)$/i.test(
+    /^(virtual network|vnet|vpc|vpc network|microsoft.network\/virtualnetworks|aws::ec2::vpc|compute.googleapis.com\/network)$/i.test(
       r.type,
     ) || r.category === "Virtual network"
   );

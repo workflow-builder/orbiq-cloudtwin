@@ -32,6 +32,7 @@ export function Hierarchy({
   focus,
   file,
   levels,
+  initiallyExpanded = false,
   changesOnly,
   setChanges,
   reset,
@@ -49,6 +50,7 @@ export function Hierarchy({
   focus: Resource | undefined;
   file: string;
   levels: boolean;
+  initiallyExpanded?: boolean;
   changesOnly: boolean;
   setChanges: (v: boolean) => void;
   reset: () => void;
@@ -84,7 +86,11 @@ export function Hierarchy({
     [rows, group, connections, changed, levels, large, overlay, provider],
   );
   function initialFolds() {
-    if (!large && new Set(rows.map((r) => r.subscription ?? r.id)).size <= 12)
+    if (
+      !large &&
+      (initiallyExpanded ||
+        new Set(rows.map((r) => r.subscription ?? r.id)).size <= 12)
+    )
       return new Set<string>();
     const folded = new Set(base.branches);
     // Show the organization before opening workloads. Expand shallow directories first.

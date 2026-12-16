@@ -274,6 +274,32 @@ try {
     .waitFor();
   page.once("dialog", (d) => d.accept());
   await click("Close sketch");
+  await click("Sketch a network");
+  const entries = Array.from({ length: 10 }, (_, i) => ({
+    network: "Retail",
+    region: "eastus",
+    subnet: "subnet-" + (i % 3),
+    workload: "service-" + i,
+  }));
+  await page.locator(".ct-sketch input[type=file]").setInputFiles({
+    name: "retail.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        kind: "cloudtwin-sketch",
+        provider: "azure",
+        entries,
+      }),
+    ),
+  });
+  await page
+    .locator(".nm-chip")
+    .getByText("service-9", { exact: true })
+    .waitFor();
+  assert.equal(await page.locator(".nm-chip").count(), 10);
+  assert.equal(await page.locator(".nm-sub").count(), 3);
+  page.once("dialog", (d) => d.accept());
+  await click("Close sketch");
   await choose("Google Cloud");
   assert.deepEqual(errors, []);
   await click("Hide panel");

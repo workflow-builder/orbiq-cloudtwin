@@ -274,6 +274,7 @@ export function NetworkSketch({
               focus={undefined}
               file="cloudtwin-sketch"
               levels
+              initiallyExpanded
               changesOnly={false}
               setChanges={() => {}}
               reset={() => select(undefined)}
