@@ -67,7 +67,7 @@ export const snapshotSchema = z
       .array(
         z.union([
           z
-            .object({ kind: field, count: z.number().int().min(0).max(100000) })
+            .object({ kind: field, count: z.number().int().min(0).max(250000) })
             .strict(),
           z.object({ kind: field, error: field }).strict(),
         ]),
@@ -113,7 +113,7 @@ export const snapshotSchema = z
           })
           .strict(),
       )
-      .max(100000)
+      .max(250000)
       .optional(),
     connections: z
       .array(
@@ -125,7 +125,7 @@ export const snapshotSchema = z
           })
           .strict(),
       )
-      .max(100000)
+      .max(250000)
       .optional(),
     resources: z
       .array(
@@ -172,7 +172,7 @@ export const snapshotSchema = z
           })
           .strict(),
       )
-      .max(100000),
+      .max(250000),
   })
   .strict()
   .refine((s) => {
@@ -491,7 +491,7 @@ export const viewSchema = z
   .object({
     name: field.max(60),
     search: z.string().max(150),
-    branches: z.array(pathField).max(100000).optional(),
+    branches: z.array(pathField).max(250000).optional(),
     minimum: z.enum(["Critical", "High", "Medium", "Low"]).optional(),
     group: z.enum([
       "network",

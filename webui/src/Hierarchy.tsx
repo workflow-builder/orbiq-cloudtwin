@@ -257,7 +257,7 @@ export function Hierarchy({
                 fold(
                   new Set(
                     base.nodes
-                      .filter((n) => !n.data.delta)
+                      .filter((n) => !n.data.delta || n.data.range)
                       .map((n) => n.data.id),
                   ),
                 );

@@ -121,12 +121,14 @@ REGIONAL = {
 }
 
 
-def region_inventory(api,region,profile):
+def region_inventory(api,region,profile,progress=None):
     flags=["--profile",api.check(profile),"--region",api.check(region),"--output","json","--no-cli-pager"]
     owner=api.check(api.run("aws",["sts","get-caller-identity","--query","Account",*flags]))
     rows,checks=[],[]
     refs=set()
     for kind,(operation,root,fields) in REGIONAL.items():
+        if progress:
+            progress(f"Reading {operation.replace('-', ' ')} · {len(checks)+1} of {len(REGIONAL)} · {len(rows):,} records")
         try:
             data=api.run("aws",["ec2","describe-"+operation,"--query",root+"[].{"+fields+"}",*flags])
             if not isinstance(data,list):

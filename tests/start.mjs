@@ -23,7 +23,9 @@ if (!live) {
 case "$1" in
  auth) echo '[{"status":"ACTIVE"}]' ;;
  config) echo '{"core":{"project":"example-project"}}' ;;
- compute) echo yes > "$ORBIQ_CLOUD_HOME/read"; echo '[]' ;;
+ compute) echo yes > "$ORBIQ_CLOUD_HOME/read"
+   while [ ! -f "$ORBIQ_CLOUD_HOME/continue" ]; do /bin/sleep 0.1; done
+   echo '[]' ;;
  run) echo '[{"metadata":{"name":"Orders API","uid":"123","labels":{"cloud.googleapis.com/location":"west"}},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]' ;;
  sql) echo "Permission denied" >&2; exit 1 ;;
  storage) echo '[{"name":"Example bucket","location":"US"}]' ;;
@@ -38,10 +40,14 @@ const python =
   (await import("node:child_process"))
     .execFileSync("which", ["python3"], { encoding: "utf8" })
     .trim();
-const srv = spawn(python, ["dist/orbiq-cloudtwin.pyz", "--no-browser"], {
-  env,
-  stdio: ["ignore", "pipe", "inherit"],
-});
+const srv = spawn(
+  python,
+  [process.env.CT_ARCHIVE || "dist/orbiq-cloudtwin.pyz", "--no-browser"],
+  {
+    env,
+    stdio: ["ignore", "pipe", "inherit"],
+  },
+);
 let browser;
 try {
   let url;
@@ -119,7 +125,55 @@ try {
     });
     assert.equal(denied.status, 403);
     assert(!existsSync(join(folder, "read")));
+    const started = page.waitForResponse((r) => r.url().endsWith("/read"));
     await page.getByRole("button", { name: "Allow read-only access" }).click();
+    const accepted = await started;
+    assert.equal(accepted.status(), 202);
+    const job = await accepted.json();
+    assert.equal(job.state, "running");
+    await page.getByText("Preparing your first snapshot").waitFor();
+    await page
+      .getByRole("status")
+      .getByText(/Reading Google Cloud services/)
+      .waitFor();
+    const auth = {
+      Origin: new URL(url).origin,
+      "X-CloudTwin": new URL(url).hash.slice(1),
+    };
+    assert.equal((await fetch(new URL("/alive", url))).status, 403);
+    const current = async () =>
+      (await (await fetch(new URL("/alive", url), { headers: auth })).json())
+        .read;
+    assert.equal((await current()).id, job.id);
+    const duplicate = await fetch(new URL("/read", url), {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({
+        provider: "gcp",
+        consent: true,
+        account: "example-project",
+        scope: "project-wide",
+      }),
+    });
+    assert.equal(duplicate.status, 409);
+    assert.deepEqual(
+      (await (await fetch(new URL("/history", url), { headers: auth })).json())
+        .history,
+      [],
+    );
+    await page.reload();
+    await page.getByRole("progressbar").waitFor();
+    assert.equal((await current()).id, job.id);
+    await page.getByRole("button", { name: "Sketch a network" }).click();
+    await page.locator('input[name="network"]').fill("Draft network");
+    writeFileSync(join(folder, "continue"), "yes");
+    await page.getByRole("progressbar").waitFor({ state: "detached" });
+    assert.equal((await current()).state, "ready");
+    assert.equal(
+      await page.locator('input[name="network"]').inputValue(),
+      "Draft network",
+    );
+    await page.getByRole("button", { name: "Close sketch" }).click();
     await page.getByText("Partial inventory").waitFor();
     await page.getByText("Permission denied").waitFor();
     await page
@@ -191,6 +245,7 @@ esac
         ]).toString(),
       );
     assert.equal(count(), 1);
+    await page.getByRole("button", { name: "Review setup" }).click();
     for (const [choice, total] of [
       ["subscription", 2],
       ["basic", 3],
@@ -200,6 +255,7 @@ esac
       if (choice === "group")
         await page.getByLabel("Resource group", { exact: true }).fill("retail");
       await read();
+      await page.getByRole("button", { name: "Open snapshot" }).click();
       await page.getByRole("button", { name: "Read cloud metadata" }).waitFor();
       assert.equal(count(), total);
       await page.getByRole("button", { name: "Read cloud metadata" }).click();

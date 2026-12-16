@@ -20,7 +20,7 @@ import uuid
 import webbrowser
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 if __package__:
     from . import organization, assessment, providers, activity, scoring, policies, networks
@@ -65,8 +65,8 @@ def save(provider, account, scope, rows, captured=None, missing=None, checks=Non
         raise ValueError("Choose a label up to 60 characters.")
     if connections is not None:
         ids = {r["id"] for r in rows}
-        if not isinstance(connections, list) or len(connections) > 100000:
-            raise ValueError("Expected a list of up to 100000 connections.")
+        if not isinstance(connections, list) or len(connections) > providers.MAX_RECORDS:
+            raise ValueError("Expected a list of up to 250,000 connections.")
         seen = set()
         for item in connections:
             if not isinstance(item, dict) or set(item) != {"source", "target", "kind"}:
@@ -83,7 +83,7 @@ def save(provider, account, scope, rows, captured=None, missing=None, checks=Non
     if missing is not None:
         snap["missing"] = missing
     with closing(db()) as conn, conn:
-        conn.execute("INSERT INTO snapshots VALUES(?,?,?)", (snap["id"], snap["capturedAt"], json.dumps(snap)))
+        conn.execute("INSERT INTO snapshots VALUES(?,?,?)", (snap["id"], snap["capturedAt"], payload(snap).decode()))
         if label.strip():
             conn.execute("INSERT INTO labels VALUES(?,?)", (snap["id"], label.strip()))
     return snap
@@ -92,6 +92,36 @@ def save(provider, account, scope, rows, captured=None, missing=None, checks=Non
 def history():
     with closing(db()) as conn:
         return [json.loads(r[0]) for r in conn.execute("SELECT payload FROM snapshots ORDER BY captured DESC,rowid DESC")]
+
+
+def stored(conn, sid):
+    row = conn.execute("SELECT payload FROM snapshots WHERE id=?", (sid,)).fetchone()
+    if not row:
+        raise KeyError("Snapshot unavailable")
+    return json.loads(row[0])
+
+
+def history_page(conn, offset, selected, budget=16_000_000):
+    # Fetch only the requested page and optional pinned selection. Keep large JSON
+    # documents serialized from SQLite to the browser instead of rebuilding every row.
+    conn.execute("BEGIN")
+    entries = conn.execute("""SELECT id,length(CAST(payload AS blob)) FROM snapshots
+                              ORDER BY captured DESC,rowid DESC LIMIT 51 OFFSET ?""", (offset,)).fetchall()
+    ids, used = [], 0
+    for sid, size in entries[:50]:
+        if ids and used + size > budget:
+            break
+        ids.append(sid)
+        used += size
+    next_offset = offset + len(ids) if len(entries)>len(ids) else None
+    if selected and selected not in ids:
+        ids.append(selected)
+    docs = []
+    for sid in ids:
+        row = conn.execute("SELECT CAST(payload AS blob) FROM snapshots WHERE id=?", (sid,)).fetchone()
+        if row:
+            docs.append(row[0])
+    return docs, next_offset
 
 
 def read_organization(provider,account,profile="default",aggregator="",label="",progress=print,deep=False):
@@ -112,6 +142,7 @@ def read_organization(provider,account,profile="default",aggregator="",label="",
 def read_scope(provider, account, scope, profile, label="", subscription_wide=False, basic=False,deep=False,progress=print):
     if not isinstance(label,str) or len(label)>60:
         raise ValueError("Invalid snapshot label.")
+    progress("Reading cloud inventory")
     if provider == "azure" and basic:
         sid, rows = azure_basic_inventory(account)
         return save("azure", sid, "azure-resource-list", rows, label=label,
@@ -121,7 +152,7 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
         return save("azure", sid, "azure-subscription", rows, label=label, connections=links, review=review,
                     checks=[dict(kind="Subscription resources", count=len(rows))],collection=dict(version="2026-12-15.2",detailed=bool(deep)))
     if provider == "gcp" and scope == "project-wide":
-        rows, checks, links = project_inventory(account,with_links=True)
+        rows, checks, links = project_inventory(account,with_links=True,progress=progress)
         missing = [item["kind"] for item in checks if "error" in item]
         for item in checks:
             print(item["kind"], item.get("error",item.get("count")),flush=True)
@@ -262,9 +293,63 @@ def demo_data():
 def console(port=0, browser=True, demo=False):
     operation = threading.Lock()
     pending = {}
-    status = {"ok":True,"progress":""}
-    def progress(message):
-        status["progress"]=message
+    # A read belongs to the terminal, not the browser connection that started it.
+    state_lock = threading.Lock()
+    current = None
+
+    def read_status():
+        with state_lock:
+            return dict(current) if current else None
+
+    def read_worker(job, req, profile):
+        def progress(message):
+            with state_lock:
+                job["progress"] = message
+
+        provider = job["provider"]
+        failure = "Check CLI sign-in, scope and read permissions. No data was published."
+        result = dict(state="failed", error=failure)
+        try:
+            account = req["account"].strip()
+            inventory = req.get("inventory")
+            label = req.get("label", "")
+            deep = req.get("deep") == "on"
+            print("Reading approved metadata via", TOOLS[provider], flush=True)
+            if inventory == "regional" and provider == "aws":
+                snap = save("aws", label=label, **networks.region_inventory(providers, account, profile, progress))
+            elif inventory == "organization":
+                snap = read_organization(provider, account, profile, req.get("aggregator", "").strip(),
+                                         label, progress, deep)
+            else:
+                snap = read_scope(provider, account, req["scope"].strip(), profile, label,
+                                  inventory == "subscription", inventory == "basic", deep, progress)
+            result = dict(state="ready", snapshot=snap["id"], count=len(snap["resources"]))
+        except ReadError as exc:
+            result["error"] = str(exc)
+        except (sqlite3.Error, PermissionError):
+            result["error"] = "Local storage unavailable. Check free space and write access to history.sqlite."
+        except Exception:
+            # Never send raw provider responses or command arguments to the browser.
+            pass
+        finally:
+            with state_lock:
+                job.update(result, progress="")
+                operation.release()
+        if result["state"] == "ready":
+            print("Saved", result["count"], "records to", HOME / "history.sqlite", "·", result["snapshot"], flush=True)
+        else:
+            print(result["error"], flush=True)
+
+    def start_read(req, profile):
+        nonlocal current
+        job = dict(id=str(uuid.uuid4()), provider=req["provider"], state="running",
+                   progress="Checking cloud access")
+        with state_lock:
+            first = dict(job)
+            threading.Thread(target=read_worker, args=(job, req, profile), daemon=True).start()
+            current = job
+        return first
+
     detected = {} if demo else sessions()
 
     token = secrets.token_urlsafe(32)
@@ -301,11 +386,28 @@ def console(port=0, browser=True, demo=False):
             if not self.authorized():
                 return self.send_error(403)
             if self.path == "/alive":
-                return self.send(payload(status))
+                return self.send(payload(dict(ok=True, read=read_status())))
+            if self.path.startswith("/history?"):
+                try:
+                    params = parse_qs(urlsplit(self.path).query)
+                    offset = int(params.get("offset",["0"])[0])
+                    if not 0 <= offset <= 2**31:
+                        raise ValueError()
+                    selected = params.get("selected",[""])[0]
+                    if selected:
+                        selected = str(uuid.UUID(selected))
+                except ValueError:
+                    return self.send_error(400)
+                read = read_status()
+                with closing(db()) as conn:
+                    docs, cursor = history_page(conn, offset, selected)
+                    meta = payload(dict(read=read, lab=LAB, demo=demo, providers=detected,
+                                        storage=str(HOME / "history.sqlite"), library=library(conn), cursor=cursor))
+                return self.send(meta[:-1] + b',"history":[' + b",".join(docs) + b"]}")
             if self.path != "/history":
                 return self.send_error(403)
             with closing(db()) as conn:
-                self.send(payload(dict(history=history(), lab=LAB, demo=demo, providers=detected,
+                self.send(payload(dict(read=read_status(), history=history(), lab=LAB, demo=demo, providers=detected,
                                        storage=str(HOME / "history.sqlite"), library=library(conn))))
 
         def do_POST(self):
@@ -321,6 +423,7 @@ def console(port=0, browser=True, demo=False):
                         return self.send_error(403)
                     if not operation.acquire(blocking=False):
                         return self.send(b'{"error":"Another request is running."}',status=409)
+                    worker_started = False
                     try:
                         if self.path == "/session":
                             detected.update(sessions())
@@ -328,8 +431,9 @@ def console(port=0, browser=True, demo=False):
                         if self.path == "/activity":
                             if req.get("consent") is not True:
                                 return self.send_error(403)
-                            snaps={s["id"]:s for s in history()}
-                            report=activity.lookup(snaps[req["baseline"]],snaps[req["id"]],req.get("profile") or "default",
+                            with closing(db()) as conn:
+                                before, after = stored(conn, req["baseline"]), stored(conn, req["id"])
+                            report=activity.lookup(before,after,req.get("profile") or "default",
                                                    req.get("region",""),req.get("project",""))
                             ticket=secrets.token_urlsafe(24)
                             pending.clear()
@@ -344,18 +448,9 @@ def console(port=0, browser=True, demo=False):
                             sign_in(provider,profile)
                             detected.update(sessions())
                             return self.send(payload(detected))
-                        print("Reading approved metadata via", TOOLS[provider], flush=True)
-                        if req.get("inventory")=="regional" and provider=="aws":
-                            snap=save("aws",label=req.get("label",""),**networks.region_inventory(providers,req["account"].strip(),profile))
-                        elif req.get("inventory")=="organization":
-                            snap = read_organization(provider,req["account"].strip(),profile,
-                                                     req.get("aggregator","").strip(),req.get("label",""),progress,req.get("deep")=="on")
-                        else:
-                            snap = read_scope(provider,req["account"].strip(),req["scope"].strip(),profile,
-                                              req.get("label",""),req.get("inventory")=="subscription",
-                                              req.get("inventory")=="basic",req.get("deep")=="on",progress)
-                        print("Saved",len(snap["resources"]),"records to",HOME / "history.sqlite", "·",snap["id"],flush=True)
-                        return self.send(payload({"id":snap["id"]}))
+                        job = start_read(req, profile)
+                        worker_started = True
+                        return self.send(payload(job), status=202)
                     except ReadError as exc:
                         print(str(exc),flush=True)
                         return self.send(payload({"error":str(exc)}),status=400)
@@ -364,13 +459,14 @@ def console(port=0, browser=True, demo=False):
                     except (ValueError, KeyError, AttributeError, TypeError, IndexError, OSError, subprocess.TimeoutExpired):
                         return self.send(b'{"error":"Check CLI sign-in, scope and read permissions. No data was published."}',status=400)
                     finally:
-                        progress("")
-                        operation.release()
+                        if not worker_started:
+                            operation.release()
                 if self.path == "/edit":
                     with closing(db()) as conn, conn:
                         edit(conn, req)
                     return self.send(b'{"ok":true}')
-                snap = next(s for s in history() if s["id"] == req["id"])
+                with closing(db()) as conn:
+                    snap = stored(conn, req["id"])
                 if req.get("ticket"):
                     key,report=pending[req["ticket"]]
                     if key!=snap["id"]:
@@ -554,7 +650,8 @@ def main():
         print("Sign in and generate a single-use upload code:", LAB)
         webbrowser.open(LAB)
     else:
-        snap = next(s for s in history() if s["id"] == args.id)
+        with closing(db()) as conn:
+            snap = stored(conn, args.id)
         if args.cmd == "connections":
             if args.file.stat().st_size > LIMIT:
                 raise ValueError("File exceeds 2 MB.")

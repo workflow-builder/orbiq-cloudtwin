@@ -212,14 +212,14 @@ def collect(api, sid, subscriptions, rows, review, hierarchy, progress, deep, di
     apply(result,index,owners,review)
     relationships(index,result.paas,result.agw_info.values(),result.pes,links)
     networks.azure(data,index,rows,links)
-    if len(rows)>100000:
-        raise api.ReadError("The expanded subnet inventory exceeds 100000 records.")
+    if len(rows)>api.MAX_RECORDS:
+        raise api.ReadError("The expanded subnet inventory exceeds 250,000 records.")
     for ds in sorted(issue):
         review.append(dict(table="Coverage",name="Incomplete configuration · "+ds,count=1))
     review.append(dict(table="Coverage",name="Azure configuration review",count=len(rows),
                        category="Partial" if issue else "Resource Graph + settings" if deep else "Resource Graph"))
-    if len(review)>100000:
-        raise api.ReadError("More than 100000 review records. Choose a smaller scope.")
+    if len(review)>api.MAX_RECORDS:
+        raise api.ReadError("More than 250,000 review records. Choose a smaller scope.")
 
 
 def relationships(index, services, gateways, endpoints, links):
@@ -233,8 +233,8 @@ def relationships(index, services, gateways, endpoints, links):
             if pair not in seen:
                 seen.add(pair)
                 links.append(dict(source=pair[0],target=pair[1],kind="attachment"))
-                if len(links)>100000:
-                    raise ValueError("More than 100000 relationships. Choose a smaller scope.")
+                if len(links)>250_000:
+                    raise ValueError("More than 250,000 relationships. Choose a smaller scope.")
 
     def names(values):
         return {h.strip().lower().rstrip(".") for v in values if v for h in str(v).split(",") if h.strip()}

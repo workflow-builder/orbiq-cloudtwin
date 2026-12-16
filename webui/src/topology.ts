@@ -227,7 +227,9 @@ export function topology(
   function add(data: Box) {
     if (typeof data.column === "number") {
       if (!titles.has(data.column)) titles.set(data.column, new Set());
-      titles.get(data.column)!.add(captions[data.kind]);
+      titles
+        .get(data.column)!
+        .add(data.range ? "Resource ranges" : captions[data.kind]);
     }
     const delta = data.members.reduce(
       (n, r) => n + Number(changed.has(r.id)),
@@ -333,6 +335,7 @@ export function topology(
     parents: string[],
     visible: boolean,
     app = false,
+    start = 0,
   ) {
     const field = networkView
       ? depth === 0
@@ -355,7 +358,7 @@ export function topology(
       for (const [stem, members] of buckets(rs, appStem)) {
         const count = new Set(members.map((r) => r.subscription)).size;
         if (!stem || count < 2) {
-          rest.push(...members);
+          for (const member of members) rest.push(member);
           continue;
         }
         const id = groupId(parent, "app", stem);
@@ -381,6 +384,47 @@ export function topology(
       rs = rest;
     }
     if (!field) {
+      // Do not mount thousands of cards when opening one busy subscription or subnet.
+      // Keep every ID in the path index so locating a resource opens its exact range.
+      if (rs.length > 350) {
+        const size = Math.max(200, Math.ceil(rs.length / 20));
+        for (let i = 0; i < rs.length; i += size) {
+          const members = rs.slice(i, i + size);
+          const id = groupId(parent, "range", members[0].id);
+          const open = !folded.has(id);
+          branches.push(id);
+          if (visible) {
+            add({
+              id,
+              kind: "sub",
+              range: true,
+              up: parent,
+              members,
+              count: members.length,
+              label:
+                "Resources " +
+                (start + i + 1) +
+                "–" +
+                (start + i + members.length),
+              is_open: open,
+              expandable: true,
+              column: parents.length + 2,
+            });
+            link(parent, id, members);
+            for (const r of members) boxes.set(r.id, id);
+          }
+          walk(
+            members,
+            depth,
+            id,
+            [...parents, id],
+            visible && open,
+            false,
+            start + i,
+          );
+        }
+        return;
+      }
       if (compact && visible) {
         const unchanged = rs.filter((r) => !changed.has(r.id));
         if (unchanged.length > 1) {

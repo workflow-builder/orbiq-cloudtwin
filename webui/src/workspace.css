@@ -1015,3 +1015,81 @@
   color: var(--accent);
   border-color: #d5dbed;
 }
+
+.ct-local-view {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.ct-local-view > .ct-workspace {
+  flex: 1;
+  min-height: 0;
+}
+.ct-read {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  color: #373080;
+  font: 13px/1.4 system-ui, sans-serif;
+  background: #f0efff;
+  border-bottom: 1px solid #d4cffb;
+}
+.ct-read .ct-cloudmark {
+  width: 24px;
+  flex: none;
+}
+.ct-read > div {
+  flex: 1 1 220px;
+  display: flex;
+  gap: 2px 14px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.ct-read small {
+  font-size: 12px;
+}
+.ct-read progress {
+  accent-color: #5544cf;
+  height: 7px;
+  width: min(28vw, 160px);
+}
+.ct-read.ready {
+  color: #075746;
+  background: #e6f7f1;
+  border-color: #aad9cc;
+}
+.ct-read.failed {
+  color: #902a18;
+  background: #fff1ec;
+  border-color: #f9c4b7;
+}
+.ct-read button {
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid currentColor;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: white;
+  color: inherit;
+}
+.ct-read button:hover {
+  text-decoration: underline;
+}
+.ct-workspace .ct-first-read {
+  padding: 8vh 20px;
+  text-align: center;
+  max-width: 450px;
+  margin: 0 auto;
+}
+.ct-first-read h2 {
+  font-size: 19px;
+  color: var(--navy);
+}
+.ct-first-read p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}

@@ -101,6 +101,7 @@ print(json.dumps(data))
         await page.getByLabel("AWS Config aggregator").fill("central");
       }
       await click(page, "Allow read-only access");
+      if (provider !== "Microsoft Azure") await click(page, "Open snapshot");
       const inspect = async (p) => {
         await p
           .locator(".nm-cluster")

@@ -44,6 +44,7 @@ type Data = {
   library: Library;
   demo: boolean;
   storage: string;
+  cursor?: number | null;
   lab: string;
   providers: Providers;
 };
@@ -126,15 +127,15 @@ const coverage = {
   aws: "Resources in this stack",
 };
 function Start({
-  progress,
+  begin,
   data,
   open,
   prior,
   update,
 }: {
-  progress: string;
+  begin: (read: ReadJob) => void;
   data: Data;
-  open: (id: string, fresh?: boolean) => void;
+  open: (id: string) => void;
   prior?: Snapshot;
   update: (providers: Providers) => void;
 }) {
@@ -192,8 +193,7 @@ function Start({
     };
     try {
       if (kind === "read") {
-        const result = await request<{ id: string }>("/read", params);
-        open(result.id, true);
+        begin(await request<ReadJob>("/read", params));
       } else update(await request<Providers>("/" + kind, params));
     } catch (problem) {
       setError(
@@ -546,12 +546,9 @@ function Start({
                       · names, IDs, locations, resource types, status and
                       reported network access settings.
                     </p>
-                    {working === "read" && progress && (
-                      <p role="status">{progress}</p>
-                    )}
                     <button className="ct-primary" disabled={!!working}>
                       {working === "read"
-                        ? "Reading metadata…"
+                        ? "Starting read…"
                         : "Allow read-only access"}{" "}
                       <ArrowRight />
                     </button>
@@ -580,7 +577,8 @@ function Start({
           </form>
           <p className="ct-storage">
             Successful reads are saved locally in <code>{data.storage}</code>.{" "}
-            {data.history.length} saved snapshots.
+            {data.history.length}
+            {data.cursor != null ? "+" : ""} saved snapshots.
           </p>
           {data.history.length > 0 && (
             <div className="ct-recent">
@@ -620,38 +618,251 @@ function Start({
     </section>
   );
 }
+type ReadJob = { id: string; provider: Provider } & (
+  | { state: "running"; progress: string }
+  | { state: "ready"; snapshot: string; count: number }
+  | { state: "failed"; error: string }
+);
+const dismissedKey = "cloudtwin-dismissed-read";
+function ReadBar({
+  job,
+  saved,
+  view,
+  setup,
+  dismiss,
+}: {
+  job: ReadJob;
+  saved: boolean;
+  view: (id: string) => void;
+  setup: () => void;
+  dismiss: () => void;
+}) {
+  return (
+    <div className={"ct-read " + job.state}>
+      <CloudMark provider={job.provider} />
+      <div role={job.state === "failed" ? "alert" : "status"}>
+        <strong>
+          {labels[job.provider]} ·{" "}
+          {job.state === "running"
+            ? "Reading metadata"
+            : job.state === "ready"
+              ? "Snapshot ready"
+              : "Read failed"}
+        </strong>
+        <span>
+          {job.state === "running"
+            ? job.progress
+            : job.state === "ready"
+              ? job.count.toLocaleString() + " records saved locally"
+              : job.error}
+        </span>
+      </div>
+      {job.state === "running" ? (
+        <>
+          <progress aria-label="Reading metadata" />
+          <small>
+            {saved ? "Viewing saved data" : "Keep the terminal running"}
+          </small>
+        </>
+      ) : (
+        <>
+          {job.state === "ready" ? (
+            <button onClick={() => view(job.snapshot)}>Open snapshot</button>
+          ) : (
+            <button onClick={setup}>Review setup</button>
+          )}
+          {saved && <button onClick={dismiss}>Dismiss</button>}
+        </>
+      )}
+    </div>
+  );
+}
+
+async function loadHistory(
+  offset = 0,
+  pin = sessionStorage.getItem(resumeKey) ?? "",
+) {
+  const data = await request<Data & { read: ReadJob | null }>(
+    `/history?offset=${offset}&selected=${encodeURIComponent(pin)}`,
+  );
+  if (!data.demo)
+    data.history = data.history.filter(
+      (s) => !(s.scope === "sample" && s.account === "demo"),
+    );
+  return data;
+}
+
 function Local() {
-  const [progress, setProgress] = useState("");
+  const [job, setJob] = useState<ReadJob | null>(null);
   const [data, setData] = useState<Data>(),
     [id, setId] = useState(() => sessionStorage.getItem(resumeKey) ?? ""),
     [prior, keep] = useState<Snapshot>(),
     [compareTo, baseline] = useState<string>(),
     [offline, stop] = useState(false);
+  function select(next: string) {
+    if (next) sessionStorage.setItem(resumeKey, next);
+    else sessionStorage.removeItem(resumeKey);
+    setId(next);
+  }
+  function dismiss(read: ReadJob | null) {
+    if (read) sessionStorage.setItem(dismissedKey, read.id);
+    setJob(null);
+  }
+  function show(read: ReadJob, history: Snapshot[]) {
+    const existing = sessionStorage.getItem(resumeKey);
+    const previous =
+      history.find((s) => s.id === existing) ??
+      history.find((s) => read.state !== "ready" || s.id !== read.snapshot);
+    if (
+      read.state === "ready" &&
+      (!previous || previous.id === read.snapshot)
+    ) {
+      select(read.snapshot);
+      dismiss(read);
+    } else {
+      if (!existing && previous) select(previous.id);
+      setJob(read);
+    }
+  }
+  async function more() {
+    if (data?.cursor == null) return;
+    try {
+      const page = await loadHistory(data.cursor, "");
+      setData((current) => {
+        if (!current || current.cursor !== data.cursor) return current;
+        const seen = new Set(current.history.map((s) => s.id));
+        return {
+          ...current,
+          cursor: page.cursor,
+          history: [
+            ...current.history,
+            ...page.history.filter((s) => !seen.has(s.id)),
+          ],
+        };
+      });
+    } catch {
+      stop(true);
+    }
+  }
   async function refresh() {
     try {
-      const data = await request<Data>("/history");
-      if (!data.demo)
-        data.history = data.history.filter(
-          (s) => !(s.scope === "sample" && s.account === "demo"),
-        );
-      if (!data.history.length) {
-        sessionStorage.removeItem(resumeKey);
-        setId("");
-      }
-      setData(data);
+      setData(await loadHistory());
     } catch {
       stop(true);
     }
   }
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => {
-      request<{ progress?: string }>("/alive")
-        .then((s) => setProgress(s.progress ?? ""))
-        .catch(() => stop(true));
-    }, 4000);
-    return () => clearInterval(timer);
+    void loadHistory()
+      .then((result) => {
+        setData(result);
+        if (!result.history.some((s) => s.id === id)) select("");
+        if (
+          result.read &&
+          result.read.id !== sessionStorage.getItem(dismissedKey)
+        )
+          show(result.read, result.history);
+      })
+      .catch(() => stop(true));
   }, []);
+  // One small authenticated status request at a time. Load inventory only after commit.
+  useEffect(() => {
+    if (!data || offline) return;
+    let cancelled = false;
+    let timer: number;
+    let failures = 0;
+    async function poll() {
+      try {
+        const { read } = await request<{ read: ReadJob | null }>("/alive");
+        if (cancelled) return;
+        if (read && read.id !== sessionStorage.getItem(dismissedKey)) {
+          if (
+            read.state === "ready" &&
+            !data!.history.some((s) => s.id === read.snapshot)
+          ) {
+            const next = await loadHistory(0, read.snapshot);
+            if (cancelled) return;
+            const fresh = next.history.find((s) => s.id === read.snapshot);
+            if (!fresh) throw Error("Saved snapshot unavailable");
+            const history = [fresh, ...data!.history];
+            setData({
+              ...data!,
+              history,
+              library: next.library,
+              cursor: data!.cursor == null ? null : data!.cursor + 1,
+            });
+            show(read, history);
+          } else if (
+            read.id !== job?.id ||
+            read.state !== job.state ||
+            (read.state === "running" &&
+              job.state === "running" &&
+              read.progress !== job.progress)
+          ) {
+            show(read, data!.history);
+          }
+        }
+        failures = 0;
+      } catch {
+        if (cancelled) return;
+        if (++failures >= 2) {
+          stop(true);
+          return;
+        }
+      }
+      if (!cancelled)
+        timer = window.setTimeout(
+          poll,
+          failures || job?.state === "running" ? 850 : 3000,
+        );
+    }
+    timer = window.setTimeout(poll, job?.state === "running" ? 500 : 3000);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [data, job, offline]);
+  // Updating the progress text should not recalculate a large open map.
+  const workspace = React.useMemo(
+    () =>
+      !data ? null : (
+        <CloudTwin
+          readState={job?.state}
+          readProvider={job?.provider}
+          history={data.history}
+          loadMore={data.cursor != null ? more : undefined}
+          initialId={id}
+          resumeKey={resumeKey}
+          compareTo={compareTo}
+          connect={
+            data.demo || job?.state === "running"
+              ? undefined
+              : (s) => {
+                  dismiss(job);
+                  keep(s);
+                  select("");
+                }
+          }
+          demo={data.demo}
+          library={data.library}
+          edit={async (edit) => {
+            await request("/edit", edit);
+            await refresh();
+          }}
+          lab={data.lab}
+          refresh={refresh}
+          lookup={
+            data.demo || job?.state === "running"
+              ? undefined
+              : async (params) =>
+                  request("/activity", { ...params, consent: true })
+          }
+          publish={async (id, code, ticket) => {
+            await request("/publish", { id, code, ticket });
+          }}
+        />
+      ),
+    [data, id, compareTo, job?.state, job?.id],
+  );
   if (offline)
     return (
       <section className="ct-console ct-start">
@@ -673,53 +884,48 @@ function Local() {
       </section>
     );
   if (!data) return <p>Opening ORBIQ CloudTwin…</p>;
-  if (!data.demo && !id)
-    return (
-      <Start
-        progress={progress}
-        data={data}
-        update={(providers) => setData({ ...data, providers })}
-        prior={prior}
-        open={async (next, fresh) => {
-          baseline(fresh ? prior?.id : undefined);
-          await refresh();
-          sessionStorage.setItem(resumeKey, next);
-          setId(next);
-        }}
-      />
-    );
+  const setup = !data.demo && !id && !job;
   return (
-    <CloudTwin
-      history={data.history}
-      initialId={id}
-      resumeKey={resumeKey}
-      compareTo={compareTo}
-      connect={
-        data.demo
-          ? undefined
-          : (s) => {
-              keep(s);
-              sessionStorage.removeItem(resumeKey);
-              setId("");
-            }
-      }
-      demo={data.demo}
-      library={data.library}
-      edit={async (edit) => {
-        await request("/edit", edit);
-        await refresh();
-      }}
-      lab={data.lab}
-      refresh={refresh}
-      lookup={
-        data.demo
-          ? undefined
-          : async (params) => request("/activity", { ...params, consent: true })
-      }
-      publish={async (id, code, ticket) => {
-        await request("/publish", { id, code, ticket });
-      }}
-    />
+    <>
+      {(setup || (job && job.state !== "ready")) && (
+        <div hidden={!setup}>
+          <Start
+            begin={(read) => {
+              if (prior) select(prior.id);
+              show(read, data.history);
+            }}
+            data={data}
+            update={(providers) => setData({ ...data, providers })}
+            prior={prior}
+            open={(next) => {
+              baseline(undefined);
+              select(next);
+            }}
+          />
+        </div>
+      )}
+      {!setup && (
+        <div className="ct-local-view">
+          {job && (
+            <ReadBar
+              job={job}
+              saved={!!data.history.length}
+              dismiss={() => dismiss(job)}
+              setup={() => {
+                dismiss(job);
+                select("");
+              }}
+              view={(next) => {
+                baseline(sessionStorage.getItem(resumeKey) ?? undefined);
+                select(next);
+                dismiss(job);
+              }}
+            />
+          )}
+          {workspace}
+        </div>
+      )}
+    </>
   );
 }
 root.render(<Local />);

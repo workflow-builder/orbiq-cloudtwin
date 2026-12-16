@@ -45,7 +45,13 @@ Replace `my-profile` with your AWS profile. From the folder containing the downl
 python3 orbiq-cloudtwin.pyz
 ```
 
-Select the cloud, check the scope and choose **Allow read-only access**. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. After stopping CloudTwin, restart the same command to reopen saved snapshots. Failed reads leave history unchanged.
+Select the cloud, check the scope and choose **Allow read-only access**. CloudTwin opens immediately and shows progress at the top. Keep the terminal running. You can refresh the tab, explore a saved map or sketch a network while the read runs locally.
+
+The first snapshot opens automatically. If you already have one open, choose **Open snapshot** when the new one is ready. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. After stopping CloudTwin, restart the same command to reopen saved snapshots. Failed reads leave history unchanged.
+
+Azure reads remove repeated Resource Graph IDs before counting resources and report the total in **Coverage**. If a resource changes between pages, CloudTwin keeps the first version and flags the conflict. Large maps open in expandable ranges. Choose **Load older sources** to bring earlier snapshots into memory.
+
+Local Azure inventory supports up to 250,000 records including the directory and subnets. Publishing is optional and limited to 48 MB of JSON and 3.9 MB compressed. Larger snapshots stay available locally.
 
 If Azure rejects Resource Graph, check the subscription and sign-in, then try **Subscription · Resource list** for basic inventory. It has separate history and skips peerings and policy totals.
 

@@ -9,6 +9,8 @@ import "./workspace.css";
 
 type Props = {
   initialId?: string;
+  readState?: "running" | "ready" | "failed";
+  readProvider?: Snapshot["provider"];
   startSketch?: boolean;
   authorize?: boolean;
   resumeKey?: string;
@@ -27,6 +29,8 @@ type Props = {
 };
 export function CloudTwin({
   initialId,
+  readState,
+  readProvider,
   startSketch,
   authorize,
   resumeKey,
@@ -90,6 +94,9 @@ export function CloudTwin({
     setCode("");
     open(false);
   }
+  React.useEffect(() => {
+    if (initialId && initialId !== selected) choose(initialId);
+  }, [initialId]);
   async function submit() {
     setBusy(true);
     status("");
@@ -149,7 +156,7 @@ export function CloudTwin({
     <section className="ct-workspace">
       {sketch ? (
         <NetworkSketch
-          initial={snap?.provider ?? "azure"}
+          initial={snap?.provider ?? readProvider ?? "azure"}
           close={() => draw(false)}
         />
       ) : snap ? (
@@ -186,18 +193,35 @@ export function CloudTwin({
             <span className="spacer" />
             {controls}
           </div>
-          <div className="ct-panel">
-            <h3>Bring in your first snapshot</h3>
-            <button onClick={() => draw(true)}>Sketch a network</button>
-            {publish ? (
-              <p>Choose New snapshot to read cloud metadata.</p>
-            ) : (
+          {readState ? (
+            <div className="ct-first-read">
+              <h2>
+                {readState === "failed"
+                  ? "No snapshot was saved"
+                  : "Preparing your first snapshot"}
+              </h2>
               <p>
-                Run CloudTwin locally, then choose Connect CLI to authorize one
-                upload. <a href="/lab/connectors">Download the Cloud CLI</a>
+                {readState === "failed"
+                  ? "Review the connection details above to try again."
+                  : "Your map will open when the local read finishes. You can sketch a network in the meantime."}
               </p>
-            )}
-          </div>
+              <button onClick={() => draw(true)}>Sketch a network</button>
+            </div>
+          ) : (
+            <div className="ct-panel">
+              <h3>Bring in your first snapshot</h3>
+              <button onClick={() => draw(true)}>Sketch a network</button>
+              {publish ? (
+                <p>Choose New snapshot to read cloud metadata.</p>
+              ) : (
+                <p>
+                  Run CloudTwin locally, then choose Connect CLI to authorize
+                  one upload.{" "}
+                  <a href="/lab/connectors">Download the Cloud CLI</a>
+                </p>
+              )}
+            </div>
+          )}
         </>
       )}
       {dialog && (

@@ -26,8 +26,8 @@ def inventory_record(uid, label, kind, state, region="Global"):
 def finish(account, scope, groups, owners, resources, group_type, owner_type,
            links=None, review=None, resource_title="Resources", notices=()):
     """Resolve parents before rendering. Keep empty branches and disambiguate sibling names."""
-    if len(groups)+len(owners)+len(resources)>100000 or len(links or [])>100000:
-        raise Error("Organization inventory exceeds 100000 records or links. Choose a smaller scope.")
+    if len(groups)+len(owners)+len(resources)>api.MAX_RECORDS or len(links or [])>api.MAX_RECORDS:
+        raise Error("Organization inventory exceeds 250,000 records or links. Choose a smaller scope.")
     duplicates = Counter((parent,label) for label,parent in groups.values())
     owner_names = Counter(label for label,_,_ in owners.values())
     paths = {}

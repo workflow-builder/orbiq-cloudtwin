@@ -78,6 +78,63 @@ type Props = {
   edit: (e: Edit) => Promise<void>;
   loadMore?: () => void;
 };
+function Facet({
+  title,
+  field,
+  rows,
+  selected,
+  toggle,
+}: {
+  title: string;
+  field: Column;
+  rows: Resource[];
+  selected?: string[];
+  toggle: (value: string) => void;
+}) {
+  const [query, search] = useState("");
+  const [limit, show] = useState(80);
+  const values = React.useMemo(
+    () => Array.from(new Set(rows.map((r) => r[field] ?? "Unreported"))).sort(),
+    [rows, field],
+  );
+  const filtered = query
+    ? values.filter((v) => v.toLowerCase().includes(query.toLowerCase()))
+    : values;
+  return (
+    <div>
+      <div className="sub-h">{title}</div>
+      {values.length > 80 && (
+        <input
+          type="search"
+          placeholder={"Find " + title}
+          aria-label={"Find " + title}
+          value={query}
+          onChange={(e) => {
+            search(e.target.value);
+            show(80);
+          }}
+        />
+      )}
+      <div className="chips">
+        {filtered.slice(0, limit).map((v) => (
+          <button
+            key={v}
+            aria-pressed={!!selected?.includes(v)}
+            onClick={() => toggle(v)}
+          >
+            {v}
+          </button>
+        ))}
+        {filtered.length > limit && (
+          <button onClick={() => show(limit + 80)}>
+            Show more ({filtered.length - limit})
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function InventoryTable({
   columns,
   rows,
@@ -403,6 +460,7 @@ export function Review(props: Props) {
     demo,
   } = props;
   const [profile, apply] = useState<Scoring>();
+  const [moreFilters, showFilters] = useState(false);
   const series = React.useMemo(
     () => (profile ? originals.map((s) => rescore(s, profile)) : originals),
     [originals, profile],
@@ -1062,7 +1120,7 @@ export function Review(props: Props) {
               view={view}
               update={setView}
             />
-            <details>
+            <details onToggle={(e) => showFilters(e.currentTarget.open)}>
               <summary>
                 More filters ({Object.values(view.filters).flat().length})
               </summary>
@@ -1086,30 +1144,19 @@ export function Review(props: Props) {
                   </select>
                 </label>
               )}
-              {facets
-                .filter((k) => available.includes(k))
-                .map((k) => (
-                  <div key={k}>
-                    <div className="sub-h">{columns[k]}</div>
-                    <div className="chips">
-                      {[
-                        ...new Set(
-                          snap.resources.map((r) => r[k] ?? "Unreported"),
-                        ),
-                      ]
-                        .sort()
-                        .map((v) => (
-                          <button
-                            key={v}
-                            aria-pressed={!!view.filters[k]?.includes(v)}
-                            onClick={() => toggle(k, v)}
-                          >
-                            {v}
-                          </button>
-                        ))}
-                    </div>
-                  </div>
-                ))}
+              {moreFilters &&
+                facets
+                  .filter((k) => available.includes(k))
+                  .map((k) => (
+                    <Facet
+                      key={k}
+                      title={columns[k]}
+                      field={k}
+                      rows={snap.resources}
+                      selected={view.filters[k]}
+                      toggle={(v) => toggle(k, v)}
+                    />
+                  ))}
             </details>
             <div className="sub-h">
               <span>

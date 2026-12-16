@@ -20,8 +20,8 @@ with ZipFile("dist/orbiq-cloudtwin.pyz", "w") as archive:
 import base64
 import hashlib
 
-meta = "orbiq_cloudtwin-0.8.1.dist-info/"
-with ZipFile("dist/orbiq_cloudtwin-0.8.1-py3-none-any.whl", "w") as wheel:
+meta = "orbiq_cloudtwin-0.9.0.dist-info/"
+with ZipFile("dist/orbiq_cloudtwin-0.9.0-py3-none-any.whl", "w") as wheel:
     records = []
 
     def add(name, data):
@@ -32,7 +32,7 @@ with ZipFile("dist/orbiq_cloudtwin-0.8.1-py3-none-any.whl", "w") as wheel:
 
     add(meta+"LICENSE", Path("LICENSE").read_bytes())
     add(meta+"WHEEL", "Wheel-Version: 1.0\nGenerator: orbiq\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
-    add(meta+"METADATA", "Metadata-Version: 2.1\nName: orbiq-cloudtwin\nVersion: 0.8.1\nLicense: MIT\nRequires-Python: >=3.10\n")
+    add(meta+"METADATA", "Metadata-Version: 2.1\nName: orbiq-cloudtwin\nVersion: 0.9.0\nLicense: MIT\nRequires-Python: >=3.10\n")
     add(meta+"entry_points.txt", "[console_scripts]\norbiq-cloudtwin = orbiq_cloudtwin.__main__:entry\n")
     add("orbiq_cloudtwin/__init__.py", "")
     with ZipFile("dist/orbiq-cloudtwin.pyz") as app:

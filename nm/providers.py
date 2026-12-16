@@ -1,5 +1,7 @@
 """Scoped configuration inventory. Only provider CLIs handle cloud credentials."""
+import hashlib
 import json
+import time
 import sys
 if __package__:
     from . import assessment, policies, networks as placement
@@ -12,6 +14,7 @@ import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
+MAX_RECORDS = 250_000
 TOOLS = {"azure": "az", "aws": "aws", "gcp": "gcloud"}
 LOGIN = {"azure": ["login", "--use-device-code", "--output", "none"],
          "gcp": ["auth", "login"], "aws": ["sso", "login"]}
@@ -48,7 +51,11 @@ def run(provider, args, login=False):
     if result.returncode:
         message=(result.stderr or b"").decode(errors="replace")
         if stage:
-            raise ReadError(azure_failure(stage,message,result.returncode))
+            error = azure_failure(stage,message,result.returncode)
+            if stage == "Azure Resource Graph" and re.search(
+                    r"throttl|too ?many ?requests|\b(?:429|502|503|504)\b|serviceunavailable", message, re.I):
+                raise TransientGraphError(error)
+            raise ReadError(error)
         raise ReadError(failure(message))
     if not login:
         try:
@@ -164,6 +171,10 @@ class ReadError(ValueError):
     """Safe user feedback. Provider stderr can include account details."""
 
 
+class TransientGraphError(ReadError):
+    """Retry just this page, keeping the same scope and continuation token."""
+
+
 def azure_failure(stage, message, exit_code):
     # Only return fixed diagnostics. Raw CLI output can contain account data.
     text=message.lower()
@@ -249,7 +260,7 @@ def project_row(kind, item):
     return placement.google(policies.google(row,item),item)
 
 
-def project_inventory(account,with_links=False):
+def project_inventory(account,with_links=False,progress=None):
     from concurrent.futures import ThreadPoolExecutor
     check(account)
 
@@ -279,10 +290,14 @@ def project_inventory(account,with_links=False):
         return [],dict(kind=kind,error=reason)
 
     rows, checks=[],[]
+    if progress:
+        progress("Reading Google Cloud services")
     with ThreadPoolExecutor(max_workers=4) as pool:
         for result,summary in pool.map(read,GCP_PROJECT):
             rows.extend(result)
             checks.append(summary)
+            if progress:
+                progress(f"Checked {len(checks)} of {len(GCP_PROJECT)} services · {len(rows):,} records")
     if len(rows)>5000:
         raise ReadError("Over 5,000 records. Select a smaller scope.")
     rows.sort(key=lambda r:r["id"])
@@ -307,7 +322,7 @@ def azure_basic_inventory(subscription):
     data = run("azure", ["resource","list","--subscription",sid,"--query",
                          "[].{id:id,name:name,type:type,region:location,group:resourceGroup,state:provisioningState}",
                          "-o","json"])
-    if not isinstance(data,list) or len(data)>100000:
+    if not isinstance(data,list) or len(data)>MAX_RECORDS:
         raise ReadError("Invalid or oversized Azure inventory. Choose a resource group.")
     ids, rows = set(), []
     for item in data:
@@ -336,19 +351,29 @@ def graph_rows(sid, query, subscriptions=None, top=1000):
         if subscriptions is not None:
             request["subscriptions"] = subscriptions
         # az rest resolves the relative path against the CLI's configured cloud.
-        page = run("azure", ["rest", "--method", "post", "--url",
-                             "/providers/Microsoft.ResourceGraph/resources?api-version=2024-04-01",
-                             "--headers", "Content-Type=application/json",
-                             "--subscription", sid, "--body", json.dumps(request), "-o", "json"])
+        for delay in (2, 5, 15, None):
+            try:
+                page = run("azure", [
+                    "rest", "--method", "post", "--url",
+                    "/providers/Microsoft.ResourceGraph/resources?api-version=2024-04-01",
+                    "--headers", "Content-Type=application/json",
+                    "--subscription", sid, "--body", json.dumps(request), "-o", "json",
+                ])
+                break
+            except TransientGraphError:
+                if delay is None:
+                    raise
+                time.sleep(delay)
         if not isinstance(page.get("data"), list) or page.get("error"):
             raise ReadError("Resource Graph did not return inventory.")
         count += len(page["data"])
-        if count>100000:
-            raise ReadError("More than 100000 records. Choose a smaller scope.")
+        # Bound raw work separately. Overlapping pages do not consume the unique inventory budget.
+        if count > 2 * MAX_RECORDS:
+            raise ReadError("Resource Graph returned over 500,000 raw rows in one query. Choose a smaller scope.")
         yield from page["data"]
         token = page.get("$skipToken")
         if not token:
-            if str(page.get("resultTruncated")).lower()=="true" or page.get("totalRecords",count)!=count:
+            if str(page.get("resultTruncated")).lower()=="true" or page.get("totalRecords",count)>count:
                 raise ReadError("Incomplete Resource Graph result. No partial result was saved.")
             return
         if not isinstance(token,str) or token in tokens or not page["data"]:
@@ -366,7 +391,8 @@ def azure_inventory(subscription, deep=False, progress=print):
 
 
 def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=False, directory=None):
-    rows, ids = [], set()
+    rows, fingerprints = [], {}
+    duplicates = conflicts = 0
     networks, peers, policies = {}, set(), {}
     query = ("Resources | project id, name, type, region=location, resourceGroup, "
              "publicPolicy=tostring(properties.publicNetworkAccess), "
@@ -377,12 +403,11 @@ def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=Fal
     for start in range(0,len(subscription_ids),500):
         batch = subscription_ids[start:start+500]
         if progress:
-            progress(f"Reading subscriptions {start+1}–{start+len(batch)} of {len(subscription_ids)}")
+            scope = "1 subscription" if len(subscription_ids)==1 else f"subscriptions {start+1}–{start+len(batch)} of {len(subscription_ids)}"
+            progress(f"Resource Graph · {scope} · {len(rows):,} records")
         allowed = set(batch)
         for item in graph_rows(sid, query, batch):
             row = {k: item.get(k) or "Unreported" for k in ("id", "name", "type", "region", "state")}
-            if progress and len(rows) and not len(rows)%1000:
-                progress(f"Resource Graph · {len(rows):,} records · batch {start//500+1}")
             parts = str(row["id"]).lower().split("/")
             if len(parts)<4 or parts[:2]!=["","subscriptions"] or parts[2] not in allowed:
                 raise ReadError("Unexpected Resource Graph subscription. No partial snapshot saved.")
@@ -396,9 +421,16 @@ def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=Fal
                    or any(ord(c)<32 or ord(c)==127 for c in v) for k,v in row.items()):
                 raise ReadError("Invalid Resource Graph record.")
             rid = row["id"].lower()
-            if rid in ids:
-                raise ReadError("Inconsistent Resource Graph result. Retry the read.")
-            ids.add(rid)
+            # Pages can overlap on a changing tenant. Deduplicate before any counts,
+            # relationships or assessments. Do not retain raw configuration in the index.
+            digest = hashlib.blake2b(json.dumps({**item, "id":rid}, sort_keys=True,
+                                      separators=(",", ":")).encode(),digest_size=16).digest()
+            if rid in fingerprints:
+                duplicates += 1
+                if fingerprints[rid] != digest:
+                    conflicts += 1
+                continue
+            fingerprints[rid] = digest
             resource_type = row["type"].lower()
             # Keep policy totals separate from the resource-specific configuration review.
             policy = str(item.get("publicPolicy") or "").strip().lower()
@@ -420,12 +452,25 @@ def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=Fal
                     if other and other!=rid:
                         peers.add(tuple(sorted((rid,other))))
             rows.append(row)
-            if len(rows)>100000:
-                raise ReadError("Choose a smaller scope. No partial result was saved.")
+            if progress and len(rows)%1000==0:
+                progress(f"Resource Graph · {scope} · {len(rows):,} records")
+            if len(rows)>MAX_RECORDS:
+                raise ReadError("More than 250,000 unique resources. Select a smaller scope.")
+    del fingerprints
+    if progress:
+        progress(f"Resource Graph · {len(rows):,} unique records · {duplicates:,} repeats removed")
     links = [dict(source=networks[a],target=networks[b],kind="peering")
              for a,b in sorted(peers) if a in networks and b in networks]
     review = [dict(table="Access policies", name=kind, policy=label, count=count,
                    **({"owner":owner} if hierarchy else {}))
               for (owner,kind,label),count in sorted(policies.items())]
     assessment.collect(sys.modules[__name__],sid,subscriptions,rows,review,hierarchy,progress or print,deep,directory or {},links)
+    if duplicates:
+        review.append(dict(table="Coverage",name="Repeated Resource Graph rows removed",count=duplicates))
+    if conflicts:
+        review.append(dict(table="Coverage",name="Changed during paging · first version retained",
+                           count=conflicts,category="Partial"))
+        for entry in review:
+            if entry["table"]=="Coverage" and entry["name"]=="Azure configuration review":
+                entry["category"]="Partial"
     return sid.lower(), rows, links, review
