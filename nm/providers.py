@@ -2,9 +2,9 @@
 import json
 import sys
 if __package__:
-    from . import assessment
+    from . import assessment, policies
 else:
-    import assessment
+    import assessment, policies
 import re
 import shutil
 import subprocess
@@ -33,7 +33,7 @@ def run(provider, args, login=False):
         "login":"Azure sign-in",
     }.get(args[0], "Azure CLI") if provider == "azure" else None
     with ExitStack() as stack:
-        if provider=="azure" and args[0]=="rest":
+        if provider=="azure" and args[0]=="rest" and "--body" in args:
             # Avoid shell/Windows CLI quoting of the KQL and paging token.
             path = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "query.json"
             args = list(args)
@@ -87,9 +87,9 @@ def inventory(provider, account, scope, profile):
     else:
         zones = [] if scope == "all-zones" else ["--zones",scope]
         data = run(provider, ["compute", "instances", "list", "--project", account, *zones,
-                              "--format=json(id,name,status,zone)", "--quiet"])
-        rows = [dict(id=str(x["id"]), name=x["name"], type="Compute instance",
-                     region=x.get("zone",scope).split("/")[-1], state=x["status"]) for x in data]
+                              "--format=json(id,name,status,zone,networkInterfaces[].accessConfigs[].type,networkInterfaces[].ipv6AccessConfigs[].type)", "--quiet"])
+        rows = [policies.google(dict(id=str(x["id"]), name=x["name"], type="Compute instance",
+                     region=x.get("zone",scope).split("/")[-1], state=x["status"]),x) for x in data]
     if not isinstance(rows, list) or len(rows) > 5000:
         raise ValueError("Unsupported inventory size. Choose a smaller scope.")
     for row in rows:
@@ -210,11 +210,11 @@ def failure(message):
 # Only these projections leave the provider CLI. No environment variables,
 # connection strings, object listings, IAM data or service endpoints.
 GCP_PROJECT = {
-    "Compute instance": ["compute", "instances", "list", "--format=json(id,name,zone,status)"],
+    "Compute instance": ["compute", "instances", "list", "--format=json(id,name,zone,status,networkInterfaces[].accessConfigs[].type,networkInterfaces[].ipv6AccessConfigs[].type)"],
     "Cloud Run service": ["run", "services", "list",
-                          "--format=json(metadata.name,metadata.uid,metadata.labels.'cloud.googleapis.com/location',status.conditions[].type,status.conditions[].status)"],
-    "Cloud SQL instance": ["sql", "instances", "list", "--format=json(name,region,state)"],
-    "Storage bucket": ["storage", "buckets", "list", "--format=json(name,location)"],
+                          "--format=json(metadata.name,metadata.uid,metadata.annotations.'run.googleapis.com/ingress',metadata.labels.'cloud.googleapis.com/location',status.conditions[].type,status.conditions[].status)"],
+    "Cloud SQL instance": ["sql", "instances", "list", "--format=json(name,region,state,settings.ipConfiguration.ipv4Enabled)"],
+    "Storage bucket": ["storage", "buckets", "list", "--format=json(name,location,public_access_prevention,iamConfiguration.publicAccessPrevention)"],
 }
 
 
@@ -239,7 +239,7 @@ def project_row(kind, item):
     row=dict(name=name,id=kind+"/"+uid,type=kind,region=region,state=state)
     if not all(isinstance(v,str) and 0<len(v)<=256 and v.isprintable() for v in row.values()):
         raise ValueError("Invalid metadata")
-    return row
+    return policies.google(row,item)
 
 
 def project_inventory(account):

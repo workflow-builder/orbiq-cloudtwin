@@ -4,9 +4,9 @@ import json
 from collections import Counter, deque
 
 if __package__:
-    from . import providers as api
+    from . import providers as api, policies
 else:
-    import providers as api
+    import providers as api, policies
 
 Error = api.ReadError
 
@@ -168,7 +168,7 @@ def azure(context, progress=print, deep=False):
     return result
 
 
-def aws(region,profile,aggregator,progress=print):
+def aws(region,profile,aggregator,progress=print,deep=False):
     flags=["--profile",api.check(profile),"--region",api.check(region),"--no-cli-pager","--output","json"]
     def org(action,query,*args):
         return api.run("aws",["organizations",action,*args,"--query",query,*flags])
@@ -202,7 +202,7 @@ def aws(region,profile,aggregator,progress=print):
         scope="aws-config-"+hashlib.sha256((region+"/"+aggregator).encode()).hexdigest()[:16]
         data=api.run("aws",["configservice","select-aggregate-resource-config",
             "--configuration-aggregator-name",api.check(aggregator),
-            "--expression","SELECT accountId, awsRegion, resourceType, resourceId, resourceName",
+            "--expression","SELECT accountId, awsRegion, resourceType, resourceId, resourceName"+(", "+policies.COLUMNS if deep else ""),
             "--query","Results","--max-items","100001",*flags])
         if len(data)>100000:
             raise Error("AWS Config returned more than 100000 resources.")
@@ -214,10 +214,12 @@ def aws(region,profile,aggregator,progress=print):
             uid=json.dumps([owner,item.get("awsRegion"),item["resourceType"],item["resourceId"]])
             r=inventory_record("config:"+hashlib.sha256(uid.encode()).hexdigest(),
                 item.get("resourceName") or item["resourceId"],item["resourceType"],"Recorded",item.get("awsRegion"))
+            if deep:
+                policies.aws(r,item.get("configuration") or {})
             r["owner"]=owner
             resources.append(r)
     return finish(account,scope,groups,owners,resources,"Organizational unit","Account",
-                  resource_title="AWS Config records" if aggregator else None)
+                  review=policies.review(resources) if deep else None, resource_title="AWS Config records" if aggregator else None)
 
 
 def gcp(org,progress=print):

@@ -1,11 +1,12 @@
 {
   "name": "orbiq-cloudtwin",
-  "version": "0.6.0",
+  "license": "MIT",
+  "version": "0.7.0",
   "private": true,
   "scripts": {
     "build": "node build.mjs",
     "check": "tsc --noEmit",
-    "test": "npm run check && npm run build && python3 -B -m unittest discover -s tests && node tests/layout.mjs && node tests/start.mjs && node tests/console.mjs && node tests/organizations.mjs"
+    "test": "npm run check && npm run build && python3 -B -m unittest discover -s tests && node tests/layout.mjs && node tests/start.mjs && node tests/attribution.mjs && node tests/console.mjs && node tests/organizations.mjs"
   },
   "dependencies": {
     "@xyflow/react": "12.12.1",

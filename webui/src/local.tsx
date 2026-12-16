@@ -469,6 +469,16 @@ function Start({
                         </small>
                       </label>
                     )}
+                    {selected === "aws" && (
+                      <label className="ct-deep">
+                        <input type="checkbox" name="deep" /> Include AWS Config
+                        settings
+                        <small>
+                          Review recorded endpoint settings for stack resources
+                          or a selected aggregator. Requires Config read access.
+                        </small>
+                      </label>
+                    )}
                     <p className="ct-permission">
                       <ShieldCheck />{" "}
                       {org
@@ -486,7 +496,8 @@ function Start({
                             : selected === "gcp" && vmOnly
                               ? "Compute Engine VMs only"
                               : coverage[selected]}{" "}
-                      · names, IDs, locations, resource types and status.
+                      · names, IDs, locations, resource types, status and
+                      reported network access settings.
                     </p>
                     {working === "read" && progress && (
                       <p role="status">{progress}</p>
@@ -653,8 +664,13 @@ function Local() {
       }}
       lab={data.lab}
       refresh={refresh}
-      publish={async (id, code) => {
-        await request("/publish", { id, code });
+      lookup={
+        data.demo
+          ? undefined
+          : async (params) => request("/activity", { ...params, consent: true })
+      }
+      publish={async (id, code, ticket) => {
+        await request("/publish", { id, code, ticket });
       }}
     />
   );

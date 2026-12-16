@@ -188,9 +188,23 @@ try {
       assert(
         await page
           .getByRole("checkbox", { name: "Internet exposure" })
-          .isDisabled(),
+          .isEnabled(),
       );
+      await page.locator(".nm-internet").waitFor();
     }
+    await click("Drift");
+    await page
+      .locator("td .ct-events")
+      .getByText(/demo-operator/)
+      .first()
+      .waitFor();
+    await click("Reports");
+    await page.getByText("Offline rescoring", { exact: true }).click();
+    await page.getByLabel("High ≥").fill("61");
+    await click("Apply scores");
+    await page.getByText("Reset score preview").waitFor();
+    await click("Restore captured scores");
+    await click("Resources");
     if (process.argv.includes("--screenshots")) {
       await page.mouse.move(1, 1);
       await page.waitForTimeout(700);

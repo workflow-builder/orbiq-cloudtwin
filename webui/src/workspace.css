@@ -875,3 +875,45 @@
   overflow-x: auto;
   white-space: nowrap;
 }
+.ct-workspace .ct-scoring,
+.ct-workspace .ct-activity {
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  padding: 10px 14px;
+  margin: 8px 0;
+  border-radius: 8px;
+  white-space: normal;
+}
+.ct-workspace .ct-scoring summary {
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--vio);
+}
+.ct-workspace .ct-scoring form > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.ct-workspace .ct-scoring label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ct-workspace .ct-scoring input {
+  width: 72px;
+}
+.ct-workspace .ct-activity form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 5px 0;
+}
+.ct-workspace .ct-events {
+  white-space: normal;
+  min-width: 210px;
+  max-width: 440px;
+  overflow-wrap: anywhere;
+}

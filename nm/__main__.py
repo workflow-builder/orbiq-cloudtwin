@@ -23,12 +23,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 if __package__:
-    from . import organization, assessment, providers
+    from . import organization, assessment, providers, activity, scoring, policies
     from .library import library, edit
     from .providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from .reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
 else:
-    import organization, assessment, providers
+    import organization, assessment, providers, activity, scoring, policies
     from library import library, edit
     from providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
@@ -48,10 +48,15 @@ def db():
     return conn
 
 
-def save(provider, account, scope, rows, captured=None, missing=None, checks=None, connections=None, review=None, label="", collection=None):
+def save(provider, account, scope, rows, captured=None, missing=None, checks=None, connections=None, review=None, label="", collection=None, settings=None, activity_data=None):
     stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     snap = dict(version=1, id=str(uuid.uuid4()), capturedAt=captured or stamp, provider=provider,
                 account=account, scope=scope, resources=rows)
+    if activity_data:
+        snap["activity"] = activity_data
+    if any(r.get("score") is not None for r in review or []):
+        snap["scoring"] = settings or scoring.profile(assessment.config())
+        scoring.rollup(rows,review,snap["scoring"])
     if collection:
         snap["collection"] = collection
     if review is not None:
@@ -93,7 +98,7 @@ def read_organization(provider,account,profile="default",aggregator="",label="",
     if provider=="azure":
         result=organization.azure(account,progress,deep)
     elif provider=="aws":
-        result=organization.aws(account,profile,aggregator,progress)
+        result=organization.aws(account,profile,aggregator,progress,deep)
     elif provider=="gcp":
         result=organization.gcp(account,progress)
     else:
@@ -123,7 +128,7 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
         if len(missing)==len(checks):
             raise ReadError("No services could be read. " + " · ".join(
                 item["kind"] + " — " + item["error"] for item in checks))
-        return save(provider,account,scope,rows,missing=missing,checks=checks,label=label)
+        return save(provider,account,scope,rows,missing=missing,checks=checks,label=label,review=policies.review(rows))
     account, rows = inventory(provider,account,scope,profile)
     kind = {"azure":"Resource group members","aws":"Stack resources","gcp":"Compute instance"}[provider]
     if provider=="azure":
@@ -131,7 +136,8 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
         assessment.collect(providers,account,{account:account},rows,review,False,progress,deep,{},links,group=scope)
         return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label,
                     connections=links,review=review,collection=dict(version="2026-12-15.2",detailed=bool(deep)))
-    return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label)
+    review = policies.review(rows) if provider=="gcp" else policies.stack(providers,account,scope,profile,rows) if deep else None
+    return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label, review=review)
 
 
 def payload(snap):
@@ -191,6 +197,7 @@ def demo_data():
     examples = json.loads(asset("demo.json").read_text(encoding="utf-8"))
     today = datetime.datetime.now(datetime.timezone.utc)
     for provider, (scope, region, services) in examples.items():
+        previous=None
         for days in (7, 0):
             rows = []
             for category, kind, name, state in services[:-1] if days and provider!="azure" else services:
@@ -237,12 +244,23 @@ def demo_data():
                 review=[]
                 assessment.apply(assessment.evaluate(raw),index,{},review)
                 review.append(dict(table="Coverage",name="Azure configuration review",category="Fictional configuration",count=2))
+            else:
+                row=next(r for r in rows if r["name"]==("ShippingWorker" if provider=="aws" else "worker-01"))
+                row["access"]="External interface configured"
+                review=policies.review(rows)
             stamp = today - datetime.timedelta(days=days)
-            save(provider, "demo", scope, rows, connections=links, review=review, captured=stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+            info=None
+            if previous:
+                target={"azure":"stretailarchive","aws":"ShippingWorker","gcp":"storefront"}[provider]
+                info=dict(baseline=previous["id"],start=previous["capturedAt"],end=activity.iso(stamp),partial=False,
+                    events=[dict(resourceId=scope+"/"+target,at=activity.iso(stamp-datetime.timedelta(hours=2)),
+                    actor="demo-operator",action="Update",client="Demo console",fields=["blobAccess" if provider=="azure" else "state"])])
+            previous=save(provider, "demo", scope, rows, activity_data=info, connections=links, review=review, captured=stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
 
 
 def console(port=0, browser=True, demo=False):
     operation = threading.Lock()
+    pending = {}
     status = {"ok":True,"progress":""}
     def progress(message):
         status["progress"]=message
@@ -290,14 +308,14 @@ def console(port=0, browser=True, demo=False):
                                        storage=str(HOME / "history.sqlite"), library=library(conn))))
 
         def do_POST(self):
-            if self.path not in ("/publish","/edit","/session","/signin","/read") or not self.authorized() or self.headers.get("Origin") != origin:
+            if self.path not in ("/publish","/edit","/activity","/session","/signin","/read") or not self.authorized() or self.headers.get("Origin") != origin:
                 return self.send_error(403)
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 65536:
                     return self.send_error(400)
                 req = json.loads(self.rfile.read(size))
-                if self.path in ("/session","/signin","/read"):
+                if self.path in ("/activity","/session","/signin","/read"):
                     if demo or not isinstance(req,dict):
                         return self.send_error(403)
                     if not operation.acquire(blocking=False):
@@ -306,6 +324,16 @@ def console(port=0, browser=True, demo=False):
                         if self.path == "/session":
                             detected.update(sessions())
                             return self.send(payload(detected))
+                        if self.path == "/activity":
+                            if req.get("consent") is not True:
+                                return self.send_error(403)
+                            snaps={s["id"]:s for s in history()}
+                            report=activity.lookup(snaps[req["baseline"]],snaps[req["id"]],req.get("profile") or "default",
+                                                   req.get("region",""),req.get("project",""))
+                            ticket=secrets.token_urlsafe(24)
+                            pending.clear()
+                            pending[ticket]=(req["id"],report)
+                            return self.send(payload(dict(ticket=ticket,report=report)))
                         provider = req["provider"]
                         if provider not in TOOLS or req.get("consent") is not True:
                             return self.send_error(403)
@@ -340,6 +368,11 @@ def console(port=0, browser=True, demo=False):
                         edit(conn, req)
                     return self.send(b'{"ok":true}')
                 snap = next(s for s in history() if s["id"] == req["id"])
+                if req.get("ticket"):
+                    key,report=pending[req["ticket"]]
+                    if key!=snap["id"]:
+                        return self.send_error(400)
+                    snap["activity"]=report
                 publish(snap, req["code"])
                 self.send(b'{"ok":true}')
             except (ValueError, KeyError, TypeError, StopIteration, sqlite3.Error, OSError, http.client.HTTPException):
@@ -392,6 +425,7 @@ def main():
         sub.add_argument("--profile", default="default")
         if action == "capture":
             sub.add_argument("--label", default="")
+            sub.add_argument("--deep",action="store_true",help="Include Azure settings or AWS Config metadata")
             sub.add_argument("account", help="Azure subscription ID / AWS region / GCP project")
             sub.add_argument("scope", help="Resource group / CloudFormation stack / Compute zone")
     parser.add_argument("--no-browser",action="store_true")
@@ -402,6 +436,15 @@ def main():
     demo = commands.add_parser("demo",help="Open a temporary console with fictional data")
     demo.add_argument("--port",type=int,default=0)
     demo.add_argument("--no-browser",action="store_true")
+    analyze=commands.add_parser("analyze", help="Rescore a local snapshot offline and save a labelled copy")
+    analyze.add_argument("id",nargs="?")
+    analyze.add_argument("--scoring",type=Path,help="Path to scoring.json or a numeric override object")
+    events=commands.add_parser("activity", help="Look up provider changes between two snapshots without saving them")
+    events.add_argument("old")
+    events.add_argument("new")
+    events.add_argument("--profile",default="default")
+    events.add_argument("--region",default="")
+    events.add_argument("--project",default="")
     diff=commands.add_parser("diff",help="Compare two snapshots and write a CSV")
     diff.add_argument("old")
     diff.add_argument("new")
@@ -419,7 +462,7 @@ def main():
     org.add_argument("--profile",default="default")
     org.add_argument("--aggregator",default="",help="Optional AWS Config aggregator name")
     org.add_argument("--label",default="")
-    org.add_argument("--deep",action="store_true", help="Include optional Azure settings via read-only ARM requests")
+    org.add_argument("--deep",action="store_true", help="Include additional Azure or AWS Config settings")
     collect = commands.add_parser("collect",help="Read a selected Azure subscription through Resource Graph")
     collect.add_argument("--deep",action="store_true",help="Include optional settings via read-only ARM requests")
     for command in (collect,org):
@@ -453,6 +496,16 @@ def main():
         return
     if args.cmd == "prune":
         prune(args.days,args.yes)
+    elif args.cmd=="analyze":
+        original=next(s for s in history() if not args.id or s["id"]==args.id)
+        settings=scoring.profile(assessment.config(),json.loads(args.scoring.read_text()) if args.scoring else None)
+        s,n,total=scoring.rescore(original,settings)
+        result=save(s["provider"],s["account"],s["scope"],s["resources"],s["capturedAt"],s.get("missing"),
+                    s.get("checks"),s.get("connections"),s["review"],"Rescored",s.get("collection"),settings)
+        print(f"Rescored {n} of {total} exposures. {total-n} ratings only. Saved copy:",result["id"])
+    elif args.cmd=="activity":
+        snaps={s["id"]:s for s in history()}
+        print(json.dumps(activity.lookup(snaps[args.old],snaps[args.new],args.profile,args.region,args.project),indent=2))
     elif args.cmd in ("diff","kpi"):
         snaps={s["id"]:s for s in history()}
         if args.cmd=="diff":
@@ -469,7 +522,7 @@ def main():
         snap = read_scope("azure",args.subscription,"","default",args.label,True,deep=args.deep_filter or args.deep)
         print("Saved locally:",snap["id"],len(snap["resources"]),"resources")
     elif args.cmd == "capture":
-        snap = read_scope(args.provider,args.account,args.scope,args.profile,args.label)
+        snap = read_scope(args.provider,args.account,args.scope,args.profile,args.label,deep=args.deep)
         print("Saved locally:",snap["id"],len(snap["resources"]),"resources")
     elif args.cmd == "import-inventory":
         stamp, rows, missing, links, review = read_inventory(args.file, with_review=True)
@@ -499,7 +552,7 @@ def main():
             if not isinstance(links, list):
                 raise ValueError("Expected an array of connections.")
             copy = save(snap["provider"], snap["account"], snap["scope"], snap["resources"],
-                        snap["capturedAt"], snap.get("missing"), snap.get("checks"), links, snap.get("review"), collection=snap.get("collection"))
+                        snap["capturedAt"], snap.get("missing"), snap.get("checks"), links, snap.get("review"), collection=snap.get("collection"),settings=snap.get("scoring"))
             print("Saved linked snapshot:", copy["id"])
         elif args.cmd == "excel":
             print(workbook(snap))

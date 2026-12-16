@@ -97,6 +97,18 @@ Open **Public exposure** and select a resource to locate it. Try `stretailarchiv
 
 </details>
 
+## Review changes and scores
+
+- In **Drift**, select an earlier snapshot and choose **Read activity**. Azure uses Resource Graph, AWS uses CloudTrail and Google Cloud uses Admin Activity logs. Matching events show the actor, time and operation. The local lookup is temporary. **Include activity and actor identities** adds the selected comparison to an upload. Publish both snapshots to see it in ORBIQ.
+- In **Reports → Offline rescoring**, adjust the weights, production multiplier or rating thresholds. The preview updates both snapshots. **Restore captured scores** resets it. For a permanent copy, save numeric overrides such as `{"storage_blob_public": 10}` in `weights.json` and run the commands below.
+
+```sh
+python3 orbiq-cloudtwin.pyz list
+python3 orbiq-cloudtwin.pyz analyze SNAPSHOT_ID --scoring weights.json
+```
+
+AWS Config settings are optional. Google Cloud project reads include reported access settings. Missing policies and inherited controls leave effective access unknown.
+
 ## Import an existing NetMap snapshot
 
 Run these commands beside the downloaded file. Replace the path and use one series name per scope.
@@ -122,4 +134,4 @@ For custom links, run `python3 orbiq-cloudtwin.pyz connections SNAPSHOT_ID links
 
 Publishing is optional. The updated connector compresses snapshots over 2 MB. Both ends must support the new limits of 48 MB of JSON and 3.9 MB compressed. Cloud credentials stay local.
 
-See [snapshot imports, connections and exports](methodology/README.md). Developed by **ORBIQ Lab**.
+See [snapshot imports, connections and exports](methodology/README.md). Developed by **ORBIQ Lab** · [MIT license](LICENSE).

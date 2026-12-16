@@ -10,6 +10,48 @@ const pathField = z
   .max(4096)
   .regex(/^[^\x00-\x1f\x7f]+$/);
 const scope = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/);
+const numberWeight = z.number().int().min(0).max(1000);
+const factor = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
+export const scoringSchema = z
+  .object({
+    weights: z
+      .record(factor, numberWeight)
+      .refine((w) => Object.keys(w).length <= 64),
+    multiplier: z.number().min(0).max(10),
+    ratings: z
+      .object({
+        Critical: numberWeight,
+        High: numberWeight,
+        Medium: numberWeight,
+      })
+      .strict()
+      .refine((r) => r.Critical > r.High && r.High > r.Medium),
+  })
+  .strict();
+export type Scoring = z.infer<typeof scoringSchema>;
+const activitySchema = z
+  .object({
+    baseline: z.string().uuid(),
+    start: z.string().datetime(),
+    end: z.string().datetime(),
+    partial: z.boolean(),
+    events: z
+      .array(
+        z
+          .object({
+            resourceId: pathField.max(1024),
+            at: z.string().datetime(),
+            action: field,
+            actor: field,
+            client: field,
+            fields: z.array(field).max(32),
+          })
+          .strict(),
+      )
+      .max(2000),
+  })
+  .strict();
+export type Activity = z.infer<typeof activitySchema>;
 export const snapshotSchema = z
   .object({
     version: z.literal(1),
@@ -18,6 +60,8 @@ export const snapshotSchema = z
     provider: z.enum(["azure", "aws", "gcp"]),
     account: scope,
     scope,
+    activity: activitySchema.optional(),
+    scoring: scoringSchema.optional(),
     missing: z.array(field).max(20).optional(),
     checks: z
       .array(
@@ -54,6 +98,8 @@ export const snapshotSchema = z
             rating: field.optional(),
             confidence: field.optional(),
             code: field.optional(),
+            fixedBase: numberWeight.optional(),
+            factors: z.array(factor).min(1).max(8).optional(),
             score: field.optional(),
             resource: field.optional(),
             mechanism: field.optional(),
@@ -126,6 +172,22 @@ export const snapshotSchema = z
   })
   .strict()
   .refine((s) => {
+    if (
+      s.activity &&
+      (s.activity.baseline === s.id ||
+        s.activity.events.some(
+          (e) =>
+            Date.parse(e.at) < Date.parse(s.activity!.start) ||
+            Date.parse(e.at) > Date.parse(s.activity!.end),
+        ))
+    )
+      return false;
+    if (
+      s.review?.some((r) =>
+        r.factors?.some((k) => typeof s.scoring?.weights[k] !== "number"),
+      )
+    )
+      return false;
     const ids = new Set(s.resources.map((r) => r.id));
     const seen = new Set<string>();
     if (s.review?.some((r) => r.resourceId && !ids.has(r.resourceId)))

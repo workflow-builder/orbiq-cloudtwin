@@ -49,7 +49,19 @@ import {
 
 const display = (s: Snapshot) =>
   new Date(s.capturedAt).toLocaleString() + " · " + s.id.slice(0, 6);
+import {
+  ActivityTools,
+  ActivityCell,
+  ScoringPanel,
+  rescore,
+  type Attachment,
+  type Lookup,
+} from "./Analysis";
+import type { Scoring, Activity } from "./model";
 type Props = {
+  attach: (a?: Attachment) => void;
+  attachment?: Attachment;
+  lookup?: Lookup;
   series: Snapshot[];
   snap: Snapshot;
   controls: React.ReactNode;
@@ -374,8 +386,8 @@ function History({
 
 export function Review(props: Props) {
   const {
-    series,
-    snap,
+    series: originals,
+    snap: captured,
     select,
     library,
     edit,
@@ -384,6 +396,12 @@ export function Review(props: Props) {
     connect,
     demo,
   } = props;
+  const [profile, apply] = useState<Scoring>();
+  const series = React.useMemo(
+    () => (profile ? originals.map((s) => rescore(s, profile)) : originals),
+    [originals, profile],
+  );
+  const snap = series[originals.indexOf(captured)];
   const columns = providerColumns(snap.provider);
   const initial: View = {
     ...emptyView,
@@ -436,6 +454,18 @@ export function Review(props: Props) {
     baseline === "none"
       ? undefined
       : (older.find((s) => s.id === baseline) ?? older[0]);
+  const attached =
+    props.attachment?.id === snap.id ? props.attachment.report : snap.activity;
+  const activity =
+    previous && attached?.baseline === previous.id ? attached : undefined;
+  const byResource = React.useMemo(() => {
+    const grouped = new Map<string, Activity["events"]>();
+    for (const event of activity?.events ?? []) {
+      if (!grouped.has(event.resourceId)) grouped.set(event.resourceId, []);
+      grouped.get(event.resourceId)!.push(event);
+    }
+    return grouped;
+  }, [activity]);
   const options = library.views[source(snap)] ?? [];
   const label = (s: Snapshot) =>
     [library.labels[s.id], display(s)].filter(Boolean).join(" · ");
@@ -734,7 +764,9 @@ export function Review(props: Props) {
     : coverageReview?.category === "Partial"
       ? "Partial exposure review. Check missing data in Coverage."
       : !coverageReview
-        ? "Grouped exposure totals only."
+        ? snap.provider === "azure"
+          ? "Grouped exposure totals only."
+          : "Configuration only · effective access unknown."
         : "";
   const subsets: [string, Resource[]][] = [
     [names.groups, current.filter(isDirectory)],
@@ -893,6 +925,7 @@ export function Review(props: Props) {
             aria-label="Baseline"
             value={previous?.id ?? "none"}
             onChange={(e) => {
+              props.attach(undefined);
               compare(e.target.value);
               changesOnly(e.target.value !== "none");
             }}
@@ -908,6 +941,9 @@ export function Review(props: Props) {
         <button className="chip warn" onClick={() => show("Coverage")}>
           Coverage{coverage.length ? " · " + coverage.length : ""}
         </button>
+        {profile && (
+          <button onClick={() => apply(undefined)}>Reset score preview</button>
+        )}
         <span className="spacer" />
         <button onClick={() => show("Reports")}>KPIs</button>
         <button className="primary" onClick={() => exportFile("xlsx")}>
@@ -1465,6 +1501,9 @@ export function Review(props: Props) {
                           <div key={i}>
                             {d.name} · {d.field}　{d.previous} → {d.current} ·{" "}
                             {explain(d)}
+                            {activity && (
+                              <ActivityCell events={byResource.get(d.id)} />
+                            )}
                           </div>
                         ))}
                       </div>
@@ -1615,6 +1654,30 @@ export function Review(props: Props) {
                           Open changes on map
                         </button>
                       </div>
+                      <ActivityTools
+                        key={previous.id}
+                        snap={snap}
+                        previous={previous}
+                        lookup={props.lookup}
+                        attach={props.attach}
+                        activity={activity}
+                      />
+                      {activity && activity.events.length > 0 && (
+                        <details className="ct-activity">
+                          <summary>View activity for this scope</summary>
+                          {Array.from(byResource, ([id, events]) => {
+                            const r = index.get(id);
+                            return (
+                              r && (
+                                <div key={id}>
+                                  <b>{r.name}</b>
+                                  <ActivityCell events={events} />
+                                </div>
+                              )
+                            );
+                          })}
+                        </details>
+                      )}
                       {gaps.detailed && (
                         <div className="ct-note">
                           Collection depth changed. Diagnostics excluded.
@@ -1644,6 +1707,7 @@ export function Review(props: Props) {
                               <th>Before</th>
                               <th>After</th>
                               <th>What it means</th>
+                              {activity && <th>Activity · UTC</th>}
                             </tr>
                           </thead>
                           <tbody>
@@ -1673,6 +1737,13 @@ export function Review(props: Props) {
                                     <td>{d.previous}</td>
                                     <td>{d.current}</td>
                                     <td title={explain(d)}>{explain(d)}</td>
+                                    {activity && (
+                                      <td>
+                                        <ActivityCell
+                                          events={byResource.get(d.id)}
+                                        />
+                                      </td>
+                                    )}
                                   </tr>
                                 );
                               })}
@@ -1774,6 +1845,12 @@ export function Review(props: Props) {
                 )}
                 {tab === "Reports" && (
                   <div className="ct-panel">
+                    <ScoringPanel
+                      snap={captured}
+                      previous={previous}
+                      value={profile}
+                      apply={apply}
+                    />
                     <h3>Periodic review</h3>
                     <p>
                       {view.name || snap.scope} · {label(snap)}

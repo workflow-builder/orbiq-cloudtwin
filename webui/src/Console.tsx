@@ -1,3 +1,4 @@
+import type { Attachment, Lookup } from "./Analysis";
 import { Review } from "./Review";
 import React, { useState } from "react";
 import { source, type Snapshot, type Library, type Edit } from "./model";
@@ -6,6 +7,7 @@ import "./workspace.css";
 
 type Props = {
   initialId?: string;
+  authorize?: boolean;
   resumeKey?: string;
   compareTo?: string;
   connect?: (snapshot?: Snapshot) => void;
@@ -15,18 +17,21 @@ type Props = {
   edit: (e: Edit) => Promise<void>;
   loadMore?: () => void;
   lab?: string;
-  publish?: (id: string, code: string) => Promise<void>;
+  lookup?: Lookup;
+  publish?: (id: string, code: string, ticket?: string) => Promise<void>;
   issue?: () => Promise<string>;
   refresh: () => void;
 };
 export function CloudTwin({
   initialId,
+  authorize,
   resumeKey,
   compareTo,
   connect,
   demo,
   history,
   lab,
+  lookup,
   publish,
   issue,
   refresh,
@@ -43,10 +48,12 @@ export function CloudTwin({
         return initialId ?? "";
       }
     }),
-    [dialog, open] = useState(false);
+    [dialog, open] = useState(!!authorize && !!issue);
   const [code, setCode] = useState(""),
     [message, status] = useState(""),
     [busy, setBusy] = useState(false);
+  const [attachment, attach] = useState<Attachment>();
+  const [include, setInclude] = useState(false);
   const snap = history.find((s) => s.id === selected) ?? history[0];
   const seen = new Set<string>();
   const sources = history.filter((s) => {
@@ -71,6 +78,8 @@ export function CloudTwin({
     try {
       if (resumeKey) sessionStorage.setItem(resumeKey, id);
     } catch {}
+    attach(undefined);
+    setInclude(false);
     select(id);
     status("");
     setCode("");
@@ -86,7 +95,11 @@ export function CloudTwin({
           "Valid for five minutes and one upload. Keep this code private.",
         );
       } else if (publish) {
-        await publish(snap.id, code.trim());
+        await publish(
+          snap.id,
+          code.trim(),
+          include && attachment?.id === snap.id ? attachment.ticket : undefined,
+        );
         setCode("");
         status("Published. Refresh CloudTwin in Lab to view the snapshot.");
       }
@@ -119,6 +132,7 @@ export function CloudTwin({
         onClick={() => {
           if (snap) select(snap.id);
           status("");
+          setInclude(false);
           open(true);
         }}
       >
@@ -131,6 +145,9 @@ export function CloudTwin({
       {snap ? (
         <Review
           key={snap.id}
+          lookup={lookup}
+          attach={attach}
+          attachment={attachment}
           compareTo={
             snap.id === initialId && series.some((s) => s.id === compareTo)
               ? compareTo
@@ -204,7 +221,27 @@ export function CloudTwin({
                   <a href={lab} rel="noreferrer" target="_blank">
                     Sign in at {new URL(lab!).host} and select Connect CLI ↗
                   </a>
-                  <pre>{JSON.stringify(snap, null, 2)}</pre>
+                  {attachment?.id === snap.id && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={include}
+                        onChange={(e) => setInclude(e.target.checked)}
+                      />{" "}
+                      Include activity and actor identities (
+                      {attachment.report.events.length} events). This replaces
+                      any previous activity attachment for this snapshot.
+                    </label>
+                  )}
+                  <pre>
+                    {JSON.stringify(
+                      include && attachment?.id === snap.id
+                        ? { ...snap, activity: attachment.report }
+                        : snap,
+                      null,
+                      2,
+                    )}
+                  </pre>
                   <input
                     aria-label="Single-use code"
                     placeholder="Single-use code"

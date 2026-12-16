@@ -6,9 +6,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 if __package__:
-    from . import analyze, queries, deepscan
+    from . import analyze, queries, deepscan, scoring
 else:
-    import analyze, queries, deepscan
+    import analyze, queries, deepscan, scoring
 
 NETWORK = {
     "vnets": "virtualnetworks", "subnets": "virtualnetworks",
@@ -30,7 +30,15 @@ def config():
 
 
 def evaluate(data):
-    result = analyze.Analysis(data, config(), lambda *_: None)
+    class RecordedAnalysis(analyze.Analysis):
+        def expose(self, *args, **kwargs):
+            super().expose(*args, **kwargs)
+            base = args[8] if len(args)>8 else kwargs["base"]
+            if isinstance(base, scoring.Weight):
+                self.exposure[-1]["factors"] = base.keys
+            else:
+                self.exposure[-1]["fixedBase"] = int(base)
+    result = RecordedAnalysis(data, scoring.record(config()), lambda *_: None)
     for run in (result.hierarchy, result.topology, result.egress, result.overlaps, result.nsgs,
                 result.exposure_pass, result.nsg_findings, result.private_endpoints,
                 result.diagnostics, result.rollup):
@@ -68,6 +76,10 @@ def project(review, index, owners, exposures, findings):
                   environment=e.get("env"), rating=e.get("rating"), confidence=e.get("confidence"),
                   code=e.get("code"), score=str(e.get("score")) if e.get("score") is not None else "",
                   mechanism=e.get("mechanism"), protection=protection)
+        if e.get("factors"):
+            review[-1]["factors"] = list(e["factors"])
+        if "fixedBase" in e:
+            review[-1]["fixedBase"] = e["fixedBase"]
         if row and e.get("rating") in analyze.SEV_RANK:
             if analyze.SEV_RANK[e["rating"]] > analyze.SEV_RANK.get(row.get("exposure"),-1):
                 row["exposure"] = e["rating"]

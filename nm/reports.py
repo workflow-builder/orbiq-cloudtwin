@@ -112,6 +112,39 @@ def read_profile(path):
     return profile or None
 
 
+def restore_factors(conn, tables, exposures):
+    """Replay a completed database in memory, retaining only confirmed weight names."""
+    if "raw_subs" not in tables:
+        return
+    data = {}
+    try:
+        for key in assessment.queries.DATASETS:
+            if "raw_"+key in tables:
+                records = conn.execute(f'SELECT data FROM "raw_{key}" LIMIT 100001')
+                data[key] = [json.loads(row[0]) for row in records]
+                if len(data[key])>100000:
+                    return
+        if "raw_deep" in tables:
+            data["raw_deep"]=[dict(r) for r in conn.execute("SELECT * FROM raw_deep LIMIT 100001")]
+        found={}
+        for e in assessment.evaluate(data).exposure:
+            # The reference multiplier distinguishes production from all other environments.
+            identity=(e["id"],e["mechanism"],e["score"],e["env"]=="prd")
+            found.setdefault(identity,set()).add((tuple(e.get("factors",())),e.get("fixedBase")))
+        for e in exposures:
+            key=(str(e["id"]).lower(),e["mechanism"],e.get("score"),e.get("env")=="prd")
+            matches=found.get(key,set())
+            if len(matches)==1:
+                factors,base=next(iter(matches))
+                if factors:
+                    e["factors"]=factors
+                elif base is not None:
+                    e["fixedBase"]=base
+    except (sqlite3.Error, KeyError, TypeError, AttributeError, IndexError, ValueError):
+        # Earlier database formats still have usable recorded scores.
+        return
+
+
 def read_inventory(path, *, with_review=False):
     """Project normalized tables from one completed, operator-selected database."""
     import hashlib
@@ -277,6 +310,7 @@ def read_inventory(path, *, with_review=False):
                             row[k]=v
                     rows.append(row)
                     index[rid]=row
+                restore_factors(conn,tables,exposures)
                 assessment.project(review,index,owners,exposures,[])
                 detailed.add("exposure")
                 review.append(dict(table="Coverage",name="Azure configuration review",category="Imported review",count=1))

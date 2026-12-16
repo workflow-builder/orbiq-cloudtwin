@@ -257,6 +257,10 @@ export function report(
         {
           ...s,
           checks: rows.length === s.resources.length ? s.checks : undefined,
+          activity: s.activity && {
+            ...s.activity,
+            events: s.activity.events.filter((e) => ids.has(e.resourceId)),
+          },
           resources: rows,
           review,
           connections,
