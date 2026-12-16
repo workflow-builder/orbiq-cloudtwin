@@ -78,7 +78,7 @@ export type Props = {
   series: Snapshot[];
   snap: Snapshot;
   connector?: React.ReactNode;
-  authorizeSnapshot?: () => void;
+  newSnapshot?: React.ReactNode;
   controls: React.ReactNode;
   connect?: () => void;
   sources: Snapshot[];
@@ -1126,6 +1126,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
         <button className="primary" onClick={() => exportFile("xlsx")}>
           Export Excel
         </button>
+        {props.newSnapshot}
         <button onClick={() => exportFile("zip")}>
           {props.loadedBranches?.length ? "Scope bundle" : "Snapshot bundle"}
         </button>

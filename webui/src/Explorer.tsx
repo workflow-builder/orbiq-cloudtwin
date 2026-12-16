@@ -648,11 +648,13 @@ export function Explorer(
   return (
     <>
       <div id="top" className="ct-map-top">
+        {props.connector}
         <CloudTwinBrand />
         <label>
           Snapshot{" "}
           <select
             aria-label="Snapshot"
+            title={label(snap)}
             value={id}
             onChange={(e) => select(e.target.value)}
           >
@@ -705,54 +707,55 @@ export function Explorer(
         <span className="scope-label" title={scoped.name}>
           Scope: {scoped.name}
         </span>
-        <span className="spacer" />
-        <button
-          disabled={!canExport}
-          onClick={() =>
-            run(async (c) =>
-              reportText(
-                await kpi(c, snap, branches, scoped.name, before, totals.Drift),
-              ),
-            )
-          }
-        >
-          KPIs
-        </button>
-        <button
-          className="primary"
-          disabled={!canExport}
-          onClick={() =>
-            run((c) =>
-              excel(
-                c,
-                snap,
-                branches,
-                scoped.name,
-                scoped.list,
-                owners,
-                before,
-                totals.Drift,
-              ),
-            )
-          }
-        >
-          Export Excel
-        </button>
-        {props.connector || (
+        <div className="ct-map-actions">
           <button
-            onClick={props.authorizeSnapshot}
-            title="Use the local connector to take a new snapshot, then publish it here"
+            disabled={!canExport}
+            onClick={() =>
+              run(async (c) =>
+                reportText(
+                  await kpi(
+                    c,
+                    snap,
+                    branches,
+                    scoped.name,
+                    before,
+                    totals.Drift,
+                  ),
+                ),
+              )
+            }
           >
-            New snapshot
+            KPIs
           </button>
-        )}
-        <button
-          disabled={!canExport}
-          title="Download the entire snapshot, including all scopes"
-          onClick={() => run((c) => bundle(c, snap))}
-        >
-          Snapshot bundle
-        </button>
+          <button
+            className="primary"
+            disabled={!canExport}
+            onClick={() =>
+              run((c) =>
+                excel(
+                  c,
+                  snap,
+                  branches,
+                  scoped.name,
+                  scoped.list,
+                  owners,
+                  before,
+                  totals.Drift,
+                ),
+              )
+            }
+          >
+            Export Excel
+          </button>
+          {props.newSnapshot}
+          <button
+            disabled={!canExport}
+            title="Download the entire snapshot, including all scopes"
+            onClick={() => run((c) => bundle(c, snap))}
+          >
+            Snapshot bundle
+          </button>
+        </div>
       </div>
       {report && (
         <dialog

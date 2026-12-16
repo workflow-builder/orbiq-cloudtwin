@@ -113,10 +113,25 @@
   background: var(--panel);
   box-shadow: -3px 0 0 10px var(--panel);
 }
-.ct-workspace #top .ct-connector:disabled {
+.ct-workspace #top a.ct-connector {
+  text-decoration: none;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  padding: 3px 9px;
+}
+.ct-workspace #top .ct-new-snapshot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.ct-workspace #top .ct-connector:disabled,
+.ct-workspace #top .ct-new-snapshot:disabled {
   cursor: wait;
   color: var(--muted);
 }
+.ct-workspace #top a.ct-connector:hover,
 .ct-workspace #top .ct-connector:enabled:hover {
   border-color: var(--accent);
 }
@@ -1223,10 +1238,12 @@
 @media(max-width:900px){.ct-workspace .ct-side-open{display:block}}
 
 /* Indexed network review. Keep the directory and tables independently scrollable. */
-.ct-workspace #top.ct-map-top{gap:6px; font-size:12px;flex-wrap:wrap;height:auto;min-height:44px;padding:6px 10px}
+.ct-workspace #top.ct-map-top{gap:5px;font-size:12px;flex-wrap:wrap;height:auto;min-height:44px;padding:6px 8px}
+.ct-workspace #top.ct-map-top .ct-map-actions{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap;margin-left:auto;max-width:100%}
+.ct-workspace #top.ct-map-top button,.ct-workspace #top.ct-map-top a.ct-connector{padding-inline:6px}
 .ct-workspace:has(> .ct-map-top){display:flex;flex-direction:column}
 .ct-workspace #top.ct-map-top .ct-connector{position:static;box-shadow:none}
-.ct-workspace #top.ct-map-top select{max-width:clamp(104px,9vw,160px)}
+.ct-workspace #top.ct-map-top select{max-width:clamp(96px,8vw,160px)}
 .ct-workspace #top.ct-map-top .scope-label{max-width:13vw;background:var(--bg);border-radius:5px}
 .ct-workspace #app.ct-map{flex:1;min-height:0;height:auto}
 .ct-workspace #app.ct-map #side{font-size:12px}

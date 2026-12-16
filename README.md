@@ -72,6 +72,8 @@ Both the connector and the command run the same Python collector. It reuses HTTP
 
 Azure reads remove repeated Resource Graph IDs before counting resources and report the total in **Coverage**. If a resource changes between pages, CloudTwin keeps the first version and counts the change separately. Inactive subscriptions stay in the directory. Unfinished queries and missing details are flagged as coverage gaps. A failed read with no usable inventory leaves the previous snapshot intact. Large maps open in expandable ranges. Choose **Load older sources** to bring earlier snapshots into memory.
 
+Use **← Connector** to choose a cloud from scratch. **New snapshot** starts with the saved scope. Both wait for **Allow read-only access**. Choose **View saved snapshots** to return to your previous map.
+
 In the saved map, **Scope** filters subscription and VNet names. Save a scope or use **More filters** to narrow the list. Click a box, line or subscription to open **Selection**. The chip above the tables clears the selection filter. Right-click a box for its neighbourhood.
 
 **KPIs** and **Export Excel** use the sidebar scope. **Snapshot bundle** downloads the whole saved snapshot, including hidden branches. Older captures can lack hub references or detailed columns. Choose **New snapshot** to refresh them.

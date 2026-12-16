@@ -87,6 +87,17 @@ print(len(app["payload"](snap)))
       ? page.screenshot({ path: join(process.env.CT_SHOTS, name + ".png") })
       : null;
   await page.waitForTimeout(300);
+  const actions = page.locator("#top .ct-map-actions button");
+  assert.deepEqual(
+    (await actions.allTextContents()).map((s) => s.trim()),
+    ["KPIs", "Export Excel", "New snapshot", "Snapshot bundle"],
+  );
+  assert.equal(
+    await actions.evaluateAll(
+      (buttons) => new Set(buttons.map((b) => b.offsetTop)).size,
+    ),
+    1,
+  );
   await shot("scope");
   assert.equal(await page.locator(".nm-hub").count(), 3);
   assert.match(await page.locator("#top").innerText(), /3 hubs inferred.*yes/);
@@ -177,6 +188,22 @@ print(len(app["payload"](snap)))
     .getByText("web-3", { exact: true })
     .first()
     .waitFor();
+  await page.reload();
+  await page.locator(".nm-hub").first().waitFor();
+  const back = page.getByRole("button", { name: "Connector", exact: true });
+  for (const width of [1450, 1024, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    const box = await back.boundingBox();
+    assert(box && box.x >= 0 && box.x + box.width <= width && box.y < 60);
+  }
+  await back.click();
+  await page.getByText("LOCAL CONNECTOR", { exact: true }).waitFor();
+  await page.getByRole("button", { name: /View saved snapshots/ }).click();
+  await back.waitFor();
+  assert.equal(
+    await page.getByLabel("Snapshot", { exact: true }).inputValue(),
+    snap.id,
+  );
   assert.deepEqual(errors, []);
   console.log("Hubs, filters, selection, exports and investigation passed.");
 } finally {

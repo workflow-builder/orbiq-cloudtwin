@@ -26,7 +26,10 @@ type Props = {
   authorize?: boolean;
   resumeKey?: string;
   compareTo?: string;
-  connect?: (snapshot?: Snapshot) => void;
+  connect?: (
+    snapshot: Snapshot | undefined,
+    intent: "connector" | "snapshot",
+  ) => void;
   demo?: boolean;
   history: Snapshot[];
   library: Library;
@@ -142,28 +145,43 @@ export function CloudTwin({
     }
   }
   const action = publish ? "Publish to ORBIQ" : "Connect CLI";
-  const connector = connect && (
+  const reading = readState === "running";
+  const connector = connect ? (
     <button
       className="ct-connector"
-      title={
-        readState === "running"
-          ? "A read is in progress"
-          : demo
-            ? "Open the local connector"
-            : "Choose a cloud and approve a new snapshot in the connector"
-      }
-      disabled={readState === "running"}
-      onClick={() => connect(snap)}
+      title={reading ? "A read is in progress" : "Back to the local connector"}
+      disabled={reading}
+      onClick={() => connect(snap, "connector")}
     >
-      {demo ? (
-        <>
-          <ArrowLeft size={15} aria-hidden="true" /> Connector
-        </>
-      ) : (
-        <>
-          <Plus size={15} aria-hidden="true" /> New snapshot
-        </>
-      )}
+      <ArrowLeft size={15} aria-hidden="true" /> Connector
+    </button>
+  ) : issue ? (
+    <a
+      className="ct-connector"
+      title="Back to CloudTwin in Connectors"
+      href="/lab/connectors"
+    >
+      <ArrowLeft size={15} aria-hidden="true" /> Connector
+    </a>
+  ) : null;
+  function authorizeSnapshot() {
+    status("");
+    open(true);
+  }
+  const newSnapshot = !demo && (connect || issue) && (
+    <button
+      className="ct-new-snapshot"
+      title={
+        reading
+          ? "A read is in progress"
+          : connect
+            ? "Choose a cloud and approve a new snapshot in the connector"
+            : "Use the local connector to take a new snapshot, then publish it here"
+      }
+      disabled={reading}
+      onClick={connect ? () => connect(snap, "snapshot") : authorizeSnapshot}
+    >
+      <Plus size={15} aria-hidden="true" /> New snapshot
     </button>
   );
   const controls = (
@@ -218,14 +236,7 @@ export function CloudTwin({
         <Review
           key={snap.id}
           browse={browse}
-          authorizeSnapshot={
-            issue
-              ? () => {
-                  status("");
-                  open(true);
-                }
-              : undefined
-          }
+          newSnapshot={newSnapshot}
           sketch={() => draw(true)}
           lookup={lookup}
           attach={attach}
@@ -245,7 +256,7 @@ export function CloudTwin({
             connector,
             connect:
               connect && !demo && readState !== "running"
-                ? () => connect(snap)
+                ? () => connect(snap, "snapshot")
                 : undefined,
             controls,
             demo,
@@ -256,6 +267,7 @@ export function CloudTwin({
         <>
           <div id="top">
             {connector}
+            {newSnapshot}
             <div className="brand">
               <CloudTwinBrand />
             </div>

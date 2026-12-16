@@ -67,7 +67,7 @@ try {
   });
   page.setDefaultTimeout(7000);
   const connector = page.getByRole("button", {
-    name: "New snapshot",
+    name: "Connector",
     exact: true,
   });
 
@@ -392,6 +392,11 @@ esac
     await page.getByText("Choose a cloud").waitFor();
     assert.equal(checks, 1);
     assert(existsSync(join(folder, "cli-calls")));
+    await page.getByText("LOCAL CONNECTOR", { exact: true }).waitFor();
+    await page.reload();
+    await snapshots.waitFor();
+    assert.equal(await snapshots.inputValue(), earlier.id);
+    assert.equal(checks, 1);
     assert.deepEqual(mutations, []);
     console.log(
       "Latest saved snapshot opened without any CLI calls. Selection, refresh, cancellation and explicit consent passed.",

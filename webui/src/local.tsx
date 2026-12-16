@@ -176,12 +176,14 @@ function Start({
   data,
   open,
   prior,
+  returnTo,
   update,
 }: {
   begin: (read: ReadJob) => void;
   data: Data;
   open: (id: string) => void;
   prior?: Snapshot;
+  returnTo?: string;
   update: (providers: Providers) => void;
 }) {
   const [selected, select] = useState<Provider>(
@@ -301,7 +303,7 @@ function Start({
         data={data}
         open={open}
         disabled={!!working}
-        returnTo={prior?.id}
+        returnTo={returnTo}
       />
       <div className="ct-launcher">
         <aside>
@@ -340,9 +342,7 @@ function Start({
           </button>
         </aside>
         <div className="ct-panel">
-          <small>
-            {data.history.length ? "NEW SNAPSHOT" : "LOCAL CONNECTOR"}
-          </small>
+          <small>{prior ? "NEW SNAPSHOT" : "LOCAL CONNECTOR"}</small>
           <h2>Choose a cloud</h2>
           <p>
             Check the account and scope. Inventory is read once when you choose
@@ -930,6 +930,7 @@ function Local() {
   const [data, setData] = useState<Data>(),
     [id, setId] = useState(() => sessionStorage.getItem(resumeKey) ?? ""),
     [prior, keep] = useState<Snapshot>(),
+    [prefill, setPrefill] = useState(false),
     [compareTo, baseline] = useState<string>(),
     [offline, stop] = useState(false);
   function select(next: string) {
@@ -1109,12 +1110,15 @@ function Local() {
           initialId={id}
           resumeKey={resumeKey}
           compareTo={compareTo}
-          connect={(s) => {
+          connect={(s, intent) => {
             if (data.demo) return demoHelp.current?.showModal();
             if (job?.state === "running") return;
             dismiss(job);
             keep(s);
-            select("");
+            setPrefill(intent === "snapshot");
+            // Remember the selected map for View saved snapshots and a tab refresh.
+            if (s) sessionStorage.setItem(resumeKey, s.id);
+            setId("");
           }}
           demo={data.demo}
           library={data.library}
@@ -1190,7 +1194,8 @@ function Local() {
             }}
             data={data}
             update={(providers) => setData({ ...data, providers })}
-            prior={prior}
+            prior={prefill ? prior : undefined}
+            returnTo={prior?.id}
             open={openSaved}
           />
         </div>

@@ -124,6 +124,13 @@ print(json.dumps(data))
         );
       } else await click(page, "Open snapshot");
       const inspect = async (p) => {
+        if (p === hosted?.page) {
+          const back = p
+            .locator("#top")
+            .getByRole("link", { name: "Connector", exact: true });
+          await back.waitFor();
+          assert.equal(await back.getAttribute("href"), "/lab/connectors");
+        }
         if (provider === "Microsoft Azure") {
           await p.locator(".nm-sub").getByText(leaf, { exact: true }).waitFor();
           await p
@@ -220,6 +227,44 @@ print(json.dumps(data))
       };
       await page.locator(".nm-sub").getByText(leaf, { exact: true }).waitFor();
       await page.reload();
+      if (provider === "Microsoft Azure") {
+        const reads = [];
+        page.on("request", (request) => {
+          const path = new URL(request.url()).pathname;
+          if (["/read", "/signin", "/activity", "/publish"].includes(path))
+            reads.push(path);
+        });
+        const back = page.getByRole("button", {
+          name: "Connector",
+          exact: true,
+        });
+        await back.waitFor();
+        const snap = page.getByLabel("Snapshot", { exact: true });
+        const id = await snap.inputValue();
+        for (const [name, repeat] of [
+          ["Connector", false],
+          ["New snapshot", true],
+        ]) {
+          await click(page, name);
+          await page
+            .getByText(repeat ? "NEW SNAPSHOT" : "LOCAL CONNECTOR", {
+              exact: true,
+            })
+            .waitFor();
+          assert.equal(
+            await page
+              .getByRole("checkbox", { name: /Entire tenant/ })
+              .isChecked(),
+            repeat,
+          );
+          await page
+            .getByRole("button", { name: /View saved snapshots/ })
+            .click();
+          await back.waitFor();
+          assert.equal(await snap.inputValue(), id);
+          assert.deepEqual(reads, []);
+        }
+      }
       const local = await inspect(page);
       if (hosted) {
         const history = await (
