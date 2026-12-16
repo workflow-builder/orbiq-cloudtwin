@@ -4,6 +4,8 @@ import argparse
 import datetime
 import getpass
 import gzip
+import hashlib
+import time
 import hmac
 import http.client
 import importlib.resources
@@ -124,13 +126,13 @@ def history_page(conn, offset, selected, budget=16_000_000):
     return docs, next_offset
 
 
-def read_organization(provider,account,profile="default",aggregator="",label="",progress=print,deep=False):
+def read_organization(provider,account,profile="default",aggregator="",label="",progress=print,deep=False,preview=None):
     if provider=="azure":
-        result=organization.azure(account,progress,deep)
+        result=organization.azure(account,progress,deep,preview)
     elif provider=="aws":
-        result=organization.aws(account,profile,aggregator,progress,deep)
+        result=organization.aws(account,profile,aggregator,progress,deep,preview)
     elif provider=="gcp":
-        result=organization.gcp(account,progress,deep)
+        result=organization.gcp(account,progress,deep,preview)
     else:
         raise ReadError("Unsupported organization provider.")
     if provider=="azure":
@@ -139,7 +141,7 @@ def read_organization(provider,account,profile="default",aggregator="",label="",
     return save(provider,label=label,**result)
 
 
-def read_scope(provider, account, scope, profile, label="", subscription_wide=False, basic=False,deep=False,progress=print):
+def read_scope(provider, account, scope, profile, label="", subscription_wide=False, basic=False,deep=False,progress=print,preview=None):
     if not isinstance(label,str) or len(label)>60:
         raise ValueError("Invalid snapshot label.")
     progress("Reading cloud inventory")
@@ -148,7 +150,7 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
         return save("azure", sid, "azure-resource-list", rows, label=label,
                     checks=[dict(kind="Subscription resources",count=len(rows))])
     if provider == "azure" and subscription_wide:
-        sid, rows, links, review = azure_inventory(account,deep,progress)
+        sid, rows, links, review = azure_inventory(account,deep,progress,preview)
         return save("azure", sid, "azure-subscription", rows, label=label, connections=links, review=review,
                     checks=[dict(kind="Subscription resources", count=len(rows))],collection=dict(version="2026-12-15.2",detailed=bool(deep)))
     if provider == "gcp" and scope == "project-wide":
@@ -175,6 +177,69 @@ def payload(snap):
     return json.dumps(snap, separators=(",", ":"), ensure_ascii=False).encode()
 
 
+def batches(snapshot):
+    # Each part contains complete records. Keep the uncompressed response small too.
+    for kind in ("resources", "review", "connections", "events"):
+        rows = snapshot.get("activity", {}).get("events", []) if kind == "events" else snapshot.get(kind, [])
+        prefix = b'{"kind":"' + kind.encode() + b'","rows":['
+        chunk, size = [], 0
+        for row in rows:
+            raw = payload(row)
+            if len(raw) > 2_900_000:
+                raise ValueError("One record exceeds the batch size.")
+            if chunk and (size + len(raw) > 2_900_000 or len(chunk) >= 15000):
+                yield prefix + b",".join(chunk) + b"]}"
+                chunk, size = [], 0
+            chunk.append(raw)
+            size += len(raw)+1
+        if chunk:
+            yield prefix + b",".join(chunk) + b"]}"
+
+
+def publish_batches(snapshot, code, client, target):
+    header = dict(snapshot)
+    for key in ("resources", "review", "connections"):
+        if key in header:
+            header[key] = []
+    if "activity" in header:
+        header["activity"] = dict(header["activity"], events=[])
+    headers = {"Content-Type":"application/json", "X-CloudTwin-Code":code}
+
+    def send(path, body, compressed=False):
+        if compressed:
+            body = gzip.compress(body, compresslevel=3)
+        for attempt in range(4 if compressed else 1):
+            try:
+                with closing(client(target.hostname, target.port, timeout=120)) as conn:
+                    conn.request("POST", "/api/cloudtwin/"+path, body,
+                                 {**headers,"Content-Encoding":"gzip"} if compressed else headers)
+                    response = conn.getresponse()
+                    if response.status in (200, 201):
+                        return json.loads(response.read())
+                    if response.status not in (429,502,503,504) or attempt==3:
+                        raise ValueError(f"Batch upload rejected ({response.status}). Request a fresh code.")
+            except (http.client.HTTPException, OSError):
+                if not compressed or attempt==3:
+                    raise
+            if compressed:
+                time.sleep(2**attempt)
+        raise ValueError("Publication not confirmed. Refresh hosted history.")
+
+    hashes = []
+    for i, part in enumerate(batches(snapshot)):
+        if i>=256:
+            raise ValueError("Snapshot exceeds 256 batches. Choose a smaller scope.")
+        digest = hashlib.sha256(part).hexdigest()
+        receipt = send(f"upload/{snapshot['id']}/{i}", part, True)
+        if receipt.get("hash") != digest:
+            raise ValueError("Invalid batch receipt.")
+        hashes.append(digest)
+        print(f"Uploaded batch {i+1}", flush=True)
+    result = send("upload/finish", payload(dict(header=header, hashes=hashes)))
+    if result.get("id") != snapshot["id"]:
+        raise ValueError("Unexpected upload receipt.")
+
+
 def publish(snapshot, code):
     target = urlsplit(SITE)
     if target.path or target.query or target.fragment or target.username or not target.hostname:
@@ -185,17 +250,19 @@ def publish(snapshot, code):
         client = http.client.HTTPConnection
     else:
         raise ValueError("Publishing requires HTTPS outside localhost.")
+    if len(code) != 43 or not code.replace("-", "").replace("_", "").isalnum():
+        raise ValueError("Invalid upload code.")
+    if sum(len(snapshot.get(k, [])) for k in ("resources","review","connections")) > 30000 and snapshot.get("provider"):
+        return publish_batches(snapshot, code, client, target)
     data = payload(snapshot)
-    if len(data)>48000000:
-        raise ValueError("Snapshot exceeds 48 MB. Use a smaller scope.")
+    if len(data)>12_000_000:
+        return publish_batches(snapshot, code, client, target)
     headers = {"Content-Type":"application/json", "X-CloudTwin-Code":code}
     if len(data)>LIMIT:
         data = gzip.compress(data, compresslevel=6)
         headers["Content-Encoding"] = "gzip"
         if len(data)>3900000:
-            raise ValueError("Compressed snapshot exceeds 3.9 MB. Use a smaller scope.")
-    if len(code) != 43 or not code.replace("-", "").replace("_", "").isalnum():
-        raise ValueError("Invalid upload code.")
+            return publish_batches(snapshot, code, client, target)
     with closing(client(target.hostname, target.port, timeout=30)) as conn:
         conn.request("POST", "/api/cloudtwin/upload", data, headers)
         response = conn.getresponse()
@@ -296,6 +363,7 @@ def console(port=0, browser=True, demo=False):
     # A read belongs to the terminal, not the browser connection that started it.
     state_lock = threading.Lock()
     current = None
+    live = []
 
     def read_status():
         with state_lock:
@@ -305,6 +373,14 @@ def console(port=0, browser=True, demo=False):
         def progress(message):
             with state_lock:
                 job["progress"] = message
+
+        def preview(rows):
+            # A projection detached from mutable analysis data, never a saved snapshot.
+            keys = ("id","name","type","state","region","owner","subscription","management","category","group")
+            batch = [{k:row[k] for k in keys if k in row} for row in rows]
+            with state_lock:
+                live.extend(batch)
+                job["available"] = len(live)
 
         provider = job["provider"]
         failure = "Check CLI sign-in, scope and read permissions. No data was published."
@@ -319,10 +395,10 @@ def console(port=0, browser=True, demo=False):
                 snap = save("aws", label=label, **networks.region_inventory(providers, account, profile, progress))
             elif inventory == "organization":
                 snap = read_organization(provider, account, profile, req.get("aggregator", "").strip(),
-                                         label, progress, deep)
+                                         label, progress, deep, preview)
             else:
                 snap = read_scope(provider, account, req["scope"].strip(), profile, label,
-                                  inventory == "subscription", inventory == "basic", deep, progress)
+                                  inventory == "subscription", inventory == "basic", deep, progress, preview)
             result = dict(state="ready", snapshot=snap["id"], count=len(snap["resources"]))
         except ReadError as exc:
             result["error"] = str(exc)
@@ -333,7 +409,8 @@ def console(port=0, browser=True, demo=False):
             pass
         finally:
             with state_lock:
-                job.update(result, progress="")
+                live.clear()
+                job.update(result, progress="", available=0)
                 operation.release()
         if result["state"] == "ready":
             print("Saved", result["count"], "records to", HOME / "history.sqlite", "·", result["snapshot"], flush=True)
@@ -385,6 +462,18 @@ def console(port=0, browser=True, demo=False):
                 return self.send(asset(name).read_bytes(), mime)
             if not self.authorized():
                 return self.send_error(403)
+            if self.path.startswith("/preview?"):
+                params = parse_qs(urlsplit(self.path).query)
+                try:
+                    offset = int(params.get("offset",["0"])[0])
+                    if offset < 0:
+                        return self.send_error(400)
+                except ValueError:
+                    return self.send_error(400)
+                with state_lock:
+                    match = current and current["state"]=="running" and params.get("job")==[current["id"]]
+                    rows = live[offset:offset+10000] if match else []
+                return self.send(payload(rows))
             if self.path == "/alive":
                 return self.send(payload(dict(ok=True, read=read_status())))
             if self.path.startswith("/history?"):

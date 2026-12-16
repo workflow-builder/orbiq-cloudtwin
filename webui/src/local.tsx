@@ -4,7 +4,15 @@ import { createRoot } from "react-dom/client";
 import { Cloud, RefreshCw, ArrowRight, ShieldCheck } from "lucide-react";
 import { CloudTwin } from "./Console";
 import { NetworkSketch } from "./NetworkSketch";
-import { labels, type Snapshot, type Library } from "./model";
+import { Hierarchy } from "./Hierarchy";
+import { layerData, type Item } from "./topology";
+import {
+  isOwner,
+  type Resource,
+  labels,
+  type Snapshot,
+  type Library,
+} from "./model";
 const resumeKey = "cloudtwin-local-snapshot";
 if (location.hash) sessionStorage.removeItem(resumeKey);
 const token = location.hash.slice(1) || sessionStorage.getItem("ct") || "";
@@ -618,11 +626,130 @@ function Start({
     </section>
   );
 }
-type ReadJob = { id: string; provider: Provider } & (
+type ReadJob = { id: string; provider: Provider; available?: number } & (
   | { state: "running"; progress: string }
   | { state: "ready"; snapshot: string; count: number }
   | { state: "failed"; error: string }
 );
+function LiveMap({ job }: { job: ReadJob }) {
+  const [rows, update] = useState<Resource[]>([]);
+  const [query, search] = useState("");
+  const [selected, select] = useState<Item>();
+  const [delayed, delay] = useState(false);
+  useEffect(() => {
+    let closed = false;
+    let timer: number;
+    const owners = new Map<string, Resource>();
+    let offset = 0;
+    async function load() {
+      let interval = 1200;
+      try {
+        const next = await request<Resource[]>(
+          "/preview?job=" + job.id + "&offset=" + offset,
+        );
+        if (closed) return;
+        for (const row of next) {
+          if (isOwner(row)) owners.set(row.id, row);
+          const owner = row.owner && owners.get(row.owner);
+          if (owner) {
+            row.subscription = owner.name;
+            row.management = owner.management;
+          }
+        }
+        if (next.length) {
+          offset += next.length;
+          update((old) => old.concat(next));
+          if (next.length === 10000) interval = 250;
+        }
+        delay(false);
+      } catch {
+        if (!closed) delay(true);
+      }
+      if (!closed) timer = window.setTimeout(load, interval);
+    }
+    void load();
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  }, [job.id]);
+  const visible = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((r) =>
+      [r.name, r.id, r.subscription, r.management, r.region, r.type].some((s) =>
+        s?.toLowerCase().includes(q),
+      ),
+    );
+  }, [rows, query]);
+  const overlay = React.useMemo(
+    () => ({ active: [], data: layerData(visible, [], job.provider) }),
+    [visible, job.provider],
+  );
+  const empty = React.useMemo(() => new Set<string>(), []);
+  const links = React.useMemo(() => [], []);
+  return (
+    <div className="ct-sketch">
+      <aside id="side">
+        <section>
+          <h3>Live preview</h3>
+          <p>{rows.length.toLocaleString()} records received</p>
+          <p>
+            Inventory is incomplete. Connections, exposure and drift will appear
+            after analysis.
+          </p>
+          {delayed && <p role="status">Waiting for the local reader…</p>}
+          <input
+            type="search"
+            aria-label="Search incoming resources"
+            placeholder="Search incoming resources"
+            value={query}
+            onChange={(e) => {
+              select(undefined);
+              search(e.target.value);
+            }}
+          />
+        </section>
+        {selected && (
+          <section>
+            <b>{selected.label}</b>
+            {selected.members.slice(0, 25).map((r) => (
+              <p key={r.id}>
+                {r.name} · {r.type}
+              </p>
+            ))}
+          </section>
+        )}
+      </aside>
+      <div id="graphPane">
+        <Hierarchy
+          key={visible.length > 350 ? "large" : "small"}
+          streaming
+          provider={job.provider}
+          rows={visible}
+          connections={links}
+          resourcesMenu={null}
+          group={rows.some((r) => r.management) ? "management" : "type"}
+          overlay={overlay}
+          changed={empty}
+          compare={false}
+          levels
+          select={select}
+          investigate={select}
+          focus={undefined}
+          file="cloudtwin-incomplete"
+          changesOnly={false}
+          setChanges={() => {}}
+          reset={() => {
+            search("");
+            select(undefined);
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
 const dismissedKey = "cloudtwin-dismissed-read";
 function ReadBar({
   job,
@@ -794,6 +921,7 @@ function Local() {
           } else if (
             read.id !== job?.id ||
             read.state !== job.state ||
+            read.available !== job.available ||
             (read.state === "running" &&
               job.state === "running" &&
               read.progress !== job.progress)
@@ -826,6 +954,11 @@ function Local() {
     () =>
       !data ? null : (
         <CloudTwin
+          preview={
+            job?.state === "running" && job.available ? (
+              <LiveMap key={job.id} job={job} />
+            ) : undefined
+          }
           readState={job?.state}
           readProvider={job?.provider}
           history={data.history}
@@ -861,7 +994,7 @@ function Local() {
           }}
         />
       ),
-    [data, id, compareTo, job?.state, job?.id],
+    [data, id, compareTo, job?.state, job?.id, !!job?.available],
   );
   if (offline)
     return (

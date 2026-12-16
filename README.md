@@ -47,11 +47,13 @@ python3 orbiq-cloudtwin.pyz
 
 Select the cloud, check the scope and choose **Allow read-only access**. CloudTwin opens immediately and shows progress at the top. Keep the terminal running. You can refresh the tab, explore a saved map or sketch a network while the read runs locally.
 
+For an Azure tenant, **Live preview** shows the directory first and adds searchable inventory while the read runs. When a saved map is open, choose **Live preview** to switch. The preview is temporary. Only the completed snapshot includes the final analysis and can be published.
+
 The first snapshot opens automatically. If you already have one open, choose **Open snapshot** when the new one is ready. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. After stopping CloudTwin, restart the same command to reopen saved snapshots. Failed reads leave history unchanged.
 
 Azure reads remove repeated Resource Graph IDs before counting resources and report the total in **Coverage**. If a resource changes between pages, CloudTwin keeps the first version and flags the conflict. Large maps open in expandable ranges. Choose **Load older sources** to bring earlier snapshots into memory.
 
-Local Azure inventory supports up to 250,000 records including the directory and subnets. Publishing is optional and limited to 48 MB of JSON and 3.9 MB compressed. Larger snapshots stay available locally.
+Local Azure inventory supports up to 250,000 records including the directory and subnets. Large snapshots publish in batches and open as a single map in ORBIQ.
 
 If Azure rejects Resource Graph, check the subscription and sign-in, then try **Subscription · Resource list** for basic inventory. It has separate history and skips peerings and policy totals.
 
@@ -152,6 +154,6 @@ For custom links, run `python3 orbiq-cloudtwin.pyz connections SNAPSHOT_ID links
 2. Follow the sign-in link to **Infrastructure → CloudTwin**. Choose **Connect CLI → Generate upload code**.
 3. Paste the single-use code locally and confirm within five minutes. Refresh the hosted console to see your snapshot.
 
-Publishing is optional. The updated connector compresses snapshots over 2 MB. Both ends must support the new limits of 48 MB of JSON and 3.9 MB compressed. Cloud credentials stay local.
+Publishing is optional. Start within five minutes of generating a code. Large transfers have 30 minutes to finish and support up to 256 batches of 15,000 rows or about 2.9 MB each, whichever comes first. CloudTwin checks each batch and retries temporary failures. Only a complete upload appears in history. If interrupted, generate a new code and publish the saved snapshot again. Cloud credentials stay local.
 
 See [snapshot imports, connections and exports](methodology/README.md). Developed by **ORBIQ Lab** · [MIT license](LICENSE).

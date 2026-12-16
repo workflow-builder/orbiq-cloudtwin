@@ -382,17 +382,17 @@ def graph_rows(sid, query, subscriptions=None, top=1000):
         options["$skipToken"] = token
 
 
-def azure_inventory(subscription, deep=False, progress=print):
+def azure_inventory(subscription, deep=False, progress=print, preview=None):
     """Read inventory for the single subscription selected by the operator."""
     account = run("azure", ["account", "show", "--subscription", check(subscription),
                             "--query", "{id:id,name:name}", "-o", "json"])
     sid = check(account["id"])
-    return azure_resources(sid, {sid.lower():account["name"]}, deep=deep, progress=progress)
+    return azure_resources(sid, {sid.lower():account["name"]}, deep=deep, progress=progress, preview=preview)
 
 
-def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=False, directory=None):
+def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=False, directory=None, preview=None):
     rows, fingerprints = [], {}
-    duplicates = conflicts = 0
+    duplicates = conflicts = streamed = 0
     networks, peers, policies = {}, set(), {}
     query = ("Resources | project id, name, type, region=location, resourceGroup, "
              "publicPolicy=tostring(properties.publicNetworkAccess), "
@@ -452,10 +452,15 @@ def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=Fal
                     if other and other!=rid:
                         peers.add(tuple(sorted((rid,other))))
             rows.append(row)
+            if preview and len(rows)-streamed >= 1000:
+                preview(rows[streamed:])
+                streamed = len(rows)
             if progress and len(rows)%1000==0:
                 progress(f"Resource Graph · {scope} · {len(rows):,} records")
             if len(rows)>MAX_RECORDS:
                 raise ReadError("More than 250,000 unique resources. Select a smaller scope.")
+    if preview and streamed<len(rows):
+        preview(rows[streamed:])
     del fingerprints
     if progress:
         progress(f"Resource Graph · {len(rows):,} unique records · {duplicates:,} repeats removed")

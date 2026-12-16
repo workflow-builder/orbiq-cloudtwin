@@ -1,5 +1,6 @@
 import { CloudTwinBrand } from "./CloudMark";
 import type { Attachment, Lookup } from "./Analysis";
+import { download } from "./reports";
 import { Review } from "./Review";
 import { NetworkSketch } from "./NetworkSketch";
 import React, { useState } from "react";
@@ -9,6 +10,7 @@ import "./workspace.css";
 
 type Props = {
   initialId?: string;
+  preview?: React.ReactNode;
   readState?: "running" | "ready" | "failed";
   readProvider?: Snapshot["provider"];
   startSketch?: boolean;
@@ -29,6 +31,7 @@ type Props = {
 };
 export function CloudTwin({
   initialId,
+  preview,
   readState,
   readProvider,
   startSketch,
@@ -47,6 +50,10 @@ export function CloudTwin({
   edit,
   loadMore,
 }: Props) {
+  const [watch, watchRead] = useState(false);
+  React.useEffect(() => {
+    if (!preview) watchRead(false);
+  }, [!!preview]);
   const [sketch, draw] = useState(!!startSketch);
   const [selected, select] = useState(() => {
       try {
@@ -126,6 +133,9 @@ export function CloudTwin({
   const action = publish ? "Publish to ORBIQ" : "Connect CLI";
   const controls = (
     <>
+      {preview && snap && (
+        <button onClick={() => watchRead(true)}>Live preview</button>
+      )}
       {connect && (
         <button aria-label="Read cloud metadata" onClick={() => connect(snap)}>
           New snapshot
@@ -159,6 +169,20 @@ export function CloudTwin({
           initial={snap?.provider ?? readProvider ?? "azure"}
           close={() => draw(false)}
         />
+      ) : preview && (!snap || watch) ? (
+        <>
+          <div id="top">
+            <CloudTwinBrand />
+            <span className="spacer" />
+            {snap && (
+              <button onClick={() => watchRead(false)}>
+                Back to saved map
+              </button>
+            )}
+            <button onClick={() => draw(true)}>Sketch a network</button>
+          </div>
+          {preview}
+        </>
       ) : snap ? (
         <Review
           key={snap.id}
@@ -271,15 +295,42 @@ export function CloudTwin({
                       any previous activity attachment for this snapshot.
                     </label>
                   )}
-                  <pre>
-                    {JSON.stringify(
-                      include && attachment?.id === snap.id
-                        ? { ...snap, activity: attachment.report }
-                        : snap,
-                      null,
-                      2,
-                    )}
-                  </pre>
+                  {snap.resources.length +
+                    (snap.review?.length ?? 0) +
+                    (snap.connections?.length ?? 0) >
+                  10000 ? (
+                    <p>
+                      {snap.resources.length.toLocaleString()} resources ·{" "}
+                      {(snap.connections?.length ?? 0).toLocaleString()}{" "}
+                      connections ·{" "}
+                      {(snap.review?.length ?? 0).toLocaleString()} review
+                      records. CloudTwin uploads large snapshots in batches.{" "}
+                      <button
+                        onClick={() =>
+                          download(
+                            "cloudtwin-upload.json",
+                            JSON.stringify(
+                              include && attachment?.id === snap.id
+                                ? { ...snap, activity: attachment.report }
+                                : snap,
+                            ),
+                          )
+                        }
+                      >
+                        Review full JSON
+                      </button>
+                    </p>
+                  ) : (
+                    <pre>
+                      {JSON.stringify(
+                        include && attachment?.id === snap.id
+                          ? { ...snap, activity: attachment.report }
+                          : snap,
+                        null,
+                        2,
+                      )}
+                    </pre>
+                  )}
                   <input
                     aria-label="Single-use code"
                     placeholder="Single-use code"
@@ -311,7 +362,9 @@ export function CloudTwin({
                 onClick={submit}
               >
                 {busy
-                  ? "Working…"
+                  ? publish
+                    ? "Publishing…"
+                    : "Working…"
                   : publish
                     ? "Confirm publish"
                     : "Generate upload code"}

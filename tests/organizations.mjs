@@ -27,6 +27,9 @@ elif a[0]=="rest":
    chain=[dict(name=k+"-dept",displayName=k+" team"),dict(name="root",displayName="Tenant Root")]) for k in ("retail","other")]
  else:
   assert request["subscriptions"]==["other","retail"]
+  if "publicPolicy=" in q:
+   import time
+   time.sleep(2)
   rows=[dict(name=k+" workload",id="/subscriptions/"+k+"/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/store",subscriptionId=k,type="microsoft.storage/storageaccounts",net=dict(pna="Enabled" if k=="retail" else "Disabled",blobPublic=k=="retail")) for k in request["subscriptions"]]
  data=dict(data=rows)
 elif a[0]=="auth":data=[dict(status="ACTIVE")]
@@ -101,7 +104,18 @@ print(json.dumps(data))
         await page.getByLabel("AWS Config aggregator").fill("central");
       }
       await click(page, "Allow read-only access");
-      if (provider !== "Microsoft Azure") await click(page, "Open snapshot");
+      if (provider === "Microsoft Azure") {
+        await page.getByText("Live preview", { exact: true }).waitFor();
+        await page
+          .locator(".nm-cluster")
+          .getByText("Tenant Root", { exact: true })
+          .first()
+          .waitFor();
+        assert.equal(
+          await page.getByRole("button", { name: "Publish to ORBIQ" }).count(),
+          0,
+        );
+      } else await click(page, "Open snapshot");
       const inspect = async (p) => {
         await p
           .locator(".nm-cluster")

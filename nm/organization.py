@@ -83,7 +83,7 @@ def finish(account, scope, groups, owners, resources, group_type, owner_type,
                 connections=links,review=review,missing=[k for k,_ in notices])
 
 
-def azure(context, progress=print, deep=False):
+def azure(context, progress=print, deep=False, preview=None):
     """One tenant per snapshot. Filter both directory queries by tenant."""
     progress("Checking the selected Azure tenant")
     current=api.run("azure",["account","show","--subscription",api.check(context),
@@ -156,7 +156,10 @@ def azure(context, progress=print, deep=False):
         raise Error("The selected subscription was absent from tenant inventory. Check your tenant and access.")
     enabled={key:label for key,(label,_,state) in owners.items()
              if state.lower() not in ("disabled","deleted","expired")}
-    _,resources,links,review=api.azure_resources(sid,enabled,hierarchy=True,progress=progress,deep=deep,directory=directory)
+    if preview:
+        preview(finish(tenant,"azure-tenant",groups,owners,[],"Management group","Subscription")["rows"])
+    _,resources,links,review=api.azure_resources(sid,enabled,hierarchy=True,progress=progress,deep=deep,
+                                                directory=directory,preview=preview)
     if len(enabled)!=len(owners):
         notices.append(("Inactive subscriptions",f"{len(owners)-len(enabled)} listed without resource inventory."))
     result=finish(tenant,"azure-tenant",groups,owners,resources,"Management group","Subscription",
@@ -168,7 +171,7 @@ def azure(context, progress=print, deep=False):
     return result
 
 
-def aws(region,profile,aggregator,progress=print,deep=False):
+def aws(region,profile,aggregator,progress=print,deep=False,preview=None):
     flags=["--profile",api.check(profile),"--region",api.check(region),"--no-cli-pager","--output","json"]
     def org(action,query,*args):
         return api.run("aws",["organizations",action,*args,"--query",query,*flags])
@@ -198,6 +201,8 @@ def aws(region,profile,aggregator,progress=print,deep=False):
     resources=[]
     scope="aws-organization"
     if aggregator:
+        if preview:
+            preview(finish(account,scope,groups,owners,[],"Organizational unit","Account")["rows"])
         progress("Reading AWS Config aggregator inventory")
         scope="aws-config-"+hashlib.sha256((region+"/"+aggregator).encode()).hexdigest()[:16]
         data=api.run("aws",["configservice","select-aggregate-resource-config",
@@ -223,7 +228,7 @@ def aws(region,profile,aggregator,progress=print,deep=False):
                   review=policies.review(resources) if deep else None, resource_title="AWS Config records" if aggregator else None)
 
 
-def gcp(org,progress=print,deep=False):
+def gcp(org,progress=print,deep=False,preview=None):
     if not org.isascii() or not org.isdigit() or len(org)>32:
         raise Error("Enter the numeric Google Cloud organization ID.")
     progress("Reading folders, projects and resources from Cloud Asset Inventory")
@@ -268,6 +273,9 @@ def gcp(org,progress=print,deep=False):
         raise Error("No organization records returned. Verify Cloud Asset Inventory access.")
     notices=[]
     if deep:
+        if preview and (owners or groups):
+            preview(finish(org,"gcp-organization",groups,owners,[],"Folder","Project")["rows"])
+            preview(resources)
         progress("Reading network placement from Cloud Asset Inventory")
         try:
             index={r["id"]:r for r in resources}

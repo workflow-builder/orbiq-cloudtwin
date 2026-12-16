@@ -33,6 +33,7 @@ export function Hierarchy({
   file,
   levels,
   initiallyExpanded = false,
+  streaming = false,
   changesOnly,
   setChanges,
   reset,
@@ -51,6 +52,7 @@ export function Hierarchy({
   file: string;
   levels: boolean;
   initiallyExpanded?: boolean;
+  streaming?: boolean;
   changesOnly: boolean;
   setChanges: (v: boolean) => void;
   reset: () => void;
@@ -114,6 +116,21 @@ export function Hierarchy({
     return folded;
   }
   const [folded, fold] = useState(initialFolds);
+  // Fold new, busy branches as batches arrive. Preserve the user's existing expansions.
+  const known = useRef(new Set<string>());
+  const liveFolds = useMemo(() => {
+    if (!streaming || !large) return folded;
+    const next = new Set(folded);
+    for (const n of base.nodes)
+      if (n.data.kind === "sub" && !known.current.has(n.data.id))
+        next.add(n.data.id);
+    return next;
+  }, [streaming, large, base, folded]);
+  useEffect(() => {
+    if (!streaming) return;
+    known.current = new Set(base.branches);
+    if (liveFolds.size !== folded.size) fold(liveFolds);
+  }, [streaming, base, liveFolds, folded]);
   const data = useMemo(
     () =>
       large || folded.size || changesOnly
@@ -122,7 +139,7 @@ export function Hierarchy({
             group,
             connections,
             changed,
-            folded,
+            liveFolds,
             levels,
             changesOnly,
             false,
@@ -131,7 +148,7 @@ export function Hierarchy({
             identify,
           )
         : base,
-    [base, folded, changesOnly, large],
+    [base, liveFolds, changesOnly, large],
   );
   function flip(item: Item) {
     if (!data.branches.includes(item.id)) return;

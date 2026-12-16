@@ -29,7 +29,7 @@ export const scoringSchema = z
   })
   .strict();
 export type Scoring = z.infer<typeof scoringSchema>;
-const activitySchema = z
+export const activitySchema = z
   .object({
     baseline: z.string().uuid(),
     start: z.string().datetime(),
@@ -52,7 +52,7 @@ const activitySchema = z
   })
   .strict();
 export type Activity = z.infer<typeof activitySchema>;
-export const snapshotSchema = z
+export const snapshotFields = z
   .object({
     version: z.literal(1),
     id: z.string().uuid(),
@@ -174,7 +174,8 @@ export const snapshotSchema = z
       )
       .max(250000),
   })
-  .strict()
+  .strict();
+export const snapshotSchema = snapshotFields
   .refine((s) => {
     if (
       s.activity &&
