@@ -9,9 +9,10 @@ import Diagram, {
 } from "./diagram/Diagram";
 import "@xyflow/react/dist/style.css";
 import "./diagram/diagram.css";
-import { topology, type Overlay, type Item } from "./topology";
+import { inventoryIndex, topology, type Overlay, type Item } from "./topology";
 import {
   hierarchyLabels,
+  networks,
   providerColumns,
   type Snapshot,
   type Resource,
@@ -70,6 +71,7 @@ export function Hierarchy({
     };
   });
   const large = rows.length > 350;
+  const index = useMemo(() => inventoryIndex(rows, identify), [rows, identify]);
   const base = useMemo(
     () =>
       topology(
@@ -84,6 +86,7 @@ export function Hierarchy({
         overlay,
         provider,
         identify,
+        index,
       ),
     [rows, group, connections, changed, levels, large, overlay, provider],
   );
@@ -146,6 +149,8 @@ export function Hierarchy({
             overlay,
             provider,
             identify,
+            index,
+            base,
           )
         : base,
     [base, liveFolds, changesOnly, large],
@@ -353,6 +358,14 @@ function Legend({
   open: boolean;
   change: (value: boolean) => void;
 }) {
+  const modeKey = "orbiq-cloudtwin-legend-visible-only";
+  const [visibleOnly, setVisibleOnly] = useState(() => {
+    try {
+      return localStorage.getItem(modeKey) === "1";
+    } catch {
+      return false;
+    }
+  });
   const { kinds, flags, envs, severity, lines } = useMemo(() => {
     const kinds = new Set<string>(),
       flags = new Set<string>(),
@@ -423,6 +436,22 @@ function Legend({
     >
       <div className="lhead">
         <b>Legend</b>
+        {open && (
+          <label className="legend-filter">
+            <input
+              type="checkbox"
+              checked={visibleOnly}
+              onChange={(event) => {
+                const checked = event.target.checked;
+                setVisibleOnly(checked);
+                try {
+                  localStorage.setItem(modeKey, checked ? "1" : "");
+                } catch {}
+              }}
+            />
+            Visible only
+          </label>
+        )}
         <button
           id="legendBtn"
           type="button"
@@ -441,126 +470,243 @@ function Legend({
         </button>
       </div>
       <div id="legendBody" hidden={!open} tabIndex={open ? 0 : -1}>
-        {!kinds.size && <p>No visible resources.</p>}
-        {!!kinds.size && <div className="lsec">Boxes</div>}
-        {kinds.has("internet") &&
-          swatch("Internet", { background: "#b91c1c", borderRadius: 8 })}
-        {kinds.has("nva") &&
-          swatch("NVA egress", {
-            background: "#ecfdf5",
-            borderColor: EC.egress,
-          })}
-        {kinds.has("onprem") &&
-          swatch("On-prem / gateways", { background: "#334155" })}
-        {kinds.has("hub") &&
-          swatch("Hub / connection source", { background: "#4338aa" })}
-        {kinds.has("referenced") &&
-          swatch("Hub, referenced only", {
-            background:
-              "repeating-linear-gradient(135deg,#2b4a80,#2b4a80 4px,#335590 4px,#335590 8px)",
-            border: "1.5px dashed #a5b4fc",
-          })}
-        {kinds.has("cluster") &&
-          swatch(providerColumns(provider)[group], {
-            borderLeft: "7px solid #4338aa",
-          })}
-        {kinds.has("envg") &&
-          swatch("Environment", {
-            borderLeft: "7px solid " + (ENV[[...envs][0]] ?? ENV.unknown),
-          })}
-        {kinds.has("app") &&
-          swatch("Application group", { background: "#f4f2ff" })}
-        {kinds.has("sub") &&
-          swatch(
-            group === "network" ? "Subnet" : hierarchyLabels[provider].leaf,
-            {},
-          )}
-        {kinds.has("vnet") && swatch("Resource", { background: "#f1f5f9" })}
-        {kinds.has("entry") &&
-          swatch("Exposure review", {
-            background: "#fff7f7",
-            borderLeft: "5px solid " + EC.public,
-          })}
-        {kinds.has("unchanged") &&
-          swatch("Unchanged resources", { borderStyle: "dashed" })}
-        {group !== "network" && !!envs.size && (
+        {!visibleOnly ? (
           <>
-            <div className="lsec">Environment</div>
-            <div className="envgrid">
-              {[...envs].sort().map((name) => (
-                <span key={name}>
-                  <i style={{ background: ENV[name] ?? ENV.unknown }} />
-                  {name}
-                </span>
-              ))}
+            <div className="lgrp">
+              <div className="lsec">Boxes</div>
+              {swatch("Internet", {
+                background: "#b91c1c",
+                borderColor: "#b91c1c",
+                borderRadius: 8,
+              })}
+              {swatch("On-prem / WAN", {
+                background: "#334155",
+                borderColor: "#334155",
+              })}
+              {swatch("Hub", { background: "#4338aa", borderColor: "#4338aa" })}
+              {swatch("Hub, inferred (not readable)", {
+                background:
+                  "repeating-linear-gradient(135deg,#2b4a80,#2b4a80 4px,#335590 4px,#335590 8px)",
+                border: "1.5px dashed #a5b4fc",
+              })}
+              {swatch("NVA / firewall", {
+                background: "#ecfdf5",
+                borderColor: EC.egress,
+              })}
+              {swatch(
+                "Spoke group (e.g. " +
+                  hierarchyLabels[provider].group.toLowerCase() +
+                  ")",
+                { borderLeft: "7px solid #4338aa" },
+              )}
+              {swatch("Environment (prd, pprd, test, dev…)", {
+                borderLeft: "7px solid " + ENV.pprd,
+              })}
+              {swatch("Application group (same name)", {
+                borderLeft: "7px solid #5946df",
+                background: "#f4f2ff",
+              })}
+              {swatch(hierarchyLabels[provider].leaf, {})}
+              {swatch(networks[provider].singular, { background: "#f1f5f9" })}
+              {swatch("Exposed service type", {
+                background: "#fff7f7",
+                borderLeft: "5px solid " + EC.public,
+              })}
+              {swatch("Outside scope / unreadable", {
+                borderStyle: "dashed",
+                background: "#fafafa",
+              })}
             </div>
-          </>
-        )}
-        {!!severity.size && (
-          <>
-            <div className="lsec">Worst finding (border / badge)</div>
-            <div className="sevs">
-              {Object.entries(SEVC)
-                .filter(([name]) => severity.has(name))
-                .map(([name, color]) => (
+            <div className="lgrp">
+              <div className="lsec">Environment</div>
+              <div className="envgrid">
+                {Object.entries(ENV).map(([name, color]) => (
+                  <span key={name}>
+                    <i style={{ background: color }} />
+                    {name}
+                  </span>
+                ))}
+              </div>
+              <div className="lsec">Worst finding (border / badge)</div>
+              <div className="sevs">
+                {Object.entries(SEVC).map(([name, color]) => (
                   <span
                     key={name}
-                    style={{
-                      background: color,
-                      color: name === "Medium" ? "#312103" : "white",
-                    }}
+                    style={{ background: color, color: "white" }}
                   >
                     {name}
                   </span>
                 ))}
+              </div>
+              <div className="lsec">Badges</div>
+              <div className="li">
+                <span className="bdg exposed">⚠ n exposed</span>Internet-facing
+                items
+              </div>
+              <div className="li">
+                <span className="bdg bypass">⇄ n bypass</span>Spoke-to-spoke
+                peerings inside
+              </div>
+              <div className="li">
+                <span className="bdg pe">⋯ n PE</span>Private endpoints inside
+              </div>
+              <div className="li">
+                <span className="bdg changed">changed</span>Since compared
+                snapshot
+              </div>
+            </div>
+            <div className="lgrp">
+              <div className="lsec">Lines</div>
+              {line(
+                "peering",
+                "Peering to hub (n = " +
+                  hierarchyLabels[provider].leaves.toLowerCase() +
+                  ")",
+              )}
+              {line("contains", "Belongs to (group → member)")}
+              {line("public", "Internet exposure (colour = rating)")}
+              {line("bypass", "Hub bypass peering")}
+              {line("bypass", "Broken peering", "8 5")}
+              {line("crossTenant", "Cross-tenant", "8 5")}
+              {line(
+                "pe",
+                provider === "azure"
+                  ? "Private endpoints across subs"
+                  : "Private endpoints",
+              )}
+              {line("egress", "Egress via NVA")}
+              {line("direct", "Direct internet egress")}
+              {line("onprem", "On-prem link")}
+              {lines.has("attachment") && line("attachment", "Attachment")}
+              {lines.has("dependency") && line("dependency", "Dependency")}
             </div>
           </>
-        )}
-        {!!flags.size && <div className="lsec">Badges</div>}
-        {flags.has("n_exp") && (
-          <div className="li">
-            <span className="nm-flag">⚠ n</span>Exposure records
-          </div>
-        )}
-        {flags.has("n_pe_in") && (
-          <div className="li">
-            <span className="nm-flag pe">⋯ n PE</span>
-            {provider === "azure"
-              ? "Cross-subscription endpoints"
-              : provider === "aws"
-                ? "VPC endpoints"
-                : "Private Service Connect"}
-          </div>
-        )}
-        {flags.has("gatewayCount") && (
-          <div className="li">
-            <span className="nm-flag gateway">n GW</span>Gateway records
-          </div>
-        )}
-        {flags.has("egressTotals") && (
-          <div className="li">
-            <span className="nm-flag egress">Egress</span>Hover for
-            classifications
-          </div>
-        )}
-        {flags.has("delta") && (
-          <div className="li">
-            <span className="nm-flag delta">Δ n</span>Changed since comparison
-          </div>
-        )}
-        {!!lines.size && <div className="lsec">Lines</div>}
-        {lines.has("direct") && line("direct", "Direct egress")}
-        {lines.has("egress") && line("egress", "Egress via NVA")}
-        {lines.has("public") && line("public", "Configured exposure")}
-        {lines.has("pe") && line("pe", "Private endpoint")}
-        {lines.has("peering") && line("peering", "Peering")}
-        {lines.has("attachment") && line("attachment", "Attachment")}
-        {lines.has("dependency") && line("dependency", "Dependency")}
-        {lines.has("contains") && line("contains", "Group membership")}
-        {lines.has("added") && line("added", "Added since comparison")}
-        {lines.has("removed") && line("removed", "Removed since comparison")}
-        {(kinds.has("internet") || kinds.has("onprem")) && (
-          <p>Scope totals do not establish connectivity.</p>
+        ) : (
+          <>
+            {!kinds.size && <p>No visible resources.</p>}
+            {!!kinds.size && <div className="lsec">Boxes</div>}
+            {kinds.has("internet") &&
+              swatch("Internet", { background: "#b91c1c", borderRadius: 8 })}
+            {kinds.has("nva") &&
+              swatch("NVA egress", {
+                background: "#ecfdf5",
+                borderColor: EC.egress,
+              })}
+            {kinds.has("onprem") &&
+              swatch("On-prem / gateways", { background: "#334155" })}
+            {kinds.has("hub") &&
+              swatch("Hub / connection source", { background: "#4338aa" })}
+            {kinds.has("referenced") &&
+              swatch("Hub, referenced only", {
+                background:
+                  "repeating-linear-gradient(135deg,#2b4a80,#2b4a80 4px,#335590 4px,#335590 8px)",
+                border: "1.5px dashed #a5b4fc",
+              })}
+            {kinds.has("cluster") &&
+              swatch(providerColumns(provider)[group], {
+                borderLeft: "7px solid #4338aa",
+              })}
+            {kinds.has("envg") &&
+              swatch("Environment", {
+                borderLeft: "7px solid " + (ENV[[...envs][0]] ?? ENV.unknown),
+              })}
+            {kinds.has("app") &&
+              swatch("Application group", { background: "#f4f2ff" })}
+            {kinds.has("sub") &&
+              swatch(
+                group === "network" ? "Subnet" : hierarchyLabels[provider].leaf,
+                {},
+              )}
+            {kinds.has("vnet") && swatch("Resource", { background: "#f1f5f9" })}
+            {kinds.has("entry") &&
+              swatch("Exposure review", {
+                background: "#fff7f7",
+                borderLeft: "5px solid " + EC.public,
+              })}
+            {kinds.has("unchanged") &&
+              swatch("Unchanged resources", { borderStyle: "dashed" })}
+            {group !== "network" && !!envs.size && (
+              <>
+                <div className="lsec">Environment</div>
+                <div className="envgrid">
+                  {[...envs].sort().map((name) => (
+                    <span key={name}>
+                      <i style={{ background: ENV[name] ?? ENV.unknown }} />
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
+            {!!severity.size && (
+              <>
+                <div className="lsec">Worst finding (border / badge)</div>
+                <div className="sevs">
+                  {Object.entries(SEVC)
+                    .filter(([name]) => severity.has(name))
+                    .map(([name, color]) => (
+                      <span
+                        key={name}
+                        style={{
+                          background: color,
+                          color: name === "Medium" ? "#312103" : "white",
+                        }}
+                      >
+                        {name}
+                      </span>
+                    ))}
+                </div>
+              </>
+            )}
+            {!!flags.size && <div className="lsec">Badges</div>}
+            {flags.has("n_exp") && (
+              <div className="li">
+                <span className="nm-flag">⚠ n</span>Exposure records
+              </div>
+            )}
+            {flags.has("n_pe_in") && (
+              <div className="li">
+                <span className="nm-flag pe">⋯ n PE</span>
+                {provider === "azure"
+                  ? "Cross-subscription endpoints"
+                  : provider === "aws"
+                    ? "VPC endpoints"
+                    : "Private Service Connect"}
+              </div>
+            )}
+            {flags.has("gatewayCount") && (
+              <div className="li">
+                <span className="nm-flag gateway">n GW</span>Gateway records
+              </div>
+            )}
+            {flags.has("egressTotals") && (
+              <div className="li">
+                <span className="nm-flag egress">Egress</span>Hover for
+                classifications
+              </div>
+            )}
+            {flags.has("delta") && (
+              <div className="li">
+                <span className="nm-flag delta">Δ n</span>Changed since
+                comparison
+              </div>
+            )}
+            {!!lines.size && <div className="lsec">Lines</div>}
+            {lines.has("direct") && line("direct", "Direct egress")}
+            {lines.has("egress") && line("egress", "Egress via NVA")}
+            {lines.has("public") && line("public", "Configured exposure")}
+            {lines.has("pe") && line("pe", "Private endpoint")}
+            {lines.has("peering") && line("peering", "Peering")}
+            {lines.has("attachment") && line("attachment", "Attachment")}
+            {lines.has("dependency") && line("dependency", "Dependency")}
+            {lines.has("contains") && line("contains", "Group membership")}
+            {lines.has("added") && line("added", "Added since comparison")}
+            {lines.has("removed") &&
+              line("removed", "Removed since comparison")}
+            {(kinds.has("internet") || kinds.has("onprem")) && (
+              <p>Scope totals do not establish connectivity.</p>
+            )}
+          </>
         )}
       </div>
     </section>

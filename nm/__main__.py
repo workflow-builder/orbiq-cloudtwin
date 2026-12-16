@@ -131,9 +131,9 @@ def history_page(conn, offset, selected, budget=16_000_000):
     return docs, next_offset
 
 
-def read_organization(provider,account,profile="default",aggregator="",label="",progress=print,deep=False,preview=None):
+def read_organization(provider,account,profile="default",aggregator="",label="",progress=print,deep=False,preview=None,network=False):
     if provider=="azure":
-        result=organization.azure(account,progress,deep,preview)
+        result=organization.azure(account,progress,deep,preview,network)
     elif provider=="aws":
         result=organization.aws(account,profile,aggregator,progress,deep,preview)
     elif provider=="gcp":
@@ -146,7 +146,7 @@ def read_organization(provider,account,profile="default",aggregator="",label="",
     return save(provider,label=label,**result)
 
 
-def read_scope(provider, account, scope, profile, label="", subscription_wide=False, basic=False,deep=False,progress=print,preview=None):
+def read_scope(provider, account, scope, profile, label="", subscription_wide=False, basic=False,deep=False,progress=print,preview=None,network=False):
     if not isinstance(label,str) or len(label)>60:
         raise ValueError("Invalid snapshot label.")
     progress("Reading cloud inventory")
@@ -155,8 +155,8 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
         return save("azure", sid, "azure-resource-list", rows, label=label,
                     checks=[dict(kind="Subscription resources",count=len(rows))])
     if provider == "azure" and subscription_wide:
-        sid, rows, links, review = azure_inventory(account,deep,progress,preview)
-        return save("azure", sid, "azure-subscription", rows, label=label, connections=links, review=review,
+        sid, rows, links, review = azure_inventory(account,deep,progress,preview,network)
+        return save("azure", sid, "azure-subscription-network" if network else "azure-subscription", rows, label=label, connections=links, review=review,
                     checks=[dict(kind="Subscription resources", count=len(rows))],collection=dict(version="2026-12-15.2",detailed=bool(deep)))
     if provider == "gcp" and scope == "project-wide":
         rows, checks, links = project_inventory(account,with_links=True,progress=progress)
@@ -399,15 +399,16 @@ def console(port=0, browser=True, demo=False):
             inventory = req.get("inventory")
             label = req.get("label", "")
             deep = req.get("deep") == "on"
+            network = provider == "azure" and req.get("coverage") == "network"
             print("Reading approved metadata via", TOOLS[provider], flush=True)
             if inventory == "regional" and provider == "aws":
                 snap = save("aws", label=label, **networks.region_inventory(providers, account, profile, progress))
             elif inventory == "organization":
                 snap = read_organization(provider, account, profile, req.get("aggregator", "").strip(),
-                                         label, progress, deep, preview)
+                                         label, progress, deep, preview, network)
             else:
                 snap = read_scope(provider, account, req["scope"].strip(), profile, label,
-                                  inventory == "subscription", inventory == "basic", deep, progress, preview)
+                                  inventory == "subscription", inventory == "basic", deep, progress, preview, network)
             result = dict(state="ready", snapshot=snap["id"], count=len(snap["resources"]))
         except ReadError as exc:
             result["error"] = str(exc)
@@ -668,6 +669,7 @@ def main():
     collect = commands.add_parser("collect",help="Read a selected Azure subscription through Resource Graph")
     collect.add_argument("--deep",action="store_true",help="Include optional settings via read-only ARM requests")
     for command in (collect,org):
+        command.add_argument("--network",action="store_true",help="Azure network and exposure datasets only")
         command.add_argument("--deep-filter",help="Limit extra Azure reads to matching subscription or management group names (regular expression)")
     collect.add_argument("subscription")
     collect.add_argument("--label",default="")
@@ -683,6 +685,8 @@ def main():
     for cmd in ("publish", "export", "excel"):
         commands.add_parser(cmd).add_argument("id")
     args = parser.parse_args()
+    if getattr(args, "network", False) and getattr(args, "provider", "azure") != "azure":
+        parser.error("--network is only available for Azure")
     if getattr(args,"deep_filter",None):
         import re
         try:
@@ -690,7 +694,7 @@ def main():
         except re.error:
             parser.error("Invalid --deep-filter expression")
     if args.cmd in (None,"console","serve","status"):
-        print("ORBIQ CloudTwin 0.11.1 · Local console" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
+        print("ORBIQ CloudTwin 0.12.0 · Local console" if args.cmd != "status" else "Checking local CLI settings…", flush=True)
         if args.cmd == "status":
             sessions()
         else:
@@ -721,10 +725,10 @@ def main():
         snap=save("aws",label=args.label,**networks.region_inventory(providers,args.region,args.profile))
         print("Saved locally:",snap["id"],len(snap["resources"]),"records")
     elif args.cmd == "organization":
-        snap=read_organization(args.provider,args.account,args.profile,args.aggregator,args.label,deep=args.deep_filter or args.deep)
+        snap=read_organization(args.provider,args.account,args.profile,args.aggregator,args.label,deep=args.deep_filter or args.deep,network=args.network)
         print("Saved locally:",snap["id"],len(snap["resources"]),"records")
     elif args.cmd == "collect":
-        snap = read_scope("azure",args.subscription,"","default",args.label,True,deep=args.deep_filter or args.deep)
+        snap = read_scope("azure",args.subscription,"","default",args.label,True,deep=args.deep_filter or args.deep,network=args.network)
         print("Saved locally:",snap["id"],len(snap["resources"]),"resources")
     elif args.cmd == "capture":
         snap = read_scope(args.provider,args.account,args.scope,args.profile,args.label,deep=args.deep)

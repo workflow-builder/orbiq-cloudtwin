@@ -1884,8 +1884,12 @@ export function Review(props: Props) {
                           : snap.account === "demo"
                             ? "Fictional demo data."
                             : {
-                                azure:
-                                  snap.scope === "azure-tenant"
+                                azure: [
+                                  "azure-tenant-network",
+                                  "azure-subscription-network",
+                                ].includes(snap.scope)
+                                  ? "Network and exposure only. Includes network topology and supported services. Other resource types are outside this snapshot."
+                                  : snap.scope === "azure-tenant"
                                     ? "Tenant inventory from Azure Resource Graph. Inaccessible subscriptions are outside this snapshot."
                                     : snap.scope === "azure-resource-list"
                                       ? "Basic Azure subscription inventory."

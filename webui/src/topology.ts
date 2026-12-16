@@ -119,6 +119,35 @@ function buckets(rows: Resource[], get: (r: Resource) => string) {
   return groups;
 }
 
+// Index stable inventory once per scope. A subscription usually owns many resources.
+export function inventoryIndex(
+  rows: Resource[],
+  identify?: (key: string) => string,
+) {
+  const byId = new Map<string, Resource>();
+  const ids = new Map<string, string>();
+  const stems = new Map<string, Map<string, string>>();
+  const segments = new Map<string, string[]>();
+  for (const r of rows) {
+    byId.set(r.id, r);
+    ids.set(r.id, identify?.("r" + r.id) ?? "r" + ids.size);
+  }
+  function stem(r: Resource) {
+    const name = r.subscription || "";
+    const path = r.management || "";
+    let names = stems.get(path);
+    if (!names) stems.set(path, (names = new Map()));
+    if (!names.has(name)) names.set(name, appStem(r));
+    return names.get(name)!;
+  }
+  function parts(r: Resource) {
+    const path = r.management || "Unassigned";
+    if (!segments.has(path)) segments.set(path, path.split(" / "));
+    return segments.get(path)!;
+  }
+  return { byId, ids, stem, parts };
+}
+
 // Use short, renderer-safe IDs. Provider IDs stay in the underlying records.
 export function topology(
   rows: Resource[],
@@ -132,6 +161,8 @@ export function topology(
   overlay?: Overlay,
   provider: Snapshot["provider"] = "azure",
   identify?: (value: string) => string,
+  index = inventoryIndex(rows, identify),
+  tree?: { paths: Map<string, string[]>; branches: string[] },
 ) {
   const nodes: { data: Box; classes: string }[] = [],
     edges: {
@@ -145,12 +176,10 @@ export function topology(
   const paths = new Map<string, string[]>(),
     boxes = new Map<string, string>(),
     branches: string[] = [];
-  const byId = new Map(rows.map((r) => [r.id, r]));
+  const { byId, ids, stem: application, parts } = index;
   const roots = new Map<string, string>();
   const hubs = new Map<string, string>();
-  const ids = new Map(
-    rows.map((r, i) => [r.id, identify?.("r" + r.id) ?? "r" + i]),
-  );
+
   let serial = 0;
   const groupId = (parent: string, field: string, name: string) =>
     identify?.(JSON.stringify([parent, field, name])) ?? "g" + serial++;
@@ -201,13 +230,7 @@ export function topology(
   }
   const hierarchy = hierarchyLabels[provider];
   const nested = group === "management";
-  const segments = new Map<string, string[]>();
 
-  if (nested)
-    for (const r of rows) {
-      const path = (r.management || "Unassigned").split(" / ");
-      segments.set(r.id, path);
-    }
   const groupLabel = nested
     ? hierarchy.groups
     : group === "subscription"
@@ -337,6 +360,7 @@ export function topology(
     app = false,
     start = 0,
   ) {
+    if (tree && !visible) return;
     const field = networkView
       ? depth === 0
         ? "network"
@@ -355,7 +379,7 @@ export function topology(
     if (field === "subscription" && depth > 0 && !app && provider === "azure") {
       // Only create an application group for distinct subscriptions with a shared numbered stem.
       const rest: Resource[] = [];
-      for (const [stem, members] of buckets(rs, appStem)) {
+      for (const [stem, members] of buckets(rs, application)) {
         const count = new Set(members.map((r) => r.subscription)).size;
         if (!stem || count < 2) {
           for (const member of members) rest.push(member);
@@ -440,13 +464,13 @@ export function topology(
           link(parent, id, unchanged);
           for (const r of unchanged) {
             boxes.set(r.id, id);
-            paths.set(r.id, parents);
+            if (!tree) paths.set(r.id, parents);
           }
           rs = rs.filter((r) => changed.has(r.id));
         }
       }
       for (const r of rs) {
-        paths.set(r.id, parents);
+        if (!tree) paths.set(r.id, parents);
         if (!visible || outline) continue;
         const id = ids.get(r.id)!;
         boxes.set(r.id, id);
@@ -552,7 +576,8 @@ export function topology(
         });
         if (parent) link(parent, id, members);
       }
-      for (const r of members) if (represented(r)) paths.set(r.id, parents);
+      for (const r of members)
+        if (!tree && represented(r)) paths.set(r.id, parents);
       walk(childRows, depth + 1, id, [...parents, id], visible && open);
     }
   }
@@ -563,10 +588,8 @@ export function topology(
     parents: string[],
     visible: boolean,
   ) {
-    for (const [label, members] of buckets(
-      rs,
-      (r) => segments.get(r.id)![depth],
-    )) {
+    if (tree && !visible) return;
+    for (const [label, members] of buckets(rs, (r) => parts(r)[depth])) {
       const id = groupId(parent, "management", label);
       const childPath = [...parents, id];
       const children: Resource[] = [],
@@ -576,9 +599,9 @@ export function topology(
           if (depth === 0) roots.set(r.id, id);
           boxes.set(r.id, id);
         }
-        if (segments.get(r.id)!.length > depth + 1) children.push(r);
+        if (parts(r).length > depth + 1) children.push(r);
         else if (!isDirectory(r)) direct.push(r);
-        else paths.set(r.id, parents);
+        else if (!tree) paths.set(r.id, parents);
       }
       const open = !folded.has(id);
       branches.push(id);
@@ -734,5 +757,12 @@ export function topology(
   ];
   for (const [column, labels] of titles)
     headings[column] = [...labels].join(" · ");
-  return { nodes, edges, headings, paths, boxes, branches };
+  return {
+    nodes,
+    edges,
+    headings,
+    boxes,
+    paths: tree?.paths ?? paths,
+    branches: tree?.branches ?? branches,
+  };
 }

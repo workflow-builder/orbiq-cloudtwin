@@ -43,6 +43,7 @@ class Session:
         self.progress = progress
         self.lock = threading.Lock()
         self.connections = {}
+        self.known_tenants = {}
         self.token = self.host = None
         self.refresh_at = self.resume = 0
         self.generation = 0
@@ -56,6 +57,7 @@ class Session:
         for connection in self.connections.values():
             connection.close()
         self.connections.clear()
+        self.known_tenants.clear()
 
     def _start(self):
         # The CLI owns custom cloud, proxy and custom CA configuration.

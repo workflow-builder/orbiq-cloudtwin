@@ -83,7 +83,7 @@ def finish(account, scope, groups, owners, resources, group_type, owner_type,
                 connections=links,review=review,missing=[k for k,_ in notices])
 
 
-def azure(context, progress=print, deep=False, preview=None):
+def azure(context, progress=print, deep=False, preview=None, network=False):
     """One tenant per snapshot. Filter both directory queries by tenant."""
     progress("Checking the selected Azure tenant")
     current=api.run("azure",["account","show","--subscription",api.check(context),
@@ -91,10 +91,10 @@ def azure(context, progress=print, deep=False, preview=None):
     sid=api.check(current["id"]).lower()
     tenant=api.check(current["tenant"]).lower()
     with api.azure_session(sid, progress) as client:
-        return _tenant(client, tenant, progress, deep, preview)
+        return _tenant(client, tenant, progress, deep, preview, network)
 
 
-def _tenant(client, tenant, progress, deep, preview):
+def _tenant(client, tenant, progress, deep, preview, network):
     sid = client.sid
     groups, owners, notices, environments = {}, {}, [], {}
     progress("Reading management groups and subscription ancestry")
@@ -167,6 +167,10 @@ def _tenant(client, tenant, progress, deep, preview):
     preview_directory()
     cached=api.run("azure",["account","list","--query",
         "[?state=='Enabled'].{id:id,tenant:tenantId}","-o","json"])
+    # Resolve external references from the existing CLI directory only. Never
+    # request resources in another tenant or add its subscriptions to the map.
+    client.known_tenants = {str(item["id"]).lower():str(item["tenant"]).lower()
+                            for item in cached if item.get("id") and item.get("tenant")}
     expected={api.check(item["id"]).lower() for item in cached
               if str(item.get("tenant","")).lower()==tenant}
     missing=sorted(expected-set(owners))
@@ -185,10 +189,10 @@ def _tenant(client, tenant, progress, deep, preview):
              if state.lower() not in ("disabled","deleted","expired")}
     preview_directory()
     _,resources,links,review=api.azure_resources(sid,enabled,hierarchy=True,progress=progress,deep=deep,
-                                                directory=directory,preview=preview,client=client)
+                                                directory=directory,preview=preview,client=client,network=network)
     if len(enabled)!=len(owners):
         notices.append(("Inactive subscriptions",f"{len(owners)-len(enabled)} listed without resource inventory."))
-    result=finish(tenant,"azure-tenant",groups,owners,resources,"Management group","Subscription",
+    result=finish(tenant,"azure-tenant-network" if network else "azure-tenant",groups,owners,resources,"Management group","Subscription",
                   links,review,notices=notices)
     for row in result["rows"]:
         env=environments.get(row.get("owner",row["id"]))

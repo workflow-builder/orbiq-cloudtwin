@@ -381,23 +381,25 @@ def graph_rows(client, query, subscriptions=None, top=1000):
         options["$skipToken"] = token
 
 
-def azure_inventory(subscription, deep=False, progress=print, preview=None):
+def azure_inventory(subscription, deep=False, progress=print, preview=None, network=False):
     """Read inventory for the single subscription selected by the operator."""
     account = run("azure", ["account", "show", "--subscription", check(subscription),
                             "--query", "{id:id,name:name}", "-o", "json"])
     sid = check(account["id"])
-    return azure_resources(sid, {sid.lower():account["name"]}, deep=deep, progress=progress, preview=preview)
+    return azure_resources(sid, {sid.lower():account["name"]}, deep=deep, progress=progress, preview=preview, network=network)
 
 
-def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=False, directory=None, preview=None, client=None):
+def azure_resources(sid, subscriptions, hierarchy=False, progress=None, deep=False, directory=None, preview=None, client=None, network=False):
     with nullcontext(client) if client else azure_session(sid, progress) as session:
-        return _resources(session, subscriptions, hierarchy, progress, deep, directory, preview)
+        return _resources(session, subscriptions, hierarchy, progress, deep, directory, preview, network)
 
 
-def _resources(client, subscriptions, hierarchy, progress, deep, directory, preview):
+def _resources(client, subscriptions, hierarchy, progress, deep, directory, preview, network):
     rows, fingerprints = [], {}
     duplicates = conflicts = streamed = 0
     networks, peers, policies = {}, set(), {}
+    datasets = {}
+    api = sys.modules[__name__]
     query = ("Resources | project id, name, type, region=location, resourceGroup, "
              "publicPolicy=tostring(properties.publicNetworkAccess), "
              "state=tostring(properties.provisioningState), "
@@ -410,7 +412,9 @@ def _resources(client, subscriptions, hierarchy, progress, deep, directory, prev
             scope = "1 subscription" if len(subscription_ids)==1 else f"subscriptions {start+1}–{start+len(batch)} of {len(subscription_ids)}"
             progress(f"Resource Graph · {scope} · {len(rows):,} records")
         allowed = set(batch)
-        for item in graph_rows(client, query, batch):
+        source = (assessment.network_rows(api, client, batch, datasets, progress or print)
+                  if network else graph_rows(client, query, batch))
+        for item in source:
             row = {k: item.get(k) or "Unreported" for k in ("id", "name", "type", "region", "state")}
             parts = str(row["id"]).lower().split("/")
             if len(parts)<4 or parts[:2]!=["","subscriptions"] or parts[2] not in allowed:
@@ -456,7 +460,7 @@ def _resources(client, subscriptions, hierarchy, progress, deep, directory, prev
                     if other and other!=rid:
                         peers.add(tuple(sorted((rid,other))))
             rows.append(row)
-            if preview and len(rows)-streamed >= 1000:
+            if preview and (len(rows)-streamed >= 1000 or (network and not streamed)):
                 preview(rows[streamed:])
                 streamed = len(rows)
             if progress and len(rows)%1000==0:
@@ -473,7 +477,11 @@ def _resources(client, subscriptions, hierarchy, progress, deep, directory, prev
     review = [dict(table="Access policies", name=kind, policy=label, count=count,
                    **({"owner":owner} if hierarchy else {}))
               for (owner,kind,label),count in sorted(policies.items())]
-    assessment.collect(sys.modules[__name__],client,subscriptions,rows,review,hierarchy,progress or print,deep,directory or {},links)
+    if network:
+        assessment.review_network(api, client, subscriptions, rows, review, hierarchy,
+                                  progress or print, deep, directory or {}, links, datasets)
+    else:
+        assessment.collect(api,client,subscriptions,rows,review,hierarchy,progress or print,deep,directory or {},links)
     if duplicates:
         review.append(dict(table="Coverage",name="Repeated Resource Graph rows removed",count=duplicates))
     if conflicts:

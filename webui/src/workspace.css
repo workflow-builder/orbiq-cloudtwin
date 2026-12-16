@@ -465,8 +465,8 @@
   display: flex;
   flex-direction: column;
   width: 228px;
-  max-height: calc(100% - 58px);
-  background: rgba(255, 255, 255, 0.98);
+  max-height: calc(100% - 100px);
+  background: rgba(255, 255, 255, 0.96);
   padding: 6px 10px 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -498,7 +498,7 @@
 .ct-workspace #legendBody .lsec {
   font-weight: 700;
   color: var(--navy);
-  margin: 7px 0 4px;
+  margin: 6px 0 3px;
   font-size: 10.5px;
   text-transform: uppercase;
   letter-spacing: 0.4px;
@@ -507,7 +507,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 3px 0;
+  margin: 2px 0;
   line-height: 1.25;
 }
 .ct-workspace #legendBody .sw {
@@ -543,6 +543,46 @@
   font-weight: 600;
   border-radius: 4px;
   padding: 1px 4px;
+}
+.ct-workspace #legend .legend-filter {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.ct-workspace #legend .legend-filter input {
+  margin: 0;
+  width: 12px;
+  height: 12px;
+  accent-color: var(--accent);
+}
+.ct-workspace #legendBody .lgrp .envgrid {
+  grid-template-columns: repeat(3, auto);
+  font-size: 10.5px;
+}
+.ct-workspace #legendBody .bdg {
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: 9px;
+  padding: 0 6px;
+  line-height: 15px;
+}
+.ct-workspace #legendBody .bdg.exposed {
+  background: #b54708;
+  color: white;
+}
+.ct-workspace #legendBody .bdg.bypass {
+  background: #dc2626;
+  color: white;
+}
+.ct-workspace #legendBody .bdg.pe {
+  background: #cffafe;
+  color: #155e75;
+}
+.ct-workspace #legendBody .bdg.changed {
+  outline: 3px double #f59e0b;
+  color: #92400e;
 }
 .ct-workspace #legendBody p {
   margin-top: 8px;
@@ -1032,7 +1072,9 @@
   flex-wrap: wrap;
   padding: 8px 14px;
   color: #373080;
-  font: 13px/1.4 system-ui, sans-serif;
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
   background: #f0efff;
   border-bottom: 1px solid #d4cffb;
 }

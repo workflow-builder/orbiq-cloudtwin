@@ -157,20 +157,34 @@ function Start({
   );
   const [org, setOrg] = useState(
     !!prior &&
-      (["azure-tenant", "gcp-organization", "aws-organization"].includes(
-        prior.scope,
-      ) ||
+      ([
+        "azure-tenant",
+        "azure-tenant-network",
+        "gcp-organization",
+        "aws-organization",
+      ].includes(prior.scope) ||
         prior.scope.startsWith("aws-config-")),
   );
   const [mode, setMode] = useState(
     prior?.scope === "azure-resource-list"
       ? "basic"
       : prior?.provider === "azure" &&
-          !["azure-subscription", "azure-tenant"].includes(prior.scope)
+          ![
+            "azure-subscription",
+            "azure-tenant",
+            "azure-subscription-network",
+            "azure-tenant-network",
+          ].includes(prior.scope)
         ? "group"
         : "subscription",
   );
   const wide = mode !== "group";
+  const [readCoverage, setCoverage] = useState(
+    prior?.provider === "azure" && prior.scope.endsWith("-network")
+      ? "network"
+      : "full",
+  );
+  const canFocus = selected === "azure" && (org || mode === "subscription");
   const [regional, setRegional] = useState(prior?.scope === "aws-region");
   const [sketch, startSketch] = useState(false);
   const [vmOnly, limitVM] = useState(false);
@@ -490,6 +504,24 @@ function Start({
                         </label>
                       )}
                     </div>
+                    {canFocus && (
+                      <label>
+                        Coverage
+                        <select
+                          name="coverage"
+                          aria-label="Coverage"
+                          value={readCoverage}
+                          onChange={(e) => setCoverage(e.target.value)}
+                        >
+                          <option value="full">
+                            Full inventory and exposure
+                          </option>
+                          <option value="network">
+                            Network and exposure only · faster
+                          </option>
+                        </select>
+                      </label>
+                    )}
                     <label>
                       Snapshot label
                       <input
@@ -535,23 +567,25 @@ function Start({
                     )}
                     <p className="ct-permission">
                       <ShieldCheck />{" "}
-                      {org
-                        ? selected === "azure"
-                          ? "Reads tenant hierarchy, inventory and network configuration via Resource Graph for local exposure review"
-                          : selected === "aws"
-                            ? "Reads roots, organizational units and accounts. Include an aggregator to read its recorded resources in the selected region"
-                            : "Reads folders, projects and supported resources via Cloud Asset Inventory"
-                        : selected === "azure" && wide
-                          ? mode === "basic"
-                            ? "Basic subscription inventory without peerings or access policies"
-                            : "Subscription inventory, peerings and network configuration via Resource Graph for local exposure review"
-                          : selected === "azure"
-                            ? "Resource group inventory and scoped network configuration for exposure review"
-                            : selected === "gcp" && vmOnly
-                              ? "Compute Engine VMs only"
-                              : selected === "aws" && regional
-                                ? "Regional VPCs, subnets, EC2 instances, VPC endpoints, NAT and internet gateways and peering"
-                                : coverage[selected]}{" "}
+                      {canFocus && readCoverage === "network"
+                        ? "Reads network topology and supported services directly. Skips unrelated resources and keeps separate history."
+                        : org
+                          ? selected === "azure"
+                            ? "Reads tenant hierarchy, inventory and network configuration via Resource Graph for local exposure review"
+                            : selected === "aws"
+                              ? "Reads roots, organizational units and accounts. Include an aggregator to read its recorded resources in the selected region"
+                              : "Reads folders, projects and supported resources via Cloud Asset Inventory"
+                          : selected === "azure" && wide
+                            ? mode === "basic"
+                              ? "Basic subscription inventory without peerings or access policies"
+                              : "Subscription inventory, peerings and network configuration via Resource Graph for local exposure review"
+                            : selected === "azure"
+                              ? "Resource group inventory and scoped network configuration for exposure review"
+                              : selected === "gcp" && vmOnly
+                                ? "Compute Engine VMs only"
+                                : selected === "aws" && regional
+                                  ? "Regional VPCs, subnets, EC2 instances, VPC endpoints, NAT and internet gateways and peering"
+                                  : coverage[selected]}{" "}
                       · names, IDs, locations, resource types, status and
                       reported network access settings.
                     </p>
@@ -1037,8 +1071,7 @@ function Local() {
       </section>
     );
   if (!data) return <p>Opening ORBIQ CloudTwin…</p>;
-  if (needsProviders)
-    return <p role="status">Checking local cloud CLIs…</p>;
+  if (needsProviders) return <p role="status">Checking local cloud CLIs…</p>;
   return (
     <>
       {data.providers.azure && (setup || (job && job.state !== "ready")) && (

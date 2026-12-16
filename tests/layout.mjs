@@ -4,14 +4,14 @@ import assert from "node:assert/strict";
 const { outputFiles } = await build({
   stdin: {
     contents:
-      'export { topology } from "./topology"; export { layoutLR, sizeOf } from "./diagram/layout.js";',
+      'export { topology, inventoryIndex } from "./topology"; export { layoutLR, sizeOf } from "./diagram/layout.js";',
     resolveDir: "webui/src",
   },
   bundle: true,
   format: "esm",
   write: false,
 });
-const { topology, layoutLR, sizeOf } = await import(
+const { topology, inventoryIndex, layoutLR, sizeOf } = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].contents).toString("base64")
 );
@@ -103,3 +103,25 @@ for (const provider of ["azure", "aws", "gcp"]) {
 console.log(
   "Deep and uneven hierarchies, category completeness and node spacing passed",
 );
+
+// A collapsed scope should keep the original paths while skipping its hidden subtrees.
+const large = Array.from({ length: 10000 }, (_, i) => ({
+  id: String(i), name: "instance-" + i, type: "Compute", state: "Ready", region: "west",
+  management: "Root / Division " + (i % 4), subscription: "Orders-prod-" + (i%20),
+}));
+const index = inventoryIndex(large);
+const id = (value) => value;
+const render = (closed, outline, tree) =>
+  topology(large, "management", [], new Set(), closed, true, false, outline,
+    undefined, "azure", id, index, tree);
+const tree = render(new Set(), true);
+const closed = new Set(tree.branches);
+const visible = render(closed, false, tree);
+assert.equal(visible.nodes.length, 1);
+assert.equal(visible.paths.size, large.length);
+assert.equal(visible.paths, tree.paths);
+assert.deepEqual(visible.nodes, render(closed, false).nodes);
+for (const key of visible.paths.get("9999")) closed.delete(key);
+const expanded = render(closed, false, tree);
+assert(expanded.nodes.some(n=>n.data.label === "instance-9999"));
+assert.deepEqual(expanded.nodes, render(closed, false).nodes);

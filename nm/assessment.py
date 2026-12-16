@@ -129,6 +129,65 @@ def apply(result, index, owners, review):
         review.append(dict(table="Coverage",name=clean(area),count=count))
 
 
+def network_rows(api, client, batch, datasets, progress):
+    """Build inventory from the same scoped rows used for analysis, without a Resources sweep."""
+    allowed = set(batch)
+    for ds, (query, top) in queries.DATASETS.items():
+        if ds in ("mgs", "subs"):
+            continue
+        progress(f"Reading Azure configuration · {ds} · {len(batch)} subscriptions")
+        records = datasets.setdefault(ds, {})
+        for item in api.graph_rows(client, query, batch, top):
+            rid = str(item.get("id") or "").lower()
+            sub = str(item.get("subscriptionId") or "").lower()
+            if sub not in allowed or not rid.startswith("/subscriptions/"+sub+"/") or "/providers/" not in rid or len(rid.split("/")) < 8:
+                raise api.ReadError("Unexpected subscription in Azure configuration. No snapshot saved.")
+            if ds == "subnets":
+                parent = str(item.get("vnetId") or "").lower()
+                if parent not in datasets["vnets"] or not rid.startswith(parent+"/subnets/"):
+                    raise api.ReadError("Unexpected subnet parent. Retry the read.")
+                if rid in records and records[rid] != item:
+                    raise api.ReadError("Subnet changed during capture. Retry the read.")
+                records[rid] = item
+                if len(records) > api.MAX_RECORDS:
+                    raise api.ReadError("Too many subnets. Choose a smaller scope.")
+                continue
+            if ds == "dnslinks":
+                kind = "microsoft.network/privatednszones/virtualnetworklinks"
+            elif ds in NETWORK:
+                kind = "microsoft.network/" + NETWORK[ds]
+            else:
+                kind = str(item.get("type") or "").lower()
+                if kind not in TYPES[ds]:
+                    raise api.ReadError("Unexpected service in Azure configuration. Retry the read.")
+            if rid in records and records[rid] != item:
+                raise api.ReadError("Azure configuration changed during capture. Retry the read.")
+            records.setdefault(rid, item)
+            sku = item.get("sku")
+            parts = item["id"].split("/")
+            yield dict(id=item["id"], name=item.get("name") or parts[-1], type=kind,
+                       region=item.get("location"), resourceGroup=item.get("resourceGroup") or parts[4],
+                       state=item.get("state"), skuName=sku.get("name") if isinstance(sku,dict) else sku,
+                       publicPolicy=(item.get("net") or {}).get("pna"), peers=item.get("peerings"),
+                       vm=item.get("vm"), ipcs=item.get("ipcs"))
+
+
+def review_network(api, client, subscriptions, rows, review, hierarchy, progress, deep, directory, links, datasets):
+    index = {r["id"].lower():r for r in rows}
+    data = {name:list(items.values()) for name,items in datasets.items()}
+    data["subs"] = [directory.get(k) or dict(name=v,subscriptionId=k) for k,v in subscriptions.items()]
+    issue = set()
+    if sum(int(r.get("nsubnets") or 0) for r in data.get("vnets",[])) > len(data.get("subnets",[])):
+        issue.add("subnets")
+    for link in data.get("dnslinks", []):
+        target = index.get(str(link.get("vnet") or "").lower())
+        if target and target["type"] == "microsoft.network/virtualnetworks":
+            links.append(dict(source=link["id"], target=target["id"], kind="attachment"))
+    review.append(dict(table="Coverage", name="Network and exposure scope", count=len(rows)))
+    owners = {k:k for k in subscriptions} if hierarchy else {}
+    _review(api, client, subscriptions, rows, review, owners, progress, deep, links, index, data, issue)
+
+
 def collect(api, client, subscriptions, rows, review, hierarchy, progress, deep, directory, links, group=None):
     sid = client.sid
     index={r["id"].lower():r for r in rows}
@@ -187,6 +246,10 @@ def collect(api, client, subscriptions, rows, review, hierarchy, progress, deep,
             issue.add(ds)
         if ds not in ("subnets","nics") and any(r["type"].lower() in types and key not in records for key,r in index.items()):
             issue.add(ds)
+    _review(api, client, subscriptions, rows, review, owners, progress, deep, links, index, data, issue)
+
+
+def _review(api, client, subscriptions, rows, review, owners, progress, deep, links, index, data, issue):
     if deep:
         # Only the CLI accepts a local regex. The browser sends a boolean.
         flt = deep if isinstance(deep,str) else None
@@ -207,6 +270,8 @@ def collect(api, client, subscriptions, rows, review, hierarchy, progress, deep,
         deepscan.run(Reader(),data,flt=flt,log=progress)
         if any(r["status"]!="ok" for r in data["raw_deep"]):
             issue.add("optional settings")
+    data["tenants"] = [dict(sub=sub, tenant=tenant) for sub,tenant in client.known_tenants.items()
+                       if sub not in subscriptions]
     progress("Reviewing Azure configurations locally")
     result=evaluate(data)
     for r in data.get("paas",[]):
@@ -217,6 +282,9 @@ def collect(api, client, subscriptions, rows, review, hierarchy, progress, deep,
         env=result.subs.get(analyze.sub_of(key),{}).get("env")
         if env and env!="unknown":
             row["environment"]=env
+    unknown = sum(1 for p in result.pes if p["target_sub"] and p["target_tenant"] == "unknown")
+    if unknown:
+        review.append(dict(table="Coverage",name="Private endpoints with unknown target tenant",count=unknown))
     apply(result,index,owners,review)
     relationships(index,result.paas,result.agw_info.values(),result.pes,links)
     networks.azure(data,index,rows,links)

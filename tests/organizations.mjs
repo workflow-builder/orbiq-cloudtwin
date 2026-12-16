@@ -27,10 +27,11 @@ elif a[0]=="rest":
    chain=[dict(name=k+"-dept",displayName=k+" team"),dict(name="root",displayName="Tenant Root")]) for k in ("retail","other")]
  else:
   assert request["subscriptions"]==["other","retail"]
-  if "publicPolicy=" in q:
+  if "net=pack" in q or "publicPolicy=" in q:
    import time
    time.sleep(2)
   rows=[dict(name=k+" workload",id="/subscriptions/"+k+"/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/store",subscriptionId=k,type="microsoft.storage/storageaccounts",net=dict(pna="Enabled" if k=="retail" else "Disabled",blobPublic=k=="retail")) for k in request["subscriptions"]]
+  if "net=pack" not in q and "publicPolicy=" not in q:rows=[]
  data=dict(data=rows)
 elif a[0]=="auth":data=[dict(status="ACTIVE")]
 elif a[0]=="config":data=dict(core=dict(project="demo"))
@@ -97,6 +98,10 @@ print(json.dumps(data))
         .getByRole("button", { name: new RegExp(provider) })
         .click();
       await page.getByRole("checkbox", { name: mode }).check();
+      if (provider === "Microsoft Azure")
+        await page
+          .getByLabel("Coverage", { exact: true })
+          .selectOption("network");
       if (provider === "Google Cloud")
         await page.getByLabel("Organization ID").fill("123");
       if (provider === "AWS") {
@@ -196,6 +201,8 @@ print(json.dumps(data))
           })
         ).json();
         const latest = history.history[0];
+        if (provider === "Microsoft Azure")
+          assert.equal(latest.scope, "azure-tenant-network");
         await click(page, "Publish to ORBIQ");
         await page.getByLabel("Single-use code").fill(await hosted.generate());
         await click(page, "Confirm publish");

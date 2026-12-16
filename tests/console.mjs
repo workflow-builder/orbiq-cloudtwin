@@ -70,6 +70,10 @@ try {
   await page.setViewportSize({ width: 1536, height: 938 });
   const legend = page.locator("#legendBody");
   await legend.getByText("Boxes", { exact: true }).waitFor();
+  await legend.getByText("On-prem link", { exact: true }).waitFor();
+  await legend.getByText("NVA / firewall", { exact: true }).waitFor();
+  await legend.getByText("Broken peering", { exact: true }).waitFor();
+  await page.getByLabel("Visible only", { exact: true }).check();
   await legend.getByText("Group membership", { exact: true }).waitFor();
   assert.equal(
     await legend.getByText("On-prem link", { exact: true }).count(),

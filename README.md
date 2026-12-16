@@ -49,6 +49,8 @@ CloudTwin opens your latest saved map without checking any CLI or rereading Azur
 
 Select the cloud, check the scope and choose **Allow read-only access**. CloudTwin opens immediately and shows progress at the top. Keep the terminal running. You can refresh the tab, explore a saved map or sketch a network while the read runs locally.
 
+For Azure, choose **Coverage → Network and exposure only** to read network topology and supported services directly. **Full inventory and exposure** also scans every resource and takes longer. Each has separate history. From the terminal, add `--network` to `organization azure SUBSCRIPTION_ID` or `collect SUBSCRIPTION_ID`.
+
 For an Azure tenant, **Live preview** shows the directory first and adds searchable inventory while the read runs. When a saved map is open, choose **Live preview** to switch. The preview is temporary. Only the completed snapshot includes the final analysis and can be published.
 
 The first snapshot opens automatically. If you already have one open, choose **Open snapshot** when the new one is ready. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. After stopping CloudTwin, restart the same command to reopen saved snapshots. Failed reads leave history unchanged.
@@ -151,6 +153,8 @@ For custom links, run `python3 orbiq-cloudtwin.pyz connections SNAPSHOT_ID links
 ```json
 [{"source":"consumer-id","target":"provider-id","kind":"dependency"}]
 ```
+
+The legend shows the full diagram key. Select **Visible only** to match the current diagram.
 
 ## Test a large Azure read
 

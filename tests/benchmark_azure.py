@@ -101,8 +101,7 @@ class Graph(BaseHTTPRequestHandler):
         elif "net=pack" in query:
             rows = [dict(resource(s, 0), net=dict(pna="Disabled")) for s in subs]
         else:
-            assert "publicPolicy=" in query
-            rows = None
+            rows = None if "publicPolicy=" in query else []
         total = len(rows) if rows is not None else PER_SUB * len(subs)
         end = min(offset + opts["$top"], total)
         data = rows[offset:end] if rows is not None else [
@@ -131,7 +130,7 @@ def measure(mode, server, folder):
 
     with patch.dict(os.environ, {"ORBIQ_AZURE_TRANSPORT": mode}), \
          patch.dict(capture.__globals__, HOME=folder/mode):
-        snapshot = capture("azure", SUBS[0], progress=lambda _: None, preview=preview)
+        snapshot = capture("azure", SUBS[0], progress=lambda _: None, preview=preview, network=mode=="network")
         elapsed = time.perf_counter()-start
         with closing(capture.__globals__["db"]()) as conn:
             stored, = conn.execute("SELECT payload FROM snapshots").fetchall()
@@ -141,7 +140,10 @@ def measure(mode, server, folder):
     assert calls["get-access-token"] == (0 if mode=="cli" else 1)
     assert server.connections == (server.pages if mode=="cli" else 1)
     count = len(snapshot["resources"])
-    assert count == (PER_SUB+1)*len(SUBS)+1 == sum(size for _,size in previews)
+    expected = 1 if mode=="network" else PER_SUB
+    assert count == (expected+1)*len(SUBS)+1 == sum(size for _,size in previews)
+    storage = {r["id"]: r["access"] for r in snapshot["resources"] if r["type"]=="microsoft.storage/storageaccounts"}
+    assert storage == {resource(sub,0)["id"]:"private" for sub in SUBS}
     assert [size for _, size in previews[:2]] == [1, len(SUBS)] and not snapshot["missing"]
     print(f"{mode}: {count:,} records, {server.pages} requests, {server.connections} TLS connections, "
           f"{sum(calls.values())} CLI processes, directory {previews[1][0]:.2f}s, "
@@ -176,10 +178,12 @@ def benchmark(folder, server):
              patch.object(capture.__globals__["providers"].azure_http, "HTTPSConnection", loopback):
             if PACED:
                 measure("https", server, folder)
+                measure("network", server, folder)
                 return
             baseline, old = measure("cli", server, folder)
             current, new = measure("https", server, folder)
             assert baseline == current
+            measure("network", server, folder)
             print(f"Identical snapshot content. Local fixture speedup {old/new:.2f}x.")
     finally:
         server.shutdown()
