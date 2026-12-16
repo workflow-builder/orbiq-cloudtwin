@@ -100,28 +100,25 @@
   font-size: 13px;
   color: var(--sub);
 }
-.ct-console header strong {
-  letter-spacing: 0.1em;
-  color: var(--ink);
-  display: flex;
+.ct-brand {
+  display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
+  letter-spacing: -0.02em;
+  font-weight: 720;
+  font-size: 16px;
+  white-space: nowrap;
+  color: var(--ink);
 }
-.ct-console header strong:before {
-  content: "";
-  width: 25px;
-  height: 25px;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle, #897bff 21%, transparent 24%),
-    radial-gradient(
-      ellipse 43% 17%,
-      transparent 78%,
-      #8172fa 82% 97%,
-      transparent 100%
-    ),
-    #101628;
-  transform: rotate(-30deg);
+.ct-brand img {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.ct-brand span {
+  font-weight: 550;
+  font-size: 13px;
+  color: var(--muted, var(--sub));
 }
 .ct-console header .ct-right {
   color: var(--mint);

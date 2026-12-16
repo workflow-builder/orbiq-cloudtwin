@@ -3,9 +3,9 @@ import json
 import re
 
 if __package__:
-    from . import scoring, assessment
+    from . import scoring, assessment, networks
 else:
-    import scoring, assessment
+    import scoring, assessment, networks
 
 
 def google(row, item):
@@ -47,7 +47,7 @@ def aws(row, cfg):
             row["access"]="Bucket public access block enabled" if all(block[k] for k in keys) else "Incomplete bucket block · effective policy unknown"
 
 
-COLUMNS = "configuration.publicIpAddress, configuration.publiclyAccessible, configuration.scheme, configuration.publicAccessBlockConfiguration"
+COLUMNS = "configuration.vpcId, configuration.subnetId, configuration.availabilityZone, configuration.publicIpAddress, configuration.publiclyAccessible, configuration.scheme, configuration.publicAccessBlockConfiguration"
 
 
 def stack(api, account, scope, profile, rows):
@@ -70,6 +70,7 @@ def stack(api, account, scope, profile, rows):
                     key=targets.get((item["resourceType"],item.get(field)))
                     if key in index:
                         aws(index[key],item.get("configuration") or {})
+                        networks.aws(index[key],item.get("configuration") or {},item["resourceId"])
     except (ValueError, KeyError, TypeError, AttributeError):
         return [dict(table="Coverage",name="AWS Config settings unavailable",count=1)]
     return review(rows)

@@ -1,8 +1,9 @@
-import { CloudMark } from "./CloudMark";
+import { CloudMark, CloudTwinBrand } from "./CloudMark";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Cloud, RefreshCw, ArrowRight, ShieldCheck } from "lucide-react";
 import { CloudTwin } from "./Console";
+import { NetworkSketch } from "./NetworkSketch";
 import { labels, type Snapshot, type Library } from "./model";
 const resumeKey = "cloudtwin-local-snapshot";
 if (location.hash) sessionStorage.removeItem(resumeKey);
@@ -121,7 +122,7 @@ const fields = {
 };
 const coverage = {
   azure: "Resources in this group",
-  gcp: "Compute Engine, Cloud Run, Cloud SQL and Cloud Storage",
+  gcp: "Compute Engine, VPC networks, subnets, Cloud Run, Cloud SQL and Cloud Storage",
   aws: "Resources in this stack",
 };
 function Start({
@@ -160,6 +161,8 @@ function Start({
         : "subscription",
   );
   const wide = mode !== "group";
+  const [regional, setRegional] = useState(prior?.scope === "aws-region");
+  const [sketch, startSketch] = useState(false);
   const [vmOnly, limitVM] = useState(false);
   const [working, setWorking] = useState(""),
     [error, setError] = useState("");
@@ -207,6 +210,12 @@ function Start({
     }
   }
   const canSignIn = session.state !== "missing";
+  if (sketch)
+    return (
+      <section className="ct-workspace">
+        <NetworkSketch initial={selected} close={() => startSketch(false)} />
+      </section>
+    );
   return (
     <section
       className={
@@ -215,7 +224,7 @@ function Start({
       }
     >
       <header>
-        <strong>ORBIQ</strong> / CloudTwin{" "}
+        <CloudTwinBrand />
         <span className="ct-right">● Local · {location.host}</span>
       </header>
       <div className="ct-launcher">
@@ -249,6 +258,9 @@ function Start({
           >
             <RefreshCw />
             {working === "session" ? "Checking…" : "Check again"}
+          </button>
+          <button disabled={!!working} onClick={() => startSketch(true)}>
+            Sketch a network
           </button>
         </aside>
         <div className="ct-panel">
@@ -309,6 +321,23 @@ function Start({
                         name="inventory"
                         value="organization"
                       />
+                    )}
+                    {!org && selected === "aws" && (
+                      <label>
+                        Inventory
+                        <select
+                          aria-label="AWS inventory"
+                          value={regional ? "region" : "stack"}
+                          onChange={(e) =>
+                            setRegional(e.target.value === "region")
+                          }
+                        >
+                          <option value="stack">CloudFormation stack</option>
+                          <option value="region">
+                            Regional VPCs and compute
+                          </option>
+                        </select>
+                      </label>
                     )}
                     <div className="ct-fields" key={String(org)}>
                       {org && selected === "gcp" ? (
@@ -393,7 +422,7 @@ function Start({
                             onChange={(e) => limitVM(e.target.value === "vm")}
                           >
                             <option value="project">
-                              Project · 4 services
+                              Project · services and VPC networks
                             </option>
                             <option value="vm">Compute Engine only</option>
                           </select>
@@ -418,7 +447,13 @@ function Start({
                           </select>
                         </label>
                       )}
-                      {org ? null : selected === "azure" && wide ? (
+                      {org ? null : selected === "aws" && regional ? (
+                        <input
+                          type="hidden"
+                          name="inventory"
+                          value="regional"
+                        />
+                      ) : selected === "azure" && wide ? (
                         <input
                           type="hidden"
                           name="scope"
@@ -469,7 +504,17 @@ function Start({
                         </small>
                       </label>
                     )}
-                    {selected === "aws" && (
+                    {selected === "gcp" && org && (
+                      <label className="ct-deep">
+                        <input type="checkbox" name="deep" /> Include VPC
+                        placement
+                        <small>
+                          Read network and subnet references for Compute Engine
+                          instances from Cloud Asset Inventory.
+                        </small>
+                      </label>
+                    )}
+                    {selected === "aws" && (org || !regional) && (
                       <label className="ct-deep">
                         <input type="checkbox" name="deep" /> Include AWS Config
                         settings
@@ -495,7 +540,9 @@ function Start({
                             ? "Resource group inventory and scoped network configuration for exposure review"
                             : selected === "gcp" && vmOnly
                               ? "Compute Engine VMs only"
-                              : coverage[selected]}{" "}
+                              : selected === "aws" && regional
+                                ? "Regional VPCs, subnets, EC2 instances, VPC endpoints, NAT and internet gateways and peering"
+                                : coverage[selected]}{" "}
                       · names, IDs, locations, resource types, status and
                       reported network access settings.
                     </p>

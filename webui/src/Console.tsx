@@ -1,5 +1,7 @@
+import { CloudTwinBrand } from "./CloudMark";
 import type { Attachment, Lookup } from "./Analysis";
 import { Review } from "./Review";
+import { NetworkSketch } from "./NetworkSketch";
 import React, { useState } from "react";
 import { source, type Snapshot, type Library, type Edit } from "./model";
 import "./console.css";
@@ -7,6 +9,7 @@ import "./workspace.css";
 
 type Props = {
   initialId?: string;
+  startSketch?: boolean;
   authorize?: boolean;
   resumeKey?: string;
   compareTo?: string;
@@ -24,6 +27,7 @@ type Props = {
 };
 export function CloudTwin({
   initialId,
+  startSketch,
   authorize,
   resumeKey,
   compareTo,
@@ -39,6 +43,7 @@ export function CloudTwin({
   edit,
   loadMore,
 }: Props) {
+  const [sketch, draw] = useState(!!startSketch);
   const [selected, select] = useState(() => {
       try {
         return (
@@ -142,9 +147,15 @@ export function CloudTwin({
   );
   return (
     <section className="ct-workspace">
-      {snap ? (
+      {sketch ? (
+        <NetworkSketch
+          initial={snap?.provider ?? "azure"}
+          close={() => draw(false)}
+        />
+      ) : snap ? (
         <Review
           key={snap.id}
+          sketch={() => draw(true)}
           lookup={lookup}
           attach={attach}
           attachment={attachment}
@@ -169,12 +180,15 @@ export function CloudTwin({
       ) : (
         <>
           <div id="top">
-            <div className="brand">◈ ORBIQ CloudTwin</div>
+            <div className="brand">
+              <CloudTwinBrand />
+            </div>
             <span className="spacer" />
             {controls}
           </div>
           <div className="ct-panel">
             <h3>Bring in your first snapshot</h3>
+            <button onClick={() => draw(true)}>Sketch a network</button>
             {publish ? (
               <p>Choose New snapshot to read cloud metadata.</p>
             ) : (

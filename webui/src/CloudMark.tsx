@@ -1,5 +1,13 @@
 import React from "react";
 import type { Snapshot } from "./model";
+export function CloudTwinBrand() {
+  return (
+    <span className="ct-brand">
+      <img src="/favicon.svg" width="28" height="28" alt="" />
+      ORBIQ <span>CloudTwin</span>
+    </span>
+  );
+}
 export function CloudMark({ provider }: { provider: Snapshot["provider"] }) {
   return (
     <svg

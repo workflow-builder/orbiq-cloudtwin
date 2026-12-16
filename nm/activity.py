@@ -57,7 +57,7 @@ def azure(rows, start, end):
             while target:
                 if imported:
                     suffix="-"+digest(target)
-                    match=next((table+suffix for table in ("paas","vnets","pes","gateways","appgws","pips","exposure","findings","diag")
+                    match=next((table+suffix for table in ("paas","vnets","subnets","pes","gateways","appgws","pips","exposure","findings","diag")
                                 if table+suffix in rows),None)
                 else:
                     match=ids.get(target)
@@ -92,6 +92,8 @@ def google(rows, start, end, snap, project):
                 continue
             names[key] = key
             names[key.split("/",3)[-1]] = key
+        elif r["type"] in ("VPC network","Subnet"):
+            names[key.split("/",1)[1]]=key
         elif r["type"]=="Storage bucket":
             names["projects/_/buckets/"+name] = key
         elif r["type"]=="Cloud Run service":
@@ -128,6 +130,11 @@ def amazon(rows, start, end, snap, profile, region):
         for k,r in rows.items():
             if r.get("owner")==caller and r["region"]==region:
                 names[(r["type"],r["name"])] = k
+    elif snap["scope"]=="aws-region":
+        if caller!=account:
+            raise api.ReadError("The AWS profile account differs from the snapshot.")
+        for key,r in rows.items():
+            names[(r["type"],key)]=key
     else:
         if caller!=account:
             raise api.ReadError("The AWS profile account differs from the snapshot.")

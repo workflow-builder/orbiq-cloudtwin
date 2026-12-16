@@ -23,12 +23,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 if __package__:
-    from . import organization, assessment, providers, activity, scoring, policies
+    from . import organization, assessment, providers, activity, scoring, policies, networks
     from .library import library, edit
     from .providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from .reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
 else:
-    import organization, assessment, providers, activity, scoring, policies
+    import organization, assessment, providers, activity, scoring, policies, networks
     from library import library, edit
     from providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
@@ -100,7 +100,7 @@ def read_organization(provider,account,profile="default",aggregator="",label="",
     elif provider=="aws":
         result=organization.aws(account,profile,aggregator,progress,deep)
     elif provider=="gcp":
-        result=organization.gcp(account,progress)
+        result=organization.gcp(account,progress,deep)
     else:
         raise ReadError("Unsupported organization provider.")
     if provider=="azure":
@@ -121,14 +121,14 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
         return save("azure", sid, "azure-subscription", rows, label=label, connections=links, review=review,
                     checks=[dict(kind="Subscription resources", count=len(rows))],collection=dict(version="2026-12-15.2",detailed=bool(deep)))
     if provider == "gcp" and scope == "project-wide":
-        rows, checks = project_inventory(account)
+        rows, checks, links = project_inventory(account,with_links=True)
         missing = [item["kind"] for item in checks if "error" in item]
         for item in checks:
             print(item["kind"], item.get("error",item.get("count")),flush=True)
         if len(missing)==len(checks):
             raise ReadError("No services could be read. " + " · ".join(
                 item["kind"] + " — " + item["error"] for item in checks))
-        return save(provider,account,scope,rows,missing=missing,checks=checks,label=label,review=policies.review(rows))
+        return save(provider,account,scope,rows,missing=missing,checks=checks,label=label,connections=links,review=policies.review(rows))
     account, rows = inventory(provider,account,scope,profile)
     kind = {"azure":"Resource group members","aws":"Stack resources","gcp":"Compute instance"}[provider]
     if provider=="azure":
@@ -248,6 +248,7 @@ def demo_data():
                 row=next(r for r in rows if r["name"]==("ShippingWorker" if provider=="aws" else "worker-01"))
                 row["access"]="External interface configured"
                 review=policies.review(rows)
+            networks.demo(provider,rows)
             stamp = today - datetime.timedelta(days=days)
             info=None
             if previous:
@@ -292,7 +293,7 @@ def console(port=0, browser=True, demo=False):
         def do_GET(self):
             if self.headers.get("Host") != host:
                 return self.send_error(403)
-            files = {"/": ("index.html", "text/html; charset=utf-8"),
+            files = {"/favicon.svg": ("favicon.svg","image/svg+xml"), "/": ("index.html", "text/html; charset=utf-8"),
                      "/app.js": ("app.js", "text/javascript"), "/app.css": ("app.css", "text/css")}
             if self.path in files:
                 name, mime = files[self.path]
@@ -344,7 +345,9 @@ def console(port=0, browser=True, demo=False):
                             detected.update(sessions())
                             return self.send(payload(detected))
                         print("Reading approved metadata via", TOOLS[provider], flush=True)
-                        if req.get("inventory")=="organization":
+                        if req.get("inventory")=="regional" and provider=="aws":
+                            snap=save("aws",label=req.get("label",""),**networks.region_inventory(providers,req["account"].strip(),profile))
+                        elif req.get("inventory")=="organization":
                             snap = read_organization(provider,req["account"].strip(),profile,
                                                      req.get("aggregator","").strip(),req.get("label",""),progress,req.get("deep")=="on")
                         else:
@@ -456,6 +459,10 @@ def main():
     cleanup.add_argument("--yes",action="store_true")
     for cmd in ("list", "login", "status"):
         commands.add_parser(cmd)
+    regional=commands.add_parser("aws-region",help="Collect regional VPCs, subnets, gateways, endpoints, peering and compute")
+    regional.add_argument("region")
+    regional.add_argument("--profile",default="default")
+    regional.add_argument("--label",default="")
     org=commands.add_parser("organization",help="Read an Azure tenant, AWS organization or Google Cloud organization")
     org.add_argument("provider",choices=TOOLS)
     org.add_argument("account",help="Azure context subscription ID, AWS region or Google organization number")
@@ -515,6 +522,9 @@ def main():
             kpi(snaps[args.id],snaps[args.compare] if args.compare else None)
     elif args.cmd == "connect":
         sign_in(args.provider, args.profile)
+    elif args.cmd=="aws-region":
+        snap=save("aws",label=args.label,**networks.region_inventory(providers,args.region,args.profile))
+        print("Saved locally:",snap["id"],len(snap["resources"]),"records")
     elif args.cmd == "organization":
         snap=read_organization(args.provider,args.account,args.profile,args.aggregator,args.label,deep=args.deep_filter or args.deep)
         print("Saved locally:",snap["id"],len(snap["resources"]),"records")

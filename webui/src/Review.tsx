@@ -1,7 +1,7 @@
 import { ToolbarMenu, ResourcesMenu } from "./ToolbarMenu";
 import { Overview } from "./Overview";
 import { labels } from "./model";
-import { CloudMark } from "./CloudMark";
+import { CloudMark, CloudTwinBrand } from "./CloudMark";
 import {
   type Item,
   type Layer,
@@ -29,6 +29,9 @@ import {
   collectionGaps,
   namePattern,
   providerColumns,
+  networks,
+  isNetwork,
+  isSubnet,
   explain,
   levelsOfSeverity,
   keys,
@@ -59,6 +62,7 @@ import {
 } from "./Analysis";
 import type { Scoring, Activity } from "./model";
 type Props = {
+  sketch: () => void;
   attach: (a?: Attachment) => void;
   attachment?: Attachment;
   lookup?: Lookup;
@@ -124,7 +128,9 @@ function InventoryTable({
   return (
     <>
       <div id="tbar">
-        <span className="muted">{sorted.length} rows</span>
+        <span className="muted">
+          {sorted.length} {sorted.length === 1 ? "row" : "rows"}
+        </span>
         {last > 0 && (
           <>
             <button disabled={!current} onClick={() => go(current - 1)}>
@@ -628,7 +634,13 @@ export function Review(props: Props) {
     if (!focus) return investigate(title, []);
     inspect(undefined);
     selectBox();
-    const { items, sections } = investigation(focus, apps, index, connections);
+    const { items, sections } = investigation(
+      focus,
+      apps,
+      index,
+      connections,
+      snap.provider,
+    );
     setResult({
       title: title + " · " + focus.name,
       items,
@@ -739,8 +751,8 @@ export function Review(props: Props) {
     [snap, current],
   );
   const info = React.useMemo(
-    () => layerData(current, audits),
-    [current, audits],
+    () => layerData(current, audits, snap.provider),
+    [current, audits, snap.provider],
   );
   const overlay = React.useMemo(() => {
     const restricted = !!neighbours || !!result?.onMap || types.length > 0;
@@ -748,7 +760,11 @@ export function Review(props: Props) {
     const visible = rows.filter((r) => index.has(r.id));
     return {
       active,
-      data: layerData(visible, scopedReview(snap, visible) ?? []),
+      data: layerData(
+        visible,
+        scopedReview(snap, visible) ?? [],
+        snap.provider,
+      ),
     };
   }, [active, info, rows, index, snap, neighbours, result?.onMap, types]);
   const logs = current.filter(
@@ -768,24 +784,33 @@ export function Review(props: Props) {
           ? "Grouped exposure totals only."
           : "Configuration only · effective access unknown."
         : "";
+  const peLabel =
+    snap.provider === "azure"
+      ? "Cross-subscription PE"
+      : snap.provider === "aws"
+        ? "VPC endpoints"
+        : "Private Service Connect";
+  const layerLabels =
+    snap.provider === "azure"
+      ? layerNames
+      : {
+          ...layerNames,
+          pe: peLabel,
+          onprem: "Gateways",
+          egress: "Recorded egress",
+        };
   const subsets: [string, Resource[]][] = [
     [names.groups, current.filter(isDirectory)],
     [names.leaves, current.filter(isOwner)],
-    [
-      snap.provider === "azure" ? "VNets" : "Networks",
-      current.filter(
-        (r) =>
-          /virtual network|^vpc|subnet|virtualnetworks/i.test(
-            r.type + " " + r.category,
-          ) ||
-          r.type === "VPC" ||
-          r.category === "Virtual network",
-      ),
-    ],
+    [networks[snap.provider].plural, current.filter(isNetwork)],
+    ["Subnets", current.filter(isSubnet)],
     ["Egress", info.egress],
     ["Gateways", info.gateways],
-    ["Private endpoints", current.filter(isPrivateEndpoint)],
-    ["Cross-subscription PE", info.cross],
+    [
+      "Private endpoints",
+      snap.provider === "azure" ? current.filter(isPrivateEndpoint) : [],
+    ],
+    [peLabel, info.cross],
     [
       "PaaS network access",
       current.filter((r) => r.category === "Managed service"),
@@ -900,7 +925,7 @@ export function Review(props: Props) {
           Scope
         </button>
         <div className="brand">
-          <span className="logo">◈</span> ORBIQ CloudTwin
+          <CloudTwinBrand />
         </div>
         <label>
           Snapshot{" "}
@@ -1094,7 +1119,32 @@ export function Review(props: Props) {
             </div>
           </section>
           <section>
-            <h3>Diagram</h3>
+            <div className="ct-section-title">
+              <h3>Diagram</h3>
+              <button onClick={props.sketch}>Sketch a network</button>
+            </div>
+            {available.includes("network") && (
+              <div className="ct-modes ct-map-mode">
+                <button
+                  aria-pressed={group !== "network"}
+                  onClick={() => setView({ ...view, group: initial.group })}
+                >
+                  Inventory
+                </button>
+                <button
+                  aria-pressed={group === "network"}
+                  onClick={() => setView({ ...view, group: "network" })}
+                >
+                  Network view
+                </button>
+              </div>
+            )}
+            {group === "network" && (
+              <p className="muted">
+                {networks[snap.provider].scope} Unmapped resources have no
+                confirmed placement.
+              </p>
+            )}
             <label>
               Group by{" "}
               <select
@@ -1120,7 +1170,7 @@ export function Review(props: Props) {
               const target = {
                 public: "Public exposure",
                 egress: "Egress",
-                pe: "Cross-subscription PE",
+                pe: peLabel,
                 onprem: "Gateways",
               }[k];
               return (
@@ -1138,7 +1188,7 @@ export function Review(props: Props) {
                         )
                       }
                     />
-                    {layerNames[k]}
+                    {layerLabels[k]}
                   </label>
                   {count ? (
                     <button
@@ -1796,16 +1846,18 @@ export function Review(props: Props) {
                                         ? "Subscription inventory from Azure Resource Graph."
                                         : "Resources in one Azure resource group.",
                                 aws:
-                                  snap.scope === "aws-organization"
-                                    ? "AWS Organizations directory only. Include a Config aggregator to add resource records."
-                                    : snap.scope.startsWith("aws-config-")
-                                      ? "AWS Organizations directory and resources recorded by the selected AWS Config aggregator."
-                                      : "Logical resources in one CloudFormation stack.",
+                                  snap.scope === "aws-region"
+                                    ? "Regional network and compute inventory."
+                                    : snap.scope === "aws-organization"
+                                      ? "AWS Organizations directory only. Include a Config aggregator to add resource records."
+                                      : snap.scope.startsWith("aws-config-")
+                                        ? "AWS Organizations directory and resources recorded by the selected AWS Config aggregator."
+                                        : "Logical resources in one CloudFormation stack.",
                                 gcp:
                                   snap.scope === "gcp-organization"
                                     ? "Google Cloud organization inventory from Cloud Asset Inventory."
                                     : snap.scope === "project-wide"
-                                      ? "Compute Engine, Cloud Run, Cloud SQL and Cloud Storage in the selected project."
+                                      ? "Compute Engine, VPC networks, subnets, Cloud Run, Cloud SQL and Cloud Storage in the selected project."
                                       : "Compute Engine instances only.",
                               }[snap.provider]}
                     </p>

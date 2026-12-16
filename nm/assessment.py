@@ -6,9 +6,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 if __package__:
-    from . import analyze, queries, deepscan, scoring
+    from . import analyze, queries, deepscan, scoring, networks
 else:
-    import analyze, queries, deepscan, scoring
+    import analyze, queries, deepscan, scoring, networks
 
 NETWORK = {
     "vnets": "virtualnetworks", "subnets": "virtualnetworks",
@@ -145,6 +145,8 @@ def collect(api, sid, subscriptions, rows, review, hierarchy, progress, deep, di
         if not kinds & types:
             continue
         query,top=queries.DATASETS[ds]
+        if group and ds=="nics":
+            query=query.replace("| where tobool(properties.enableIPForwarding) or tostring(properties.ipConfigurations) contains 'publicIPAddresses'","")
         if group:
             api.check(group)
             query=query.replace("resources |",f"resources | where resourceGroup =~ '{group}' |",1)
@@ -170,6 +172,9 @@ def collect(api, sid, subscriptions, rows, review, hierarchy, progress, deep, di
             except api.ReadError:
                 issue.add(ds)
         data[ds]=list(records.values())
+        if group and ds=="nics":
+            for rid,item in records.items():
+                networks.azure_interface(index[rid],item.get("vm"),item.get("ipcs"))
         if ds=="subnets" and sum(int(r.get("nsubnets") or 0) for r in data.get("vnets",[]))>len(records):
             issue.add(ds)
         if ds not in ("subnets","nics") and any(r["type"].lower() in types and key not in records for key,r in index.items()):
@@ -206,6 +211,9 @@ def collect(api, sid, subscriptions, rows, review, hierarchy, progress, deep, di
             row["environment"]=env
     apply(result,index,owners,review)
     relationships(index,result.paas,result.agw_info.values(),result.pes,links)
+    networks.azure(data,index,rows,links)
+    if len(rows)>100000:
+        raise api.ReadError("The expanded subnet inventory exceeds 100000 records.")
     for ds in sorted(issue):
         review.append(dict(table="Coverage",name="Incomplete configuration · "+ds,count=1))
     review.append(dict(table="Coverage",name="Azure configuration review",count=len(rows),

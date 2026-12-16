@@ -290,6 +290,29 @@ def read_inventory(path, *, with_review=False):
             owners={key:digest("subs",key) for key in subscriptions}
             def related(table, keys):
                 return select_fields(table,keys) if "id" in fields_for(table) else []
+            # Imported identities stay hashed, including network references.
+            for rid,row in index.items():
+                if row.get("category")=="Virtual network":
+                    row.update(network=row["name"],networkId=row["id"])
+            if "raw_subnets" in tables and "data" in fields_for("raw_subnets"):
+                for record, in conn.execute("SELECT data FROM raw_subnets LIMIT 100001"):
+                    subnet=json.loads(record)
+                    parent=index.get(str(subnet.get("vnetId") or "").lower())
+                    sid=str(subnet.get("id") or "").lower()
+                    if not parent or not sid or sid in index or not subnet.get("name"):
+                        continue
+                    item={k:parent[k] for k in ("owner","subscription","group","region","management","environment") if k in parent}
+                    item.update(id=digest("subnets",sid),name=clean(subnet["name"]),type="Subnet",category="Subnet",
+                                network=parent["name"],networkId=parent["id"],subnet=clean(subnet["name"]),state="Recorded")
+                    rows.append(item)
+                    index[sid]=item
+            if "raw_pes" in tables and "data" in fields_for("raw_pes"):
+                for record, in conn.execute("SELECT data FROM raw_pes LIMIT 100001"):
+                    pe=json.loads(record)
+                    item=index.get(str(pe.get("id") or "").lower())
+                    subnet=index.get(str(pe.get("subnet") or "").lower())
+                    if item and subnet and subnet.get("subnet"):
+                        item.update(network=subnet["network"],networkId=subnet["networkId"],subnet=subnet["subnet"])
             assessment.relationships(index,related("paas",("id","type","hostnames","fqdn")),
                 related("appgws",("id","hosts","backends")),related("pes",("id","target")),links)
             if {"id","name","type","sub","mechanism"} <= fields_for("exposure"):

@@ -1,5 +1,8 @@
 import {
   hierarchyLabels,
+  networks,
+  isNetwork,
+  isSubnet,
   isDirectory,
   isOwner,
   columns,
@@ -18,18 +21,24 @@ export type Layer = keyof typeof layerNames;
 export const initialLayers: Layer[] = ["public"];
 export const isGateway = (r: Resource) =>
   r.category === "Gateway" ||
-  /virtualnetworkgateways$|vpn gateways?$|expressroutegateways$/i.test(r.type);
+  /aws::ec2::(?:internetgateway|natgateway|vpngateway|transitgateway)$|compute\.googleapis\.com\/(?:vpngateway|targetvpngateway)$|virtualnetworkgateways$|vpn gateways?$|expressroutegateways$/i.test(
+    r.type,
+  );
 export const isPrivateEndpoint = (r: Resource) =>
-  r.category === "Private endpoint" || /privateendpoints$/i.test(r.type);
+  r.category === "Private endpoint" ||
+  /^aws::ec2::vpcendpoint$/i.test(r.type) ||
+  /privateendpoints$/i.test(r.type);
 export function layerData(
   rows: Resource[],
   audits: NonNullable<Snapshot["review"]>,
+  provider: Snapshot["provider"] = "azure",
 ) {
   const gateways = rows.filter(isGateway);
   const endpoints = rows.filter(isPrivateEndpoint);
-  const cross = endpoints.filter(
-    (r) => r.endpointScope === "Cross-subscription",
-  );
+  const cross =
+    provider !== "azure"
+      ? endpoints
+      : endpoints.filter((r) => r.endpointScope === "Cross-subscription");
   const egress = rows.filter((r) => r.egress);
   const exposed = new Map<string, number>();
   for (const e of audits)
@@ -44,7 +53,10 @@ export function layerData(
     egress,
     exposure,
     exposed,
-    unknown: endpoints.filter((r) => !r.endpointScope).length,
+    unknown:
+      provider !== "azure"
+        ? 0
+        : endpoints.filter((r) => !r.endpointScope).length,
     counts: {
       public: exposure,
       egress: egress.length,
@@ -142,10 +154,23 @@ export function topology(
   let serial = 0;
   const groupId = (parent: string, field: string, name: string) =>
     identify?.(JSON.stringify([parent, field, name])) ?? "g" + serial++;
+  const networkView = group === "network";
   const tier =
     levels && group !== "environment" && rows.some((r) => r.environment);
   const subscriptions =
     levels && group !== "subscription" && rows.some((r) => r.subscription);
+  // In network view the containment tree already represents these exact placements.
+  if (networkView)
+    links = links.filter((l) => {
+      if (l.kind !== "attachment") return true;
+      const a = byId.get(l.source),
+        b = byId.get(l.target);
+      if (!a || !b || !a.networkId || a.networkId !== b.networkId) return true;
+      return !(
+        (isNetwork(a) && isSubnet(b)) ||
+        (isSubnet(a) && a.subnet === b.subnet)
+      );
+    });
   // Endpoint attachments belong to their own layer, never the hub inventory.
   const endpointLinks = links.filter(
     (l) => l.kind === "attachment" && isPrivateEndpoint(byId.get(l.source)!),
@@ -190,9 +215,9 @@ export function topology(
       : columns[group];
   const captions: Record<string, string> = {
     nva: "Scope totals",
-    cluster: groupLabel,
+    cluster: networkView ? networks[provider].plural : groupLabel,
     app: "Applications",
-    sub: hierarchy.leaves,
+    sub: networkView ? "Subnets" : hierarchy.leaves,
     envg: "Environments",
     vnet: "Resources",
     entry: "Resources",
@@ -226,8 +251,10 @@ export function topology(
         );
       }
       if (active.includes("pe"))
-        data.n_pe_in = data.members.filter(
-          (r) => r.endpointScope === "Cross-subscription",
+        data.n_pe_in = data.members.filter((r) =>
+          provider !== "azure"
+            ? isPrivateEndpoint(r)
+            : r.endpointScope === "Cross-subscription",
         ).length;
       if (active.includes("onprem"))
         data.gatewayCount = data.members.filter(isGateway).length;
@@ -307,15 +334,21 @@ export function topology(
     visible: boolean,
     app = false,
   ) {
-    const field = app
-      ? "subscription"
-      : depth === 0
-        ? group
-        : depth === 1 && tier
-          ? "environment"
-          : depth === 1 + Number(tier) && subscriptions
-            ? "subscription"
-            : null;
+    const field = networkView
+      ? depth === 0
+        ? "network"
+        : depth === 1
+          ? "subnet"
+          : null
+      : app
+        ? "subscription"
+        : depth === 0
+          ? group
+          : depth === 1 && tier
+            ? "environment"
+            : depth === 1 + Number(tier) && subscriptions
+              ? "subscription"
+              : null;
     if (field === "subscription" && depth > 0 && !app && provider === "azure") {
       // Only create an application group for distinct subscriptions with a shared numbered stem.
       const rest: Resource[] = [];
@@ -384,19 +417,45 @@ export function topology(
           info: r.name + " · " + r.type,
           up: parent,
           members: [r],
-          prefixes: r.state,
+          prefixes: networkView
+            ? isNetwork(r)
+              ? networks[provider].singular
+              : isSubnet(r)
+                ? "Subnet"
+                : (r.zone ?? r.type.split(/::|\//).pop())
+            : r.state,
           column: parents.length + 2,
         });
         link(parent, id, [r]);
       }
       return;
     }
-    for (const [label, members] of buckets(
-      rs,
-      (r) => r[field] || "Unreported",
-    )) {
+    for (const [label, members] of buckets(rs, (r) => {
+      if (networkView && field === "network") {
+        if (!r.networkId && !r.network) return "Unmapped";
+        return JSON.stringify([
+          provider === "gcp" && r.networkId ? "" : r.owner,
+          provider === "aws" ? r.region : "",
+          r.networkId ?? r.network,
+        ]);
+      }
+      if (networkView && field === "subnet")
+        return JSON.stringify([
+          r.subnet,
+          r.zone && provider === "aws" ? r.zone : "",
+          r.region,
+        ]);
+      return r[field] || "Unreported";
+    })) {
       const id = groupId(parent, field, label);
-      branches.push(id);
+      const represented = (r: Resource) =>
+        networkView
+          ? field === "network"
+            ? isNetwork(r) && !!r.networkId
+            : isSubnet(r) && !!r.subnet
+          : field === "subscription" && nested && isOwner(r);
+      const childRows = members.filter((r) => !represented(r));
+      if (childRows.length) branches.push(id);
       const open = !folded.has(id);
       if (visible) {
         const kind =
@@ -411,12 +470,34 @@ export function topology(
         }
         add({
           id,
-          label: field === "management" ? label.split(" / ").pop()! : label,
+          label: networkView
+            ? field === "network"
+              ? (members[0].network ?? "Unmapped")
+              : (members[0].subnet ??
+                (members[0].network ? "Network level" : "No subnet recorded"))
+            : field === "management"
+              ? label.split(" / ").pop()!
+              : label,
+          location: networkView
+            ? field === "network"
+              ? [
+                  members[0].subscription,
+                  provider === "gcp" && members[0].network
+                    ? "Global"
+                    : members[0].network
+                      ? members[0].region
+                      : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : members[0].zone && provider === "aws"
+                ? members[0].zone
+                : members[0].region
+            : undefined,
           kind,
           up: parent,
           members,
-          expandable:
-            field !== "subscription" || !nested || !members.every(isOwner),
+          expandable: childRows.length > 0,
           envs,
           env,
           unit: "items",
@@ -427,12 +508,7 @@ export function topology(
         });
         if (parent) link(parent, id, members);
       }
-      const childRows =
-        field === "subscription" && nested
-          ? members.filter((r) => !isOwner(r))
-          : members;
-      if (childRows !== members)
-        for (const r of members) if (isOwner(r)) paths.set(r.id, parents);
+      for (const r of members) if (represented(r)) paths.set(r.id, parents);
       walk(childRows, depth + 1, id, [...parents, id], visible && open);
     }
   }
@@ -578,7 +654,8 @@ export function topology(
       for (const l of endpointLinks) {
         const from = byId.get(l.source)!,
           to = byId.get(l.target)!;
-        if (from.endpointScope !== "Cross-subscription") continue;
+        if (provider === "azure" && from.endpointScope !== "Cross-subscription")
+          continue;
         const a = boxes.get(l.source),
           b = boxes.get(l.target);
         if (!a || !b || a === b) continue;
@@ -587,7 +664,15 @@ export function topology(
         pairs.get(key)!.members.add(from).add(to);
       }
       for (const { a, b, members } of pairs.values())
-        link(a, b, [...members], "pe", "Cross-subscription endpoint");
+        link(
+          a,
+          b,
+          [...members],
+          "pe",
+          provider === "azure"
+            ? "Cross-subscription endpoint"
+            : "Private endpoint",
+        );
     }
     if (active.includes("onprem") && data.gateways.length)
       add({

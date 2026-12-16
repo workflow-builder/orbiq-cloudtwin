@@ -4,9 +4,9 @@ import json
 from collections import Counter, deque
 
 if __package__:
-    from . import providers as api, policies
+    from . import providers as api, policies, networks
 else:
-    import providers as api, policies
+    import providers as api, policies, networks
 
 Error = api.ReadError
 
@@ -202,7 +202,7 @@ def aws(region,profile,aggregator,progress=print,deep=False):
         scope="aws-config-"+hashlib.sha256((region+"/"+aggregator).encode()).hexdigest()[:16]
         data=api.run("aws",["configservice","select-aggregate-resource-config",
             "--configuration-aggregator-name",api.check(aggregator),
-            "--expression","SELECT accountId, awsRegion, resourceType, resourceId, resourceName"+(", "+policies.COLUMNS if deep else ""),
+            "--expression","SELECT accountId, awsRegion, resourceType, resourceId, resourceName, "+(policies.COLUMNS if deep else "configuration.vpcId, configuration.subnetId, configuration.availabilityZone"),
             "--query","Results","--max-items","100001",*flags])
         if len(data)>100000:
             raise Error("AWS Config returned more than 100000 resources.")
@@ -214,6 +214,7 @@ def aws(region,profile,aggregator,progress=print,deep=False):
             uid=json.dumps([owner,item.get("awsRegion"),item["resourceType"],item["resourceId"]])
             r=inventory_record("config:"+hashlib.sha256(uid.encode()).hexdigest(),
                 item.get("resourceName") or item["resourceId"],item["resourceType"],"Recorded",item.get("awsRegion"))
+            networks.aws(r,item.get("configuration") or {},item["resourceId"])
             if deep:
                 policies.aws(r,item.get("configuration") or {})
             r["owner"]=owner
@@ -222,7 +223,7 @@ def aws(region,profile,aggregator,progress=print,deep=False):
                   review=policies.review(resources) if deep else None, resource_title="AWS Config records" if aggregator else None)
 
 
-def gcp(org,progress=print):
+def gcp(org,progress=print,deep=False):
     if not org.isascii() or not org.isdigit() or len(org)>32:
         raise Error("Enter the numeric Google Cloud organization ID.")
     progress("Reading folders, projects and resources from Cloud Asset Inventory")
@@ -255,6 +256,8 @@ def gcp(org,progress=print):
             owners[key]=(label,parent or root,text(item.get("state")))
         else:
             r=inventory_record(item["name"],label,kind,item.get("state"),item.get("location"))
+            if kind=="compute.googleapis.com/Network":
+                networks.google(r,{})
             if item.get("project"):
                 r["owner"]=item["project"]
             resources.append(r)
@@ -263,5 +266,22 @@ def gcp(org,progress=print):
             owners[r["owner"]]=(name(r["owner"]),"","Referenced only")
     if not data:
         raise Error("No organization records returned. Verify Cloud Asset Inventory access.")
+    notices=[]
+    if deep:
+        progress("Reading network placement from Cloud Asset Inventory")
+        try:
+            index={r["id"]:r for r in resources}
+            records=api.run("gcp",["asset","list","--organization="+org,"--content-type=resource",
+                "--asset-types=compute.googleapis.com/Network,compute.googleapis.com/Subnetwork,compute.googleapis.com/Instance",
+                "--format=json(name,resource.data.selfLink,resource.data.network,resource.data.zone,resource.data.networkInterfaces[].network,resource.data.networkInterfaces[].subnetwork)",
+                "--limit=100001","--quiet"])
+            if len(records)>100000:
+                raise Error("Placement inventory too large.")
+            for record in records:
+                rid=record["name"]
+                if rid in index:
+                    networks.google(index[rid],record.get("resource",{}).get("data",{}))
+        except (ValueError,TypeError,KeyError,AttributeError):
+            notices.append(("VPC placement","VPC placement unavailable. Check Cloud Asset Inventory read access."))
     return finish(org,"gcp-organization",groups,owners,resources,"Folder","Project",
-                  resource_title="Cloud Asset Inventory records")
+                  resource_title="Cloud Asset Inventory records",notices=notices)

@@ -49,6 +49,20 @@ Select the cloud, check the scope and choose **Allow read-only access**. Check *
 
 If Azure rejects Resource Graph, check the subscription and sign-in, then try **Subscription · Resource list** for basic inventory. It has separate history and skips peerings and policy totals.
 
+## Map a network
+
+Choose **Network view** in Diagram. Select a network or subnet to inspect its resources. Search by name, region, zone or ID. **Unmapped** keeps resources without a confirmed placement visible. Older snapshots may need a fresh read.
+
+| Provider | What to select | Layout |
+| --- | --- | --- |
+| [Azure](https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-overview) | Resource Graph | Regional VNet → subnet → resources |
+| [AWS](https://docs.aws.amazon.com/vpc/latest/userguide/what-is-amazon-vpc.html) | Regional VPCs and compute | Regional VPC → subnet in one Availability Zone → resources |
+| [Google Cloud](https://docs.cloud.google.com/vpc/docs/vpc) | Project · services and VPC networks | Global VPC network → regional subnet → resources |
+
+For a regional AWS snapshot from the terminal, run `python3 orbiq-cloudtwin.pyz aws-region us-west-2 --profile my-profile`. This reads VPCs, subnets, EC2 instances, endpoints, internet and NAT gateways, and peering. Missing permissions appear in Coverage.
+
+**Sketch a network** works without cloud access. Choose a provider and add planned placements. Download the sketch as JSON and reopen it later. Sketches stay separate from snapshots and never deploy resources.
+
 ## View an entire organization
 
 Choose a cloud and tick the organization option before **Allow read-only access**.
@@ -57,7 +71,7 @@ Choose a cloud and tick the organization option before **Allow read-only access*
 | --- | --- |
 | Azure | **Entire tenant** reads visible management groups, subscriptions and resources in the selected tenant. |
 | AWS | **AWS Organizations** reads roots, organizational units and accounts. Enter an existing AWS Config aggregator and its region to include recorded resources. |
-| Google Cloud | **Entire organization** uses the numeric organization ID to read folders, projects and supported resources from Cloud Asset Inventory. |
+| Google Cloud | **Entire organization** uses the numeric organization ID to read folders, projects and supported resources from Cloud Asset Inventory. Select **Include VPC placement** for Compute Engine network references. |
 
 Use the left tree to select a branch or combine accounts. **Show entire hierarchy** clears that selection. Check **Coverage** for gaps. A login only includes what your existing permissions allow.
 

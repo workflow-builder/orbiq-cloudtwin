@@ -3,7 +3,7 @@ import { createContext, memo, useContext } from "react";
 import { Handle, Position } from "@xyflow/react";
 
 export const ENV = { Production: "#5946df", Staging: "#0d9488", prd: "#5946df", pprd: "#7c3aed", test: "#0d9488", dev: "#16a34a", sbx: "#9ca3af", lab: "#a8a29e", decom: "#6b7280", unknown: "#cbd5e1" };
-export const SEVC = { Critical: "#c00000", High: "#e46c0a", Medium: "#d4a017", Low: "#5b9bd5" };
+export const SEVC = { Critical: "#c00000", High: "#b54708", Medium: "#88620c", Low: "#25629a" };
 export const Cb = createContext({});
 
 // Invisible handles: left in, right out, plus right-side in/out for links inside one column.
@@ -38,7 +38,7 @@ function Flags({ d }) {
       {d.n_bypass > 0 && <span className="nm-flag bypass" title="Spoke-to-spoke peerings inside this group (bypass the hub firewall)">⇄ {d.n_bypass} bypass</span>}
       {d.egressTotals && <span className="nm-flag egress" title={d.egressTotals}>Egress</span>}
       {d.gatewayCount > 0 && <span className="nm-flag gateway" title="Gateway records">{d.gatewayCount} GW</span>}
-      {d.n_pe_in > 0 && <span className="nm-flag pe" title="Recorded cross-subscription private endpoints">⋯ {d.n_pe_in} PE</span>}
+      {d.n_pe_in > 0 && <span className="nm-flag pe" title="Recorded private endpoints">⋯ {d.n_pe_in} PE</span>}
     </div>
   );
 }
@@ -68,7 +68,7 @@ export const ClusterNode = memo(({ data: d }) => {
       <div className="body">
         <div className="t" title={d.label}>{d.label}</div>
         <div className="meta"><span className="cnt">{d.count} {d.unit}</span><span>{d.n_apps} types</span>{d.n_hubs > 1 && <span>{d.n_hubs} hubs</span>}</div>
-        <div className="meta"><EnvDots envs={d.envs} /></div>
+        <div className="meta" title={d.location}>{d.location || <EnvDots envs={d.envs} />}</div>
       </div>
       <div className="side">
         <Sev v={d.sev} />
@@ -133,7 +133,7 @@ export const SubNode = memo(({ data: d }) => {
       <div className="body">
         <div className="t" title={d.label}>{d.label}</div>
         <div className="meta">
-          <span>{d.env}</span>
+          <span>{d.location || d.env}</span>
           {d.count > 0 && <span>{d.count} items</span>}
           {d.n_findings > 0 && <span>{d.n_findings} findings</span>}
           {d.delta > 0 && <span className="deltatxt" title="Changes since the compared snapshot">Δ {d.delta}</span>}

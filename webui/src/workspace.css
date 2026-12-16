@@ -7,16 +7,19 @@
   --bg: #f6f7f9;
   --panel: #ffffff;
   --ink: #1f2937;
-  --muted: #6b7280;
-  --line: #e5e7eb;
-  --navy: #31276f;
+  --muted: #505b70;
+  --paper: var(--panel);
+  --rule: var(--line);
+  --vio: var(--accent);
+  --line: #dce1ec;
+  --navy: #30286b;
   --amber: #b45309;
-  --accent: #5846df;
+  --accent: #5040ce;
   --graph-h: 58%;
   --crit: #c00000;
-  --high: #e46c0a;
-  --med: #d4a017;
-  --low: #5b9bd5;
+  --high: #b54708;
+  --med: #88620c;
+  --low: #25629a;
   font-family:
     "Segoe UI",
     system-ui,
@@ -90,8 +93,9 @@
   align-items: center;
   gap: 8px;
   padding: 0 10px;
-  background: var(--navy);
-  color: #fff;
+  background: var(--panel);
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
 }
 .ct-workspace #top label {
   font-size: 12px;
@@ -107,8 +111,9 @@
   align-items: center;
   gap: 6px;
 }
-.ct-workspace .logo {
-  color: #b9b2ff;
+.ct-workspace #top .brand {
+  padding-right: 12px;
+  border-right: 1px solid var(--line);
 }
 .ct-workspace .tlp {
   background: #b9b2ff;
@@ -916,4 +921,97 @@
   min-width: 210px;
   max-width: 440px;
   overflow-wrap: anywhere;
+}
+.ct-workspace .ct-map-mode {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  background: #f1f3fa;
+  border-radius: 7px;
+  margin: 7px 0;
+}
+.ct-workspace .ct-map-mode button:not(.nm-btn) {
+  flex: 1;
+  padding: 4px;
+  border-color: transparent;
+  background: transparent;
+  color: #4d5970;
+}
+.ct-workspace .ct-map-mode button[aria-pressed="true"] {
+  border-color: #d2d7eb;
+  background: white;
+  color: #4836c4;
+  font-weight: 600;
+  box-shadow: 0 1px 3px #18133110;
+}
+.ct-workspace .ct-sketch {
+  display: grid;
+  grid-template-columns: 285px minmax(0, 1fr);
+  height: calc(100% - 44px);
+}
+.ct-workspace .ct-sketch #side form,
+.ct-workspace .ct-sketch label {
+  display: block;
+  margin: 12px 0;
+}
+.ct-workspace .ct-sketch #side input {
+  margin-top: 4px;
+  padding: 7px;
+}
+.ct-workspace .ct-sketch .ct-cloudmark {
+  width: 24px;
+  height: 24px;
+}
+.ct-workspace .ct-sketch #graphPane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  position: relative;
+}
+.ct-workspace .ct-sketch-empty {
+  margin: auto;
+  text-align: center;
+  padding: 32px;
+  color: var(--muted);
+}
+.ct-workspace .ct-sketch-empty h2 {
+  color: var(--ink);
+  font-size: 21px;
+  font-weight: 600;
+}
+.ct-workspace .ct-sketch-empty .ct-cloudmark {
+  width: 44px;
+  height: 44px;
+  display: inline-block;
+}
+.ct-workspace .ct-sketch [role="alert"] {
+  color: #a12d1e;
+}
+@container (max-width:850px) {
+  .ct-workspace .ct-sketch {
+    grid-template-columns: 1fr;
+    grid-template-rows: 38% 62%;
+  }
+  .ct-workspace .ct-sketch #side {
+    display: block;
+    position: static;
+    width: auto;
+  }
+}
+.ct-workspace .ct-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.ct-workspace .ct-section-title button:not(.nm-btn) {
+  color: var(--accent);
+  font-weight: 550;
+  font-size: 12px;
+}
+.ct-workspace .ct-map-mode button[aria-pressed="true"]:not(.nm-btn) {
+  background: white;
+  color: var(--accent);
+  border-color: #d5dbed;
 }

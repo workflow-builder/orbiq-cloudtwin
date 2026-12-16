@@ -205,12 +205,76 @@ try {
     await page.getByText("Reset score preview").waitFor();
     await click("Restore captured scores");
     await click("Resources");
+    await click("Network view");
+    await page
+      .locator(".nm-sub")
+      .getByText(
+        { aws: "WestSubnetA", azure: "catalog", gcp: "orders-central" }[file],
+        { exact: true },
+      )
+      .first()
+      .waitFor();
+    assert.equal(
+      await page.getByLabel("Group by", { exact: true }).inputValue(),
+      "network",
+    );
+    await page
+      .locator("#tabs")
+      .getByText({ azure: "VNets", aws: "VPCs", gcp: "VPC networks" }[file], {
+        exact: true,
+      })
+      .click();
+    assert.equal(
+      await page.locator("#tablePane tbody tr").count(),
+      file === "azure" ? 4 : 1,
+    );
+    await click("Resources");
     if (process.argv.includes("--screenshots")) {
       await page.mouse.move(1, 1);
       await page.waitForTimeout(700);
       await page.screenshot({ path: "docs/" + file + ".png" });
     }
   }
+  await click("Inventory");
+  assert(
+    await page
+      .locator(".ct-brand img")
+      .evaluate((i) => i.complete && i.naturalWidth > 0),
+  );
+  await click("Sketch a network");
+  await page.getByLabel("Sketch provider").selectOption("aws");
+  for (const [key, value] of Object.entries({
+    network: "Sample",
+    subnet: "Private A",
+    region: "us-west-2",
+    zone: "us-west-2a",
+    workload: "Shipping",
+  })) {
+    await page.locator('input[name="' + key + '"]').fill(value);
+  }
+  await click("Add placement");
+  await page
+    .locator(".nm-chip")
+    .getByText("Shipping", { exact: true })
+    .waitFor();
+  await page
+    .locator(".nm-sub")
+    .getByText("us-west-2a", { exact: true })
+    .waitFor();
+  const sketch = page.waitForEvent("download");
+  await click("Download sketch");
+  const path = join(env.ORBIQ_CLOUD_HOME, "sketch.json");
+  await (await sketch).saveAs(path);
+  await click("Undo");
+  await page.locator(".ct-sketch-empty").waitFor();
+  await page.locator(".ct-sketch input[type=file]").setInputFiles(path);
+  await page
+    .locator(".nm-chip")
+    .getByText("Shipping", { exact: true })
+    .waitFor();
+  page.once("dialog", (d) => d.accept());
+  await click("Close sketch");
+  await choose("Google Cloud");
   assert.deepEqual(errors, []);
   await click("Hide panel");
   await click("Show panel");

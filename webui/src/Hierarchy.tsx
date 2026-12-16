@@ -447,7 +447,11 @@ function Legend({
           })}
         {kinds.has("app") &&
           swatch("Application group", { background: "#f4f2ff" })}
-        {kinds.has("sub") && swatch(hierarchyLabels[provider].leaf, {})}
+        {kinds.has("sub") &&
+          swatch(
+            group === "network" ? "Subnet" : hierarchyLabels[provider].leaf,
+            {},
+          )}
         {kinds.has("vnet") && swatch("Resource", { background: "#f1f5f9" })}
         {kinds.has("entry") &&
           swatch("Exposure review", {
@@ -456,7 +460,7 @@ function Legend({
           })}
         {kinds.has("unchanged") &&
           swatch("Unchanged resources", { borderStyle: "dashed" })}
-        {!!envs.size && (
+        {group !== "network" && !!envs.size && (
           <>
             <div className="lsec">Environment</div>
             <div className="envgrid">
@@ -497,8 +501,12 @@ function Legend({
         )}
         {flags.has("n_pe_in") && (
           <div className="li">
-            <span className="nm-flag pe">⋯ n PE</span>Cross-subscription
-            endpoints
+            <span className="nm-flag pe">⋯ n PE</span>
+            {provider === "azure"
+              ? "Cross-subscription endpoints"
+              : provider === "aws"
+                ? "VPC endpoints"
+                : "Private Service Connect"}
           </div>
         )}
         {flags.has("gatewayCount") && (

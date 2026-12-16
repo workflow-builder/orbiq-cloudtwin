@@ -140,6 +140,10 @@ export const snapshotSchema = z
             region: field,
             type: field,
             state: field,
+            network: field.optional(),
+            subnet: field.optional(),
+            zone: field.optional(),
+            networkId: pathField.max(1024).optional(),
             owner: field.optional(),
             severity: field.optional(),
             family: field.optional(),
@@ -248,6 +252,9 @@ export const columns = {
   name: "Name",
   type: "Type",
   region: "Region",
+  zone: "Zone",
+  network: "Network",
+  subnet: "Subnet",
   state: "State",
   category: "Category",
   subscription: "Subscription",
@@ -326,9 +333,47 @@ export const hierarchyLabels = {
     leaf: "Project",
   },
 };
+export const networks = {
+  azure: {
+    singular: "VNet",
+    plural: "VNets",
+    scope: "Regional virtual networks with subnets spanning the region.",
+  },
+  aws: {
+    singular: "VPC",
+    plural: "VPCs",
+    scope: "Regional VPCs with subnets in one Availability Zone each.",
+  },
+  gcp: {
+    singular: "VPC network",
+    plural: "VPC networks",
+    scope: "Global VPC networks with regional subnets.",
+  },
+};
+export function isNetwork(r: Resource) {
+  return (
+    /^(virtual network|vpc|vpc network|microsoft.network\/virtualnetworks|aws::ec2::vpc|compute.googleapis.com\/network)$/i.test(
+      r.type,
+    ) || r.category === "Virtual network"
+  );
+}
+export function isSubnet(r: Resource) {
+  return (
+    /^(subnet|subnetwork|microsoft.network\/virtualnetworks\/subnets|aws::ec2::subnet|compute.googleapis.com\/subnetwork)$/i.test(
+      r.type,
+    ) || r.category === "Subnet"
+  );
+}
 export function providerColumns(provider: Snapshot["provider"]) {
   const names = hierarchyLabels[provider];
-  return { ...columns, management: names.group, subscription: names.leaf };
+  return {
+    ...columns,
+    management: names.group,
+    subscription: names.leaf,
+    network: networks[provider].singular,
+    networks: networks[provider].plural,
+    zone: provider === "aws" ? "Availability Zone" : "Zone",
+  };
 }
 export const isOwner = (r: Resource) =>
   ["Subscription", "Project", "Account"].includes(r.category ?? "");
@@ -401,7 +446,7 @@ export function changes(now: Snapshot, before?: Snapshot): Change[] {
           continue;
         rows.push({
           ...common,
-          field: columns[k],
+          field: providerColumns(now.provider)[k],
           previous: prev[k] ?? "—",
           current: r[k] ?? "—",
         });
@@ -449,6 +494,9 @@ export const viewSchema = z
     branches: z.array(pathField).max(100000).optional(),
     minimum: z.enum(["Critical", "High", "Medium", "Low"]).optional(),
     group: z.enum([
+      "network",
+      "subnet",
+      "zone",
       "severity",
       "family",
       "egress",
@@ -543,7 +591,16 @@ export function matches(
   }
   if (
     pattern &&
-    ![r.name, r.subscription].some((name) => name && pattern.test(name))
+    ![
+      r.name,
+      r.subscription,
+      r.region,
+      r.type,
+      r.network,
+      r.subnet,
+      r.zone,
+      r.id,
+    ].some((name) => name && pattern.test(name))
   )
     return false;
   if (view.minimum) {
@@ -615,6 +672,7 @@ export function investigation(
   apps: boolean,
   index: Map<string, Resource>,
   links: Links,
+  provider: Snapshot["provider"] = "azure",
 ) {
   const consumers: Resource[] = [],
     providers: Resource[] = [],
@@ -662,6 +720,20 @@ export function investigation(
           .join(", ") + (records.length > 4 ? " +" + (records.length - 4) : "")
       : "None declared";
   const sections: [string, string][] = [];
+  if (focus.network || focus.subnet || focus.zone) {
+    sections.push([
+      "Location",
+      [
+        focus.subscription,
+        focus.network && networks[provider].singular + " " + focus.network,
+        focus.subnet && "Subnet " + focus.subnet,
+        focus.region,
+        focus.zone,
+      ]
+        .filter(Boolean)
+        .join(" → "),
+    ]);
+  }
   if (focus.access) sections.push(["Network access", focus.access]);
   if (focus.blobAccess)
     sections.push(["Anonymous blob policy", focus.blobAccess]);
@@ -715,17 +787,16 @@ export function investigation(
       const services = scope.filter(
         (r) => r.category === "Managed service" || isApplication(r),
       );
-      const networks = scope.filter(
-        (r) => r.category === "Virtual network" || r.type === "Virtual network",
-      );
+      const networkCount = scope.filter(isNetwork).length;
       sections.push([
-        "Subscription context",
+        hierarchyLabels[provider].leaf + " context",
         scope.length +
           " records · " +
           services.length +
           " services · " +
-          networks.length +
-          " virtual networks",
+          networkCount +
+          " " +
+          networks[provider].plural,
       ]);
     }
     // Ownership is certain for an imported subscription even when application dependencies are unavailable.
