@@ -1,6 +1,6 @@
 import { columns, type Resource, type Snapshot, type View } from "./model";
 
-type Link = NonNullable<Snapshot["connections"]>[number];
+type Link = NonNullable<Snapshot["connections"]>[number] & { delta?: string };
 type Box = {
   id: string;
   label: string;
@@ -10,6 +10,38 @@ type Box = {
   [field: string]: unknown;
 };
 export type Item = { id: string; label: string; members: Resource[] };
+
+// Match the application grouping rules used in completed inventory reviews.
+const suffix =
+  /(?:preprod|nonprod|staging|sandbox|stage|prod|pprd|test|dev|int|qa|uat|tst|ppr|prd|dit|sbx|poc|stg|ci|dmz|np|lab)\d*$/;
+function appStem(r: Resource) {
+  const name = r.subscription?.toLowerCase();
+  if (!name) return "";
+  const parts = name.split("-");
+  const numbered = parts.length >= 4 && /^\d+$/.test(parts[parts.length - 1]);
+  const prefix = numbered ? parts[0] + "-" : "";
+  let core = numbered
+    ? parts.slice(1, -2).join("-")
+    : parts
+        .filter(
+          (p) =>
+            !/^\d+$/.test(p) &&
+            !["cbk", "nprd", "hub"].includes(p) &&
+            p.match(suffix)?.[0] !== p,
+        )
+        .join("-") || name;
+  const mg = (r.management?.split(" / ").pop() ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  for (let i = 0; i < 5; i++) {
+    const last = core;
+    if (mg.length >= 3 && core.endsWith(mg) && core.length - mg.length >= 3)
+      core = core.slice(0, -mg.length);
+    if (core.search(suffix) >= 3) core = core.replace(suffix, "");
+    if (last === core) break;
+  }
+  return prefix + core;
+}
 
 function buckets(rows: Resource[], get: (r: Resource) => string) {
   const groups = new Map<string, Resource[]>();
@@ -30,6 +62,7 @@ export function topology(
   folded: Set<string>,
   levels: boolean,
   compact = false,
+  outline = false,
 ) {
   const nodes: { data: Box; classes: string }[] = [],
     edges: {
@@ -60,7 +93,9 @@ export function topology(
   let hasApps = false;
   const headings = [
     "",
-    "Connection sources",
+    rows.some((r) => r.role?.toLowerCase() === "hub")
+      ? "Hubs"
+      : "Connection sources",
     group === "management" ? "Management groups" : columns[group],
     ...(tier ? ["Environments"] : []),
     ...(subscriptions ? ["Subscriptions"] : []),
@@ -74,8 +109,11 @@ export function topology(
     const linked = new Set<string>();
     for (const r of data.members)
       parentLinks.get(r.id)?.forEach((h) => linked.add(h));
+    const sev = ["Critical", "High", "Medium", "Low"].find((v) =>
+      data.members.some((m) => m.severity === v),
+    );
     nodes.push({
-      data: { ...data, hubs: [...linked], delta },
+      data: { ...data, sev, hubs: [...linked], delta },
       classes: delta ? "changed" : "",
     });
   }
@@ -110,9 +148,9 @@ export function topology(
       label: r.name,
       kind: "hub",
       members: [r],
-      family: r.type,
+      family: r.family ?? r.type,
       region: r.region,
-      readable: true,
+      readable: r.state !== "Referenced only",
       count,
       hub: ids.get(id),
     });
@@ -140,10 +178,7 @@ export function topology(
     if (field === "subscription" && depth > 0 && !app) {
       // Only create an application group for distinct subscriptions with a shared numbered stem.
       const rest: Resource[] = [];
-      for (const [stem, members] of buckets(
-        rs,
-        (r) => r.subscription?.replace(/[-_]\d+$/, "") ?? "",
-      )) {
+      for (const [stem, members] of buckets(rs, appStem)) {
         const count = new Set(members.map((r) => r.subscription)).size;
         if (!stem || count < 2) {
           rest.push(...members);
@@ -195,7 +230,7 @@ export function topology(
       }
       for (const r of rs) {
         paths.set(r.id, parents);
-        if (!visible) continue;
+        if (!visible || outline) continue;
         const id = ids.get(r.id)!;
         boxes.set(r.id, id);
         add({
@@ -259,7 +294,12 @@ export function topology(
   // Bundle connections at the group boundary. The Selection table retains the exact endpoints.
   const bundles = new Map<string, Link[]>();
   for (const l of links) {
-    const key = JSON.stringify([l.source, roots.get(l.target), l.kind]);
+    const key = JSON.stringify([
+      l.source,
+      roots.get(l.target),
+      l.kind,
+      l.delta,
+    ]);
     if (!bundles.has(key)) bundles.set(key, []);
     bundles.get(key)!.push(l);
   }
@@ -270,7 +310,7 @@ export function topology(
       hubs.get(first.source)!,
       dest,
       [byId.get(first.source)!, ...bundle.map((l) => byId.get(l.target)!)],
-      "peering",
+      first.delta || "peering",
       first.kind + (bundle.length > 1 ? " × " + bundle.length : ""),
     );
   }

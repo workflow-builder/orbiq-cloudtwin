@@ -3,6 +3,7 @@
 import argparse
 import datetime
 import getpass
+import gzip
 import hmac
 import http.client
 import importlib.resources
@@ -23,12 +24,12 @@ from urllib.parse import urlsplit
 
 if __package__:
     from .library import library, edit
-    from .providers import inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
-    from .reports import read_summary, read_inventory, workbook
+    from .providers import azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
+    from .reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
 else:
     from library import library, edit
-    from providers import inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
-    from reports import read_summary, read_inventory, workbook
+    from providers import azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
+    from reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
 
 HOME = Path(os.environ.get("ORBIQ_CLOUD_HOME", Path.home() / ".orbiq-cloudtwin"))
 SITE = os.environ.get("ORBIQ_URL", "https://orbiqcloud.com").rstrip("/")
@@ -45,14 +46,20 @@ def db():
     return conn
 
 
-def save(provider, account, scope, rows, captured=None, missing=None, checks=None, connections=None):
+def save(provider, account, scope, rows, captured=None, missing=None, checks=None, connections=None, review=None, label="", collection=None):
     stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     snap = dict(version=1, id=str(uuid.uuid4()), capturedAt=captured or stamp, provider=provider,
                 account=account, scope=scope, resources=rows)
+    if collection:
+        snap["collection"] = collection
+    if review is not None:
+        snap["review"] = review
+    if not isinstance(label,str) or len(label.strip())>60:
+        raise ValueError("Choose a label up to 60 characters.")
     if connections is not None:
         ids = {r["id"] for r in rows}
-        if not isinstance(connections, list) or len(connections) > 5000:
-            raise ValueError("Expected a list of up to 5000 connections.")
+        if not isinstance(connections, list) or len(connections) > 100000:
+            raise ValueError("Expected a list of up to 100000 connections.")
         seen = set()
         for item in connections:
             if not isinstance(item, dict) or set(item) != {"source", "target", "kind"}:
@@ -70,6 +77,8 @@ def save(provider, account, scope, rows, captured=None, missing=None, checks=Non
         snap["missing"] = missing
     with closing(db()) as conn, conn:
         conn.execute("INSERT INTO snapshots VALUES(?,?,?)", (snap["id"], snap["capturedAt"], json.dumps(snap)))
+        if label.strip():
+            conn.execute("INSERT INTO labels VALUES(?,?)", (snap["id"], label.strip()))
     return snap
 
 
@@ -78,7 +87,13 @@ def history():
         return [json.loads(r[0]) for r in conn.execute("SELECT payload FROM snapshots ORDER BY captured DESC,rowid DESC")]
 
 
-def read_scope(provider, account, scope, profile):
+def read_scope(provider, account, scope, profile, label="", subscription_wide=False):
+    if not isinstance(label,str) or len(label)>60:
+        raise ValueError("Invalid snapshot label.")
+    if provider == "azure" and subscription_wide:
+        sid, rows, links = azure_inventory(account)
+        return save("azure", sid, "azure-subscription", rows, label=label, connections=links,
+                    checks=[dict(kind="Subscription resources", count=len(rows))])
     if provider == "gcp" and scope == "project-wide":
         rows, checks = project_inventory(account)
         missing = [item["kind"] for item in checks if "error" in item]
@@ -87,10 +102,10 @@ def read_scope(provider, account, scope, profile):
         if len(missing)==len(checks):
             raise ReadError("No services could be read. " + " · ".join(
                 item["kind"] + " — " + item["error"] for item in checks))
-        return save(provider,account,scope,rows,missing=missing,checks=checks)
+        return save(provider,account,scope,rows,missing=missing,checks=checks,label=label)
     account, rows = inventory(provider,account,scope,profile)
     kind = {"azure":"Resource group members","aws":"Stack resources","gcp":"Compute instance"}[provider]
-    return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))])
+    return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label)
 
 
 def payload(snap):
@@ -107,13 +122,19 @@ def publish(snapshot, code):
         client = http.client.HTTPConnection
     else:
         raise ValueError("Publishing requires HTTPS outside localhost.")
-    if len(payload(snapshot)) > LIMIT:
-        raise ValueError("Snapshot exceeds the 2 MB publishing limit. Local export is available.")
+    data = payload(snapshot)
+    if len(data)>48000000:
+        raise ValueError("Snapshot exceeds 48 MB. Use a smaller scope.")
+    headers = {"Content-Type":"application/json", "X-CloudTwin-Code":code}
+    if len(data)>LIMIT:
+        data = gzip.compress(data, compresslevel=6)
+        headers["Content-Encoding"] = "gzip"
+        if len(data)>3900000:
+            raise ValueError("Compressed snapshot exceeds 3.9 MB. Use a smaller scope.")
     if len(code) != 43 or not code.replace("-", "").replace("_", "").isalnum():
         raise ValueError("Invalid upload code.")
     with closing(client(target.hostname, target.port, timeout=30)) as conn:
-        conn.request("POST", "/api/cloudtwin/upload", payload(snapshot),
-                     {"Content-Type": "application/json", "X-CloudTwin-Code": code})
+        conn.request("POST", "/api/cloudtwin/upload", data, headers)
         response = conn.getresponse()
         if response.status != 201:
             raise ValueError(f"Upload rejected ({response.status}). Review the snapshot and request a fresh code.")
@@ -234,7 +255,7 @@ def console(port=0, browser=True, demo=False):
                             detected.update(sessions())
                             return self.send(payload(detected))
                         print("Reading approved metadata via", TOOLS[provider], flush=True)
-                        snap = read_scope(provider,req["account"].strip(),req["scope"].strip(),profile)
+                        snap = read_scope(provider,req["account"].strip(),req["scope"].strip(),profile,req.get("label",""),req.get("inventory")=="subscription")
                         print("Saved",len(snap["resources"]),"records locally. Nothing uploaded.",flush=True)
                         return self.send(payload({"id":snap["id"]}))
                     except ReadError as exc:
@@ -268,6 +289,28 @@ def console(port=0, browser=True, demo=False):
             print("CloudTwin stopped. Localhost is offline.",flush=True)
 
 
+def prune(days, confirmed):
+    if not 1<=days<=36500:
+        raise ValueError("Choose 1 to 36500 days.")
+    cutoff = datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=days)
+    latest=set()
+    with closing(db()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows=conn.execute("""SELECT s.id,s.captured,l.label,
+            json_extract(s.payload,'$.provider'),json_extract(s.payload,'$.account'),json_extract(s.payload,'$.scope')
+            FROM snapshots s LEFT JOIN labels l ON s.id=l.id ORDER BY s.captured DESC,s.rowid DESC""")
+        expired=[]
+        for sid,stamp,label,*source in rows:
+            key=tuple(source)
+            if key in latest and not label and datetime.datetime.fromisoformat(stamp.replace("Z","+00:00"))<cutoff:
+                expired.append((sid,))
+                print(sid,stamp)
+            latest.add(key)
+        if confirmed:
+            conn.executemany("DELETE FROM snapshots WHERE id=?",expired)
+        print(len(expired), "deleted." if confirmed else "eligible. Preview only. Add --yes to delete.")
+
+
 def main():
     global HOME
     parser = argparse.ArgumentParser(prog="orbiq-cloudtwin", description=__doc__)
@@ -277,18 +320,31 @@ def main():
         sub.add_argument("provider", choices=TOOLS)
         sub.add_argument("--profile", default="default")
         if action == "capture":
+            sub.add_argument("--label", default="")
             sub.add_argument("account", help="Azure subscription ID / AWS region / GCP project")
             sub.add_argument("scope", help="Resource group / CloudFormation stack / Compute zone")
     parser.add_argument("--no-browser",action="store_true")
     parser.add_argument("--port",type=int,default=0)
-    serve = commands.add_parser("console")
+    serve = commands.add_parser("console", aliases=["serve"])
     serve.add_argument("--port", type=int, default=0)
     serve.add_argument("--no-browser", action="store_true")
     demo = commands.add_parser("demo",help="Open a temporary console with fictional data")
     demo.add_argument("--port",type=int,default=0)
     demo.add_argument("--no-browser",action="store_true")
+    diff=commands.add_parser("diff",help="Compare two snapshots and write a CSV")
+    diff.add_argument("old")
+    diff.add_argument("new")
+    stats=commands.add_parser("kpi",help="Print a Markdown KPI table")
+    stats.add_argument("id")
+    stats.add_argument("--compare")
+    cleanup=commands.add_parser("prune",help="Preview removal of old unlabelled snapshots")
+    cleanup.add_argument("--days",type=int,default=90)
+    cleanup.add_argument("--yes",action="store_true")
     for cmd in ("list", "login", "status"):
         commands.add_parser(cmd)
+    collect = commands.add_parser("collect",help="Read a selected Azure subscription through Resource Graph")
+    collect.add_argument("subscription")
+    collect.add_argument("--label",default="")
     inventory_import = commands.add_parser("import-inventory", help="Import selected inventory columns from a completed NetMap snapshot")
     inventory_import.add_argument("file", type=Path)
     inventory_import.add_argument("series", help="Use a distinct series per tenant and scope")
@@ -301,21 +357,33 @@ def main():
     for cmd in ("publish", "export", "excel"):
         commands.add_parser(cmd).add_argument("id")
     args = parser.parse_args()
-    if args.cmd in (None,"console","status"):
+    if args.cmd in (None,"console","serve","status"):
         print("ORBIQ CloudTwin · Checking local CLI settings only…",flush=True)
         if args.cmd == "status":
             sessions()
         else:
             console(args.port,not args.no_browser)
         return
-    if args.cmd == "connect":
+    if args.cmd == "prune":
+        prune(args.days,args.yes)
+    elif args.cmd in ("diff","kpi"):
+        snaps={s["id"]:s for s in history()}
+        if args.cmd=="diff":
+            n,path=write_diff(snaps[args.old],snaps[args.new])
+            print(n,"changes.",path)
+        else:
+            kpi(snaps[args.id],snaps[args.compare] if args.compare else None)
+    elif args.cmd == "connect":
         sign_in(args.provider, args.profile)
+    elif args.cmd == "collect":
+        snap = read_scope("azure",args.subscription,"","default",args.label,True)
+        print("Saved locally:",snap["id"],len(snap["resources"]),"resources")
     elif args.cmd == "capture":
-        snap = read_scope(args.provider,args.account,args.scope,args.profile)
+        snap = read_scope(args.provider,args.account,args.scope,args.profile,args.label)
         print("Saved locally:",snap["id"],len(snap["resources"]),"resources")
     elif args.cmd == "import-inventory":
-        stamp, rows, missing = read_inventory(args.file)
-        print("Imported inventory:", save("azure", "legacy-inventory", check(args.series), rows, stamp, missing)["id"])
+        stamp, rows, missing, links, review = read_inventory(args.file, with_review=True)
+        print("Imported inventory:", save("azure", "legacy-inventory", check(args.series), rows, stamp, missing, connections=links, review=review, collection=read_profile(args.file))["id"])
         if missing:
             print("Unavailable categories:", ", ".join(missing))
     elif args.cmd == "import-summary":
@@ -341,7 +409,7 @@ def main():
             if not isinstance(links, list):
                 raise ValueError("Expected an array of connections.")
             copy = save(snap["provider"], snap["account"], snap["scope"], snap["resources"],
-                        snap["capturedAt"], snap.get("missing"), snap.get("checks"), links)
+                        snap["capturedAt"], snap.get("missing"), snap.get("checks"), links, snap.get("review"), collection=snap.get("collection"))
             print("Saved linked snapshot:", copy["id"])
         elif args.cmd == "excel":
             print(workbook(snap))

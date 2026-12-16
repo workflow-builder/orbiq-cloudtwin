@@ -23,21 +23,24 @@ export function ScopeTree({
   view: View;
   update: (v: View) => void;
 }) {
-  const tree = branch();
-  for (const row of resources) {
-    if (!row.management) continue;
-    let node = tree;
-    for (const segment of row.management.split(" / ")) {
-      let child = node.children.get(segment);
-      if (!child) {
-        child = branch();
-        node.children.set(segment, child);
+  const tree = React.useMemo(() => {
+    const tree = branch();
+    for (const row of resources) {
+      if (!row.management) continue;
+      let node = tree;
+      for (const segment of row.management.split(" / ")) {
+        let child = node.children.get(segment);
+        if (!child) {
+          child = branch();
+          node.children.set(segment, child);
+        }
+        node = child;
+        node.paths.add(row.management);
       }
-      node = child;
-      node.paths.add(row.management);
+      if (row.subscription) node.names.add(row.subscription);
     }
-    if (row.subscription) node.names.add(row.subscription);
-  }
+    return tree;
+  }, [resources]);
   if (!tree.children.size) return null;
   function checkbox(
     label: string,

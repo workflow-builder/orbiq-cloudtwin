@@ -6,9 +6,14 @@ import { ScopeTree } from "./ScopeTree";
 import React, { useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Hierarchy } from "./Hierarchy";
-import { report } from "./reports";
+import { report, download, csv } from "./reports";
 import {
+  scopedReview,
+  collectionGaps,
+  namePattern,
   columns,
+  explain,
+  levelsOfSeverity,
   keys,
   facets,
   emptyView,
@@ -34,6 +39,7 @@ type Props = {
   connect?: () => void;
   sources: Snapshot[];
   demo?: boolean;
+  compareTo?: string;
   select: (id: string) => void;
   library: Library;
   edit: (e: Edit) => Promise<void>;
@@ -44,35 +50,68 @@ function InventoryTable({
   active,
   pick,
   available,
+  exportRows,
 }: {
   rows: Resource[];
   active: string;
   pick: (r: Resource) => void;
   available: Column[];
+  exportRows: (rows: Resource[], format: string, columns: Column[]) => void;
 }) {
   const [order, move] = useState(keys),
     [hidden, hide] = useState<Column[]>(["id", "management"]),
     [sort, orderBy] = useState<Column>("name"),
     [reverse, flip] = useState(false),
     [term, filter] = useState<Partial<Record<Column, string>>>({});
+  const [page, go] = useState(0);
+  const collator = React.useMemo(
+    () => new Intl.Collator(undefined, { numeric: true }),
+    [],
+  );
   const visible = order.filter(
     (k) => available.includes(k) && !hidden.includes(k),
   );
-  const sorted = rows
-    .filter((r) =>
-      visible.every(
-        (k) => !term[k] || r[k]?.toLowerCase().includes(term[k]!.toLowerCase()),
-      ),
-    )
-    .sort(
-      (a, b) =>
-        (reverse ? -1 : 1) *
-        (a[sort] ?? "").localeCompare(b[sort] ?? "", undefined, {
-          numeric: true,
-        }),
-    );
+  const sorted = React.useMemo(
+    () =>
+      rows
+        .filter((r) =>
+          visible.every(
+            (k) =>
+              !term[k] || r[k]?.toLowerCase().includes(term[k]!.toLowerCase()),
+          ),
+        )
+        .sort(
+          (a, b) =>
+            (reverse ? -1 : 1) * collator.compare(a[sort] ?? "", b[sort] ?? ""),
+        ),
+    [rows, term, order, hidden, sort, reverse],
+  );
+  const last = Math.max(0, Math.ceil(sorted.length / 200) - 1);
+  const current = Math.min(page, last);
+  React.useEffect(() => go(0), [term, sort, rows]);
+
   return (
     <>
+      <div id="tbar">
+        <span className="muted">{sorted.length} rows</span>
+        {last > 0 && (
+          <>
+            <button disabled={!current} onClick={() => go(current - 1)}>
+              Previous
+            </button>
+            {current + 1} / {last + 1}
+            <button disabled={current === last} onClick={() => go(current + 1)}>
+              Next
+            </button>
+          </>
+        )}
+        <span className="spacer" />
+        {["csv", "json"].map((f) => (
+          <button key={f} onClick={() => exportRows(sorted, f, visible)}>
+            {f.toUpperCase()}
+          </button>
+        ))}
+      </div>
       <details className="ct-settings">
         <summary>Columns & order · {sorted.length} matching rows</summary>
         {order
@@ -144,7 +183,7 @@ function InventoryTable({
             </tr>
           </thead>
           <tbody>
-            {sorted.map((r) => (
+            {sorted.slice(current * 200, current * 200 + 200).map((r) => (
               <tr key={r.id} className={active === r.id ? "ct-highlight" : ""}>
                 {visible.map((k) => (
                   <td key={k}>
@@ -303,17 +342,25 @@ export function Review(props: Props) {
         : "type",
   };
   const [tab, setTab] = useState(
-      snap.missing?.length || !snap.resources.length ? "Overview" : "Resources",
+      snap.missing?.length || !snap.resources.length
+        ? "Overview"
+        : props.compareTo
+          ? "Changes"
+          : "Resources",
     ),
-    [baseline, compare] = useState(""),
+    [baseline, compare] = useState(props.compareTo ?? ""),
     [view, setView] = useState<View>(initial),
     [choice, choose] = useState<Item>(),
     [focus, pick] = useState<Resource>(),
-    [changedOnly, changesOnly] = useState(false),
+    [changedOnly, changesOnly] = useState(!!props.compareTo),
     [message, notify] = useState(""),
+    [page, setPage] = useState(0),
     [height, resize] = useState(58),
     [full, maximize] = useState(false),
     [levels, setLevels] = useState(true),
+    [layers, setLayers] = useState<string[]>([]),
+    [neighbours, inspect] = useState<Item>(),
+    [hops, setHops] = useState(1),
     [links, setLinks] = useState(true),
     [types, filterTypes] = useState<string[]>([]),
     [drawer, details] = useState<Resource>(),
@@ -332,29 +379,91 @@ export function Review(props: Props) {
     snap.id,
     view.search,
     view.filters,
+    view.minimum,
+    layers,
+    neighbours?.id,
+    hops,
     group,
     levels,
     types,
     links,
   ]);
+  const pattern = React.useMemo(() => namePattern(view.search), [view.search]);
   const { current, prior, scoped, index, changed, rows, connections, shown } =
     React.useMemo(() => {
-      const current = snap.resources.filter((r) => matches(r, view));
-      const prior = previous?.resources.filter((r) => matches(r, view)) ?? [];
+      const current = snap.resources.filter((r) => matches(r, view, pattern));
+      const prior =
+        previous?.resources.filter((r) => matches(r, view, pattern)) ?? [];
       const index = new Map(current.map((r) => [r.id, r]));
       const ids = new Set([...current, ...prior].map((r) => r.id));
       const scoped = changes(snap, previous).filter((d) => ids.has(d.id));
       const changed = new Set(scoped.map((d) => d.id));
-      const rows = current.filter((r) => !types.includes(r.type));
+      // Retain referenced source cards as diagram context without changing table scope.
+      const context = new Map<string, Resource>();
+      const lookup = new Map(snap.resources.map((r) => [r.id, r]));
+      for (const c of snap.connections ?? []) {
+        if (
+          index.has(c.target) &&
+          !index.has(c.source) &&
+          lookup.has(c.source)
+        ) {
+          context.set(c.source, lookup.get(c.source)!);
+        }
+      }
+      const included = new Set(neighbours?.members.map((r) => r.id));
+      const within = (snap.connections ?? []).filter(
+        (c) =>
+          (index.has(c.source) || context.has(c.source)) &&
+          index.has(c.target) &&
+          !layers.includes(c.kind),
+      );
+      if (neighbours)
+        for (let i = 0; i < hops; i++) {
+          const from = new Set(included);
+          for (const c of within) {
+            if (from.has(c.source)) included.add(c.target);
+            if (from.has(c.target)) included.add(c.source);
+          }
+        }
+      const rows = current.filter(
+        (r) => !types.includes(r.type) && (!neighbours || included.has(r.id)),
+      );
+      if (links) {
+        const targets = new Set(rows.map((r) => r.id));
+        const extra = new Set(
+          within
+            .filter((c) => context.has(c.source) && targets.has(c.target))
+            .map((c) => c.source),
+        );
+        for (const id of extra) rows.push(context.get(id)!);
+      }
       const visible = new Set(rows.map((r) => r.id));
       const connections = (snap.connections ?? []).filter(
         (c) => index.has(c.source) && index.has(c.target),
       );
+      const encoded = (c: { source: string; target: string; kind: string }) =>
+        JSON.stringify([c.source, c.target, c.kind]);
+      const known = !!previous?.connections && !!snap.connections;
+      const old = new Set(previous?.connections?.map(encoded));
+      const next = new Set(snap.connections?.map(encoded));
+      const annotated = within.map((c) => ({
+        ...c,
+        delta: known && !old.has(encoded(c)) ? "added" : "",
+      }));
+      if (known)
+        for (const c of previous!.connections!)
+          if (!layers.includes(c.kind) && !next.has(encoded(c)))
+            annotated.push({ ...c, delta: "removed" });
       const shown = links
-        ? connections.filter(
+        ? annotated.filter(
             (c) => visible.has(c.source) && visible.has(c.target),
           )
         : [];
+      for (const c of shown)
+        if (c.delta) {
+          changed.add(c.source);
+          changed.add(c.target);
+        }
       return {
         current,
         prior,
@@ -371,7 +480,17 @@ export function Review(props: Props) {
     pick(undefined);
     details(undefined);
     notify("");
-  }, [view.search, JSON.stringify(view.filters), group, levels, links]);
+  }, [
+    view.search,
+    JSON.stringify(view.filters),
+    view.minimum,
+    group,
+    levels,
+    links,
+    layers,
+    neighbours,
+    hops,
+  ]);
   function show(t: string) {
     setTab(t === "Topology" ? "Resources" : t);
     maximize(false);
@@ -392,6 +511,8 @@ export function Review(props: Props) {
     setView(initial);
     filterTypes([]);
     setLinks(true);
+    setLayers([]);
+    inspect(undefined);
     setLevels(true);
     changesOnly(false);
     selectBox();
@@ -439,6 +560,10 @@ export function Review(props: Props) {
   }
   const stats = metrics(current),
     priorStats = metrics(prior);
+  const gaps = React.useMemo(
+    () => collectionGaps(snap, previous),
+    [snap, previous],
+  );
   const coverage = [
     ...new Set([...(snap.missing ?? []), ...(previous?.missing ?? [])]),
   ];
@@ -449,7 +574,7 @@ export function Review(props: Props) {
   const subsets: [string, Resource[]][] = [
     ["Subscriptions", current.filter((r) => r.category === "Subscription")],
     [
-      "Networks",
+      snap.provider === "azure" ? "VNets" : "Networks",
       current.filter(
         (r) =>
           /virtual network|^vpc|subnet|virtualnetworks/i.test(
@@ -459,13 +584,57 @@ export function Review(props: Props) {
           r.category === "Virtual network",
       ),
     ],
-    ["Gateways", current.filter((r) => /gateway/i.test(r.type))],
+    [
+      "Gateways",
+      current.filter(
+        (r) =>
+          r.category === "Gateway" ||
+          /virtualnetworkgateways|azurefirewalls/i.test(r.type),
+      ),
+    ],
     [
       "Private endpoints",
-      current.filter((r) => r.category === "Private endpoint"),
+      current.filter(
+        (r) =>
+          r.category === "Private endpoint" ||
+          /privateendpoints$/i.test(r.type),
+      ),
     ],
-    ["Services", current.filter((r) => r.category === "Managed service")],
+    [
+      "PaaS network access",
+      current.filter((r) => r.category === "Managed service"),
+    ],
+    [
+      "Public IPs",
+      current.filter(
+        (r) =>
+          r.category === "Public IP" ||
+          r.type.toLowerCase().endsWith("/publicipaddresses"),
+      ),
+    ],
+    [
+      "App Gateways",
+      current.filter(
+        (r) =>
+          r.category === "Application gateway" ||
+          r.type.toLowerCase().endsWith("/applicationgateways"),
+      ),
+    ],
+    ["Hubs", current.filter((r) => r.role?.toLowerCase() === "hub")],
+    ["Log coverage", current.filter((r) => r.category === "Diagnostics")],
   ];
+  const ownerNames = new Map(
+    snap.resources
+      .filter((r) => r.category === "Subscription")
+      .map((r) => [r.id, r.name]),
+  );
+  const audits = scopedReview(snap, current) ?? [];
+  const auditTabs = [
+    ...new Set(
+      snap.review?.map((q) => q.table).filter((t) => t !== "Coverage"),
+    ),
+  ];
+  const auditRows = audits.filter((r) => r.table === tab);
   const selectedIds = new Set(choice?.members.map((r) => r.id));
   const selectedChanges = scoped.filter((d) => selectedIds.has(d.id));
   const subset = subsets.find(([k]) => k === tab);
@@ -479,7 +648,11 @@ export function Review(props: Props) {
     "Selection",
     "Resources",
     ...subsets.filter(([, rs]) => rs.length).map(([k]) => k),
+    ...(snap.connections?.some((c) => c.kind === "peering")
+      ? ["Peerings"]
+      : []),
     "Connections",
+    ...auditTabs,
     "Changes",
     "Coverage",
     "Snapshots",
@@ -489,6 +662,29 @@ export function Review(props: Props) {
   React.useEffect(() => {
     if (!tabs.includes(tab)) setTab("Resources");
   }, [tab, key]);
+  const displayedLinks =
+    tab === "Peerings"
+      ? connections.filter((c) => c.kind === "peering")
+      : connections;
+  React.useEffect(() => setPage(0), [tab, key, previous?.id]);
+  function pages(count: number) {
+    return (
+      count > 200 && (
+        <div className="ct-tools">
+          <button disabled={!page} onClick={() => setPage(page - 1)}>
+            Previous
+          </button>
+          {page + 1} / {Math.ceil(count / 200)} · {count} rows
+          <button
+            disabled={(page + 1) * 200 >= count}
+            onClick={() => setPage(page + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )
+    );
+  }
   function moveSplitter(e: React.PointerEvent<HTMLDivElement>) {
     const rect = e.currentTarget.parentElement!.getBoundingClientRect();
     resize(
@@ -574,12 +770,20 @@ export function Review(props: Props) {
             <input
               type="search"
               aria-label="Filter resources"
+              title="Search all fields or use /pattern/ for names, such as /^app-|prod$/."
               placeholder="Filter by name, region or type…"
               maxLength={150}
+              aria-invalid={pattern === false}
               value={view.search}
               onChange={(e) => setView({ ...view, search: e.target.value })}
             />
             <div className="row">
+              {pattern === false && (
+                <small role="alert">
+                  Invalid pattern. Use simple name expressions, such as
+                  /prod|test/.
+                </small>
+              )}
               <select
                 aria-label="Saved scopes"
                 value={
@@ -630,6 +834,26 @@ export function Review(props: Props) {
               <summary>
                 More filters ({Object.values(view.filters).flat().length})
               </summary>
+              {available.includes("severity") && (
+                <label>
+                  Minimum severity{" "}
+                  <select
+                    value={view.minimum ?? ""}
+                    onChange={(e) =>
+                      setView({
+                        ...view,
+                        minimum: (e.target.value ||
+                          undefined) as View["minimum"],
+                      })
+                    }
+                  >
+                    <option value="">Any</option>
+                    {levelsOfSeverity.map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {facets
                 .filter((k) => available.includes(k) && k !== "type")
                 .map((k) => (
@@ -703,6 +927,23 @@ export function Review(props: Props) {
               />
               Declared connections ({connections.length})
             </label>
+            {links &&
+              [...new Set(connections.map((c) => c.kind))].map((k) => (
+                <label key={k} className="cb">
+                  <input
+                    type="checkbox"
+                    checked={!layers.includes(k)}
+                    onChange={() =>
+                      setLayers(
+                        layers.includes(k)
+                          ? layers.filter((l) => l !== k)
+                          : [...layers, k],
+                      )
+                    }
+                  />
+                  {k} ({connections.filter((c) => c.kind === k).length})
+                </label>
+              ))}
             {(available.includes("environment") ||
               available.includes("subscription")) && (
               <label className="cb">
@@ -735,7 +976,29 @@ export function Review(props: Props) {
             </details>
           </section>
           <section>
-            <h3>Inspect</h3>
+            <h3>Investigate</h3>
+            {connections.length > 0 && (
+              <>
+                <label>
+                  Neighbourhood hops{" "}
+                  <select
+                    value={hops}
+                    onChange={(e) => setHops(Number(e.target.value))}
+                  >
+                    {[1, 2, 3].map((n) => (
+                      <option key={n}>{n}</option>
+                    ))}
+                  </select>
+                </label>
+                <p>Right-click a box to isolate its recorded links.</p>
+                {neighbours && (
+                  <button onClick={() => inspect(undefined)}>
+                    Clear investigation
+                  </button>
+                )}
+              </>
+            )}
+
             <div className="row">
               <CloudMark provider={snap.provider} />
               <b>{snap.scope}</b>
@@ -759,6 +1022,10 @@ export function Review(props: Props) {
               changed={changed}
               compare={!!previous}
               select={selectBox}
+              investigate={(i) => {
+                inspect(i);
+                show("Resources");
+              }}
               focus={focus}
               file={snap.id}
               levels={levels}
@@ -766,6 +1033,8 @@ export function Review(props: Props) {
               setChanges={changesOnly}
               reset={() => {
                 filterTypes([]);
+                inspect(undefined);
+                setLayers([]);
                 changesOnly(false);
               }}
             />
@@ -823,52 +1092,77 @@ export function Review(props: Props) {
                     {tab === "Selection" && selectedChanges.length > 0 && (
                       <div className="ct-deltas">
                         <b>What changed since {previous && label(previous)}</b>
-                        {selectedChanges.map((d, i) => (
+                        {selectedChanges.length > 100 && (
+                          <p>
+                            First 100 changes. Use Drift for the complete list.
+                          </p>
+                        )}
+                        {selectedChanges.slice(0, 100).map((d, i) => (
                           <div key={i}>
-                            {d.name} · {d.field}　{d.previous} → {d.current}
+                            {d.name} · {d.field}　{d.previous} → {d.current} ·{" "}
+                            {explain(d)}
                           </div>
                         ))}
                       </div>
                     )}
-                    <div id="tbar">
-                      <span>
-                        {tab === "Selection"
-                          ? choice?.label || "Select a box or line"
-                          : ""}
-                      </span>
-                      <span className="muted">{tableRows.length} rows</span>
-                      <span className="spacer" />
-                      {["csv", "json"].map((f) => (
-                        <button
-                          key={f}
-                          onClick={() =>
-                            report(
-                              f,
-                              snap,
-                              tableRows,
-                              scoped,
-                              view,
-                              previous,
-                              prior,
-                            )
-                          }
-                        >
-                          {f.toUpperCase()}
-                        </button>
-                      ))}
-                    </div>
+                    {tab === "Selection" && (
+                      <div className="ct-note">
+                        {choice?.label || "Select a box or line"}
+                      </div>
+                    )}
                     <InventoryTable
                       key={tab}
                       rows={tableRows}
                       active={focus?.id ?? ""}
                       pick={locate}
                       available={available}
+                      exportRows={(rs, f, cols) =>
+                        report(f, snap, rs, scoped, view, previous, prior, cols)
+                      }
                     />
                   </>
                 )}
-                {tab === "Connections" && (
+                {auditTabs.some((t) => t === tab) && (
+                  <Audit
+                    key={tab}
+                    rows={auditRows}
+                    names={ownerNames}
+                    title={tab}
+                  />
+                )}
+                {(tab === "Connections" || tab === "Peerings") && (
                   <div className="ct-table">
-                    {connections.length ? (
+                    {pages(displayedLinks.length)}
+                    <div className="ct-tools">
+                      <button
+                        onClick={() =>
+                          download(
+                            tab + ".csv",
+                            csv([
+                              ["Source", "Relationship", "Target"],
+                              ...displayedLinks.map((c) => [
+                                index.get(c.source)!.name,
+                                c.kind,
+                                index.get(c.target)!.name,
+                              ]),
+                            ]),
+                          )
+                        }
+                      >
+                        CSV
+                      </button>
+                      <button
+                        onClick={() =>
+                          download(
+                            tab + ".json",
+                            JSON.stringify(displayedLinks),
+                          )
+                        }
+                      >
+                        JSON
+                      </button>
+                    </div>
+                    {displayedLinks.length ? (
                       <table>
                         <thead>
                           <tr>
@@ -878,25 +1172,27 @@ export function Review(props: Props) {
                           </tr>
                         </thead>
                         <tbody>
-                          {connections.map((c, i) => (
-                            <tr key={i}>
-                              <td>
-                                <button
-                                  onClick={() => locate(index.get(c.source)!)}
-                                >
-                                  {index.get(c.source)!.name}
-                                </button>
-                              </td>
-                              <td>{c.kind}</td>
-                              <td>
-                                <button
-                                  onClick={() => locate(index.get(c.target)!)}
-                                >
-                                  {index.get(c.target)!.name}
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
+                          {displayedLinks
+                            .slice(page * 200, page * 200 + 200)
+                            .map((c, i) => (
+                              <tr key={i}>
+                                <td>
+                                  <button
+                                    onClick={() => locate(index.get(c.source)!)}
+                                  >
+                                    {index.get(c.source)!.name}
+                                  </button>
+                                </td>
+                                <td>{c.kind}</td>
+                                <td>
+                                  <button
+                                    onClick={() => locate(index.get(c.target)!)}
+                                  >
+                                    {index.get(c.target)!.name}
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
                         </tbody>
                       </table>
                     ) : (
@@ -916,6 +1212,7 @@ export function Review(props: Props) {
                   ) : (
                     <>
                       <div className="ct-tools">
+                        {pages(scoped.length)}
                         {scoped.length} changes · {changed.size} records
                         <button onClick={() => exportFile("changes.csv")}>
                           Changes CSV
@@ -929,6 +1226,21 @@ export function Review(props: Props) {
                           Open changes on map
                         </button>
                       </div>
+                      {gaps.detailed && (
+                        <div className="ct-note">
+                          Collection depth changed. Diagnostics excluded.
+                        </div>
+                      )}
+                      {gaps.version && (
+                        <div className="ct-note">
+                          Collection version changed from{" "}
+                          {previous?.collection?.version} to{" "}
+                          {snap.collection?.version}.
+                          {gaps.excluded.size > 0 &&
+                            " Excluded service types recorded in only one version · " +
+                              [...gaps.excluded].join(", ")}
+                        </div>
+                      )}
                       {coverage.length > 0 && (
                         <div className="ct-note">
                           Excluded missing categories · {coverage.join(", ")}
@@ -942,35 +1254,39 @@ export function Review(props: Props) {
                               <th>Field</th>
                               <th>Before</th>
                               <th>After</th>
+                              <th>What it means</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {scoped.map((d) => {
-                              const r = index.get(d.id);
-                              return (
-                                <tr
-                                  key={JSON.stringify([
-                                    d.id,
-                                    d.field,
-                                    d.previous,
-                                    d.current,
-                                  ])}
-                                >
-                                  <td>
-                                    {r ? (
-                                      <button onClick={() => locate(r)}>
-                                        {d.name}
-                                      </button>
-                                    ) : (
-                                      d.name
-                                    )}
-                                  </td>
-                                  <td>{d.field}</td>
-                                  <td>{d.previous}</td>
-                                  <td>{d.current}</td>
-                                </tr>
-                              );
-                            })}
+                            {scoped
+                              .slice(page * 200, page * 200 + 200)
+                              .map((d) => {
+                                const r = index.get(d.id);
+                                return (
+                                  <tr
+                                    key={JSON.stringify([
+                                      d.id,
+                                      d.field,
+                                      d.previous,
+                                      d.current,
+                                    ])}
+                                  >
+                                    <td>
+                                      {r ? (
+                                        <button onClick={() => locate(r)}>
+                                          {d.name}
+                                        </button>
+                                      ) : (
+                                        d.name
+                                      )}
+                                    </td>
+                                    <td>{d.field}</td>
+                                    <td>{d.previous}</td>
+                                    <td>{d.current}</td>
+                                    <td title={explain(d)}>{explain(d)}</td>
+                                  </tr>
+                                );
+                              })}
                           </tbody>
                         </table>
                       </div>
@@ -983,6 +1299,19 @@ export function Review(props: Props) {
                 {tab === "Coverage" && (
                   <div className="ct-panel">
                     <h3>Data coverage</h3>
+                    {snap.collection && (
+                      <p>
+                        Collection {snap.collection.version}
+                        {snap.collection.detailed === undefined
+                          ? ""
+                          : snap.collection.detailed
+                            ? " · Detailed"
+                            : " · Standard"}
+                      </p>
+                    )}
+                    {auditRows.length > 0 && (
+                      <Audit rows={auditRows} names={ownerNames} title={tab} />
+                    )}
                     <p>
                       {snap.account === "legacy-summary"
                         ? "Legacy aggregate counts only. State holds the recorded count."
@@ -991,7 +1320,10 @@ export function Review(props: Props) {
                           : snap.account === "demo"
                             ? "Fictional demo data."
                             : {
-                                azure: "Resources in one Azure resource group.",
+                                azure:
+                                  snap.scope === "azure-subscription"
+                                    ? "Subscription inventory from Azure Resource Graph."
+                                    : "Resources in one Azure resource group.",
                                 aws: "Logical resources in one CloudFormation stack.",
                                 gcp:
                                   snap.scope === "project-wide"
@@ -1105,6 +1437,86 @@ export function Review(props: Props) {
               ))}
             </dl>
           </aside>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Audit({
+  rows,
+  names,
+  title,
+}: {
+  rows: NonNullable<Snapshot["review"]>;
+  names: Map<string, string>;
+  title: string;
+}) {
+  const [filter, setFilter] = useState(""),
+    [limit, more] = useState(200),
+    [reverse, flip] = useState(false);
+  const filtered = rows
+    .map((r) => [
+      r.owner ? (names.get(r.owner) ?? "Unavailable") : "Snapshot",
+      r.name,
+      String(r.count),
+    ])
+    .filter((r) => r.join(" ").toLowerCase().includes(filter.toLowerCase()))
+    .sort((a, b) => (reverse ? -1 : 1) * (Number(b[2]) - Number(a[2])));
+  const grid = [["Scope", "Category", "Count"], ...filtered];
+  return (
+    <>
+      <div className="ct-tools">
+        <b>{title} · recorded totals</b>
+        <input
+          aria-label="Filter totals"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder="Filter totals"
+        />
+        <button onClick={() => download(title + ".csv", csv(grid))}>CSV</button>
+        <button
+          onClick={() =>
+            download(
+              title + ".json",
+              JSON.stringify(
+                filtered.map(([scope, category, count]) => ({
+                  scope,
+                  category,
+                  count: Number(count),
+                })),
+              ),
+            )
+          }
+        >
+          JSON
+        </button>
+      </div>
+      <div className="ct-table">
+        <table>
+          <thead>
+            <tr>
+              <th>Scope</th>
+              <th>Category</th>
+              <th>
+                <button onClick={() => flip(!reverse)}>
+                  Count {reverse ? "↑" : "↓"}
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.slice(0, limit).map((r, i) => (
+              <tr key={i}>
+                {r.map((cell, j) => (
+                  <td key={j}>{cell}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {filtered.length > limit && (
+          <button onClick={() => more(limit + 200)}>Show more</button>
         )}
       </div>
     </>

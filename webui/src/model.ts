@@ -18,13 +18,36 @@ export const snapshotSchema = z
       .array(
         z.union([
           z
-            .object({ kind: field, count: z.number().int().min(0).max(5000) })
+            .object({ kind: field, count: z.number().int().min(0).max(100000) })
             .strict(),
           z.object({ kind: field, error: field }).strict(),
         ]),
       )
       .min(1)
       .max(20)
+      .optional(),
+    collection: z
+      .object({ version: field.optional(), detailed: z.boolean().optional() })
+      .strict()
+      .optional(),
+    review: z
+      .array(
+        z
+          .object({
+            table: z.enum([
+              "Coverage",
+              "Findings",
+              "Public exposure",
+              "NSG rules",
+              "NVA next hops",
+            ]),
+            name: field,
+            count: z.number().int().positive().max(1e12),
+            owner: field.optional(),
+          })
+          .strict(),
+      )
+      .max(100000)
       .optional(),
     connections: z
       .array(
@@ -36,7 +59,7 @@ export const snapshotSchema = z
           })
           .strict(),
       )
-      .max(5000)
+      .max(100000)
       .optional(),
     resources: z
       .array(
@@ -51,6 +74,16 @@ export const snapshotSchema = z
             region: field,
             type: field,
             state: field,
+            owner: field.optional(),
+            severity: field.optional(),
+            family: field.optional(),
+            egress: field.optional(),
+            sku: field.optional(),
+            access: field.optional(),
+            settings: field.optional(),
+            privateEndpoints: field.optional(),
+            subnets: field.optional(),
+            networks: field.optional(),
             category: field.optional(),
             subscription: field.optional(),
             management: field.optional(),
@@ -60,7 +93,7 @@ export const snapshotSchema = z
           })
           .strict(),
       )
-      .max(5000),
+      .max(100000),
   })
   .strict()
   .refine((s) => {
@@ -111,6 +144,15 @@ export const columns = {
   environment: "Environment",
   role: "Role",
   group: "Resource group",
+  severity: "Max severity",
+  family: "Hub family",
+  egress: "Egress",
+  sku: "SKU",
+  access: "Network access",
+  settings: "Settings",
+  privateEndpoints: "Private endpoints",
+  subnets: "Subnets",
+  networks: "VNets",
   id: "ID",
 };
 export type Column = keyof typeof columns;
@@ -123,11 +165,64 @@ export type Change = {
   previous: string;
   current: string;
 };
+export function collectionGaps(now: Snapshot, before?: Snapshot) {
+  const a = now.collection,
+    b = before?.collection;
+  const detailed =
+    a?.detailed !== undefined &&
+    b?.detailed !== undefined &&
+    a.detailed !== b.detailed;
+  const version = !!a?.version && !!b?.version && a.version !== b.version;
+  const excluded = new Set<string>();
+  if (version && before) {
+    const services = (s: Snapshot) =>
+      new Set(
+        s.resources
+          .filter((r) => r.category === "Managed service")
+          .map((r) => r.type),
+      );
+    const older = services(before),
+      newer = services(now);
+    for (const type of older) if (!newer.has(type)) excluded.add(type);
+    for (const type of newer) if (!older.has(type)) excluded.add(type);
+  }
+  return { detailed, version, excluded };
+}
+export function scopedReview(snapshot: Snapshot, rows: Resource[]) {
+  if (rows.length === snapshot.resources.length) return snapshot.review;
+  const owners = new Set(rows.map((r) => r.owner ?? r.id));
+  return snapshot.review?.filter((r) => r.owner && owners.has(r.owner));
+}
 export function changes(now: Snapshot, before?: Snapshot): Change[] {
   if (!before || source(now) !== source(before)) return [];
-  const old = new Map(before.resources.map((r) => [r.id, r]));
+  const { detailed, excluded } = collectionGaps(now, before);
+  const comparable = (r: Resource) =>
+    !(
+      (detailed && r.category === "Diagnostics") ||
+      (r.category === "Managed service" && excluded.has(r.type))
+    );
+  const old = new Map(
+    before.resources.filter(comparable).map((r) => [r.id, r]),
+  );
+  const parents = (s: Snapshot) =>
+    new Map(
+      s.resources
+        .filter((r) => r.category === "Subscription")
+        .map((r) => [r.id, r]),
+    );
+  const earlier = parents(before),
+    later = parents(now);
+  const inherited = new Set([
+    "subscription",
+    "management",
+    "environment",
+    "severity",
+    "family",
+    "role",
+  ]);
   const rows: Change[] = [];
   for (const r of now.resources) {
+    if (!comparable(r)) continue;
     const prev = old.get(r.id);
     const common = { id: r.id, name: r.name };
     if (!prev) {
@@ -140,13 +235,23 @@ export function changes(now: Snapshot, before?: Snapshot): Change[] {
         });
     } else
       for (const k of keys) {
-        if (prev[k] !== r[k])
-          rows.push({
-            ...common,
-            field: columns[k],
-            previous: prev[k] ?? "—",
-            current: r[k] ?? "—",
-          });
+        if (prev[k] === r[k]) continue;
+        if (
+          r.owner &&
+          r.owner === prev.owner &&
+          inherited.has(k) &&
+          earlier.has(r.owner) &&
+          later.has(r.owner) &&
+          earlier.get(r.owner)?.[k] === prev[k] &&
+          later.get(r.owner)?.[k] === r[k]
+        )
+          continue;
+        rows.push({
+          ...common,
+          field: columns[k],
+          previous: prev[k] ?? "—",
+          current: r[k] ?? "—",
+        });
       }
     old.delete(r.id);
   }
@@ -188,7 +293,17 @@ export const viewSchema = z
   .object({
     name: field.max(60),
     search: z.string().max(150),
+    minimum: z.enum(["Critical", "High", "Medium", "Low"]).optional(),
     group: z.enum([
+      "severity",
+      "family",
+      "egress",
+      "sku",
+      "access",
+      "settings",
+      "privateEndpoints",
+      "subnets",
+      "networks",
       "type",
       "region",
       "state",
@@ -211,10 +326,69 @@ export const emptyView: View = {
   group: "type",
   filters: {},
 };
-export function matches(r: Resource, view: View) {
+export const levelsOfSeverity = ["Critical", "High", "Medium", "Low"] as const;
+export function explain(d: Change) {
+  if (d.field === "Newly visible")
+    return "New record or newly available to the collecting account.";
+  if (d.field === "No longer visible")
+    return "Record missing. Check scope, permissions and collection coverage.";
+  if (d.field.startsWith("Declared "))
+    return d.current === "—"
+      ? "Relationship absent from the newer data."
+      : "Relationship recorded in the newer data.";
+  if (
+    [
+      "Management group",
+      "Environment",
+      "Role",
+      "Hub family",
+      "Max severity",
+      "Egress",
+    ].includes(d.field)
+  )
+    return "Classification changed. Check the source and review method.";
+  return "The recorded " + d.field.toLowerCase() + " changed between captures.";
+}
+// Limit repetition and disallow backreferences in expressions run across the inventory.
+export function namePattern(search: string): RegExp | false | undefined {
+  const s = search.trim();
+  if (s.length < 2 || !s.startsWith("/") || !s.endsWith("/")) return;
+  const body = s.slice(1, -1);
+  if (
+    !body ||
+    /[(){}]|\\[1-9]/.test(body) ||
+    (body.match(/[+*?]/g)?.length ?? 0) > 1
+  )
+    return false;
+  try {
+    return new RegExp(body, "i");
+  } catch {
+    return false;
+  }
+}
+export function matches(
+  r: Resource,
+  view: View,
+  pattern: RegExp | false | undefined = namePattern(view.search),
+) {
+  if (pattern === false) return false;
+  if (
+    pattern &&
+    ![r.name, r.subscription].some((name) => name && pattern.test(name))
+  )
+    return false;
+  if (view.minimum) {
+    const rating = levelsOfSeverity.indexOf(
+      r.severity as (typeof levelsOfSeverity)[number],
+    );
+    if (rating < 0 || rating > levelsOfSeverity.indexOf(view.minimum))
+      return false;
+  }
   const term = view.search.trim().toLowerCase();
   return (
-    (!term || keys.some((k) => r[k]?.toLowerCase().includes(term))) &&
+    (!!pattern ||
+      !term ||
+      keys.some((k) => r[k]?.toLowerCase().includes(term))) &&
     facets.every((k) => {
       const values = view.filters[k];
       return !values?.length || values.includes(r[k] ?? "Unreported");

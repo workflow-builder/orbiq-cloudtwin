@@ -6,7 +6,8 @@ import "./workspace.css";
 
 type Props = {
   initialId?: string;
-  connect?: () => void;
+  compareTo?: string;
+  connect?: (snapshot?: Snapshot) => void;
   demo?: boolean;
   history: Snapshot[];
   library: Library;
@@ -19,6 +20,7 @@ type Props = {
 };
 export function CloudTwin({
   initialId,
+  compareTo,
   connect,
   demo,
   history,
@@ -76,7 +78,7 @@ export function CloudTwin({
   const controls = (
     <>
       {connect && (
-        <button aria-label="Read cloud metadata" onClick={connect}>
+        <button aria-label="Read cloud metadata" onClick={() => connect(snap)}>
           New snapshot
         </button>
       )}
@@ -105,6 +107,11 @@ export function CloudTwin({
       {snap ? (
         <Review
           key={snap.id}
+          compareTo={
+            snap.id === initialId && series.some((s) => s.id === compareTo)
+              ? compareTo
+              : undefined
+          }
           {...{
             snap,
             series,
@@ -112,7 +119,7 @@ export function CloudTwin({
             edit,
             library,
             loadMore,
-            connect,
+            connect: connect ? () => connect(snap) : undefined,
             controls,
             demo,
           }}

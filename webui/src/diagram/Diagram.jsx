@@ -104,7 +104,7 @@ function Inner({ opts, onReady }) {
     edges.forEach((e) => {
       const a = e.source, b = e.target;
       push(nb, a, b); push(nb, b, a);
-      if (e.data.kind === "peering" || e.data.kind === "nvalink") {
+      if (["peering","added","removed","nvalink"].includes(e.data.kind)) {
         if (byId.get(a)?.data.kind === "hub") { push(hubsOf, b, a); push(hubKids, a, b); }
         if (byId.get(b)?.data.kind === "hub") { push(hubsOf, a, b); push(hubKids, b, a); }
       }

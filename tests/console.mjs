@@ -125,7 +125,12 @@ try {
     assert(file.suggestedFilename().endsWith("." + ext));
     await file.saveAs(join(env.ORBIQ_CLOUD_HOME, "test." + ext));
   }
-  await page.getByLabel("Filter resources").fill("storefront");
+  const search = page.getByLabel("Filter resources");
+  await search.fill("/[bad/");
+  await page.getByText(/Invalid pattern/).waitFor();
+  await search.fill("/storefront|orders/");
+  await page.locator('#tablePane tbody tr').first().waitFor();
+  await search.fill("storefront");
   page.once("dialog", (d) => d.accept("Demo view"));
   await click("Save");
   await page.getByText("Saved.", { exact: true }).waitFor();

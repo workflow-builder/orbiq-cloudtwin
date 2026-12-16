@@ -12,6 +12,7 @@ export function Hierarchy({
   changed,
   compare,
   select,
+  investigate,
   focus,
   file,
   levels,
@@ -25,6 +26,7 @@ export function Hierarchy({
   changed: Set<string>;
   compare: boolean;
   select: (i?: Item) => void;
+  investigate: (i: Item) => void;
   focus: Resource | undefined;
   file: string;
   levels: boolean;
@@ -36,9 +38,20 @@ export function Hierarchy({
     [legend, toggle] = useState(false),
     [error, warn] = useState("");
   const next = useRef<{ keep?: string; fitChanges?: boolean }>({});
+  const large = rows.length > 350;
   const base = useMemo(
-    () => topology(rows, group, connections, changed, new Set(), levels),
-    [rows, group, connections, changed, levels],
+    () =>
+      topology(
+        rows,
+        group,
+        connections,
+        changed,
+        new Set(),
+        levels,
+        false,
+        large,
+      ),
+    [rows, group, connections, changed, levels, large],
   );
   const [folded, fold] = useState(
     () =>
@@ -51,7 +64,7 @@ export function Hierarchy({
   );
   const data = useMemo(
     () =>
-      folded.size || changesOnly
+      large || folded.size || changesOnly
         ? topology(
             rows,
             group,
@@ -62,7 +75,7 @@ export function Hierarchy({
             changesOnly,
           )
         : base,
-    [base, folded, changesOnly],
+    [base, folded, changesOnly, large],
   );
   function flip(item: Item) {
     if (!data.branches.includes(item.id)) return;
@@ -192,7 +205,7 @@ export function Hierarchy({
               onEdgeClick: select,
               onDeselect: () => select(),
               onNodeDoubleClick: flip,
-              onNodeContext: select,
+              onNodeContext: investigate,
             }}
           />
         ) : (
@@ -206,7 +219,9 @@ export function Hierarchy({
         <div className="ct-legend">
           Gray · group membership
           <br />
-          Violet · declared connections
+          Violet · recorded links
+          <br />
+          Green · added · dashed gray · removed
           <br />Δ · changed since comparison
         </div>
       )}

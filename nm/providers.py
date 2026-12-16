@@ -208,3 +208,71 @@ def project_inventory(account):
     if len(rows)>5000:
         raise ReadError("Over 5,000 records. Select a smaller scope.")
     return sorted(rows,key=lambda r:r["id"]),checks
+
+
+AZURE_CATEGORIES = {
+    "microsoft.network/virtualnetworks": "Virtual network",
+    "microsoft.network/virtualnetworkgateways": "Gateway",
+    "microsoft.network/applicationgateways": "Application gateway",
+    "microsoft.network/privateendpoints": "Private endpoint",
+    "microsoft.network/publicipaddresses": "Public IP",
+    "microsoft.network/networksecuritygroups": "Network security group",
+}
+
+
+def azure_inventory(subscription):
+    """Read inventory for the single subscription selected by the operator."""
+    account = run("azure", ["account", "show", "--subscription", check(subscription),
+                            "--query", "{id:id,name:name}", "-o", "json"])
+    sid = check(account["id"])
+    rows, ids, tokens = [], set(), set()
+    networks, peers = {}, set()
+    options = {"resultFormat": "objectArray", "$top": 1000}
+    query = ("Resources | project id, name, type, region=location, "
+             "resourceGroup, state=tostring(properties.provisioningState), "
+             "sku=tostring(sku.name), peers=properties.virtualNetworkPeerings | order by id asc")
+    while True:
+        request = {"subscriptions": [sid], "query": query, "options": options}
+        # az rest resolves the relative path against the CLI's configured cloud.
+        page = run("azure", ["rest", "--method", "post", "--url",
+                             "/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+                             "--subscription", sid, "--body", json.dumps(request), "-o", "json"])
+        if not isinstance(page.get("data"), list) or page.get("error"):
+            raise ReadError("Resource Graph did not return inventory.")
+        for item in page["data"]:
+            row = {k: item.get(k) or "Unreported" for k in ("id", "name", "type", "region", "state")}
+            row.update(subscription=account["name"], group=item.get("resourceGroup") or "Unreported")
+            if item.get("sku"):
+                row["sku"]=item["sku"]
+            if any(not isinstance(v, str) or not v or len(v) > (1024 if k=="id" else 256)
+                   or any(ord(c)<32 or ord(c)==127 for c in v) for k,v in row.items()):
+                raise ReadError("Invalid Resource Graph record.")
+            rid = row["id"].lower()
+            if not rid.startswith("/subscriptions/"+sid.lower()+"/") or rid in ids:
+                raise ReadError("Inconsistent Resource Graph result. Retry the read.")
+            ids.add(rid)
+            resource_type = row["type"].lower()
+            category = AZURE_CATEGORIES.get(resource_type)
+            if category:
+                row["category"] = category
+            if resource_type=="microsoft.network/virtualnetworks":
+                networks[rid]=row["id"]
+                for item_peer in item.get("peers") or []:
+                    remote = (item_peer.get("properties") or {}).get("remoteVirtualNetwork") or {}
+                    other = str(remote.get("id") or "").lower()
+                    if other.startswith("/subscriptions/"+sid.lower()+"/") and other!=rid:
+                        peers.add(tuple(sorted((rid,other))))
+            rows.append(row)
+            if len(rows)>100000:
+                raise ReadError("Choose a smaller scope. No partial result was saved.")
+        token = page.get("$skipToken")
+        if not token:
+            if str(page.get("resultTruncated")).lower()=="true" or page.get("totalRecords",len(rows))!=len(rows):
+                raise ReadError("Incomplete Resource Graph result. No partial result was saved.")
+            links = [dict(source=networks[a],target=networks[b],kind="peering")
+                     for a,b in sorted(peers) if a in networks and b in networks]
+            return sid.lower(), rows, links
+        if not isinstance(token,str) or token in tokens or not page["data"]:
+            raise ReadError("Resource Graph paging stalled.")
+        tokens.add(token)
+        options["$skipToken"] = token

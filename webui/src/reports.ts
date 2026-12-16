@@ -1,6 +1,9 @@
 import { strToU8, zipSync } from "fflate";
 import {
+  scopedReview,
   columns,
+  explain,
+  type Column,
   keys,
   metrics,
   type Resource,
@@ -28,7 +31,7 @@ const xml = (v: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-const csv = (grid: Grid) =>
+export const csv = (grid: Grid) =>
   grid
     .map((row) =>
       row
@@ -153,6 +156,7 @@ export function report(
   view: View,
   previous?: Snapshot,
   prior: Resource[] = [],
+  fields: Column[] = keys,
 ) {
   const file = s.id + "." + format;
   const ids = new Set(rows.map((r) => r.id));
@@ -160,12 +164,29 @@ export function report(
     (c) => ids.has(c.source) && ids.has(c.target),
   );
   const grid = [
-    keys.map((k) => columns[k]),
-    ...rows.map((r) => keys.map((k) => r[k] ?? "")),
+    fields.map((k) => columns[k]),
+    ...rows.map((r) => fields.map((k) => r[k] ?? "")),
+  ];
+  const review = scopedReview(s, rows);
+  const audit = [
+    ["Table", "Subscription ID", "Category", "Count"],
+    ...(review ?? []).map((r) => [
+      r.table,
+      r.owner ?? "",
+      r.name,
+      String(r.count),
+    ]),
   ];
   const drift = [
-    ["Resource", "Field", "Before", "After", "ID"],
-    ...diff.map((d) => [d.name, d.field, d.previous, d.current, d.id]),
+    ["Resource", "Field", "Before", "After", "ID", "What it means"],
+    ...diff.map((d) => [
+      d.name,
+      d.field,
+      d.previous,
+      d.current,
+      d.id,
+      explain(d),
+    ]),
   ];
   const stats = [
     ["Metric", "Current", "Baseline"],
@@ -213,6 +234,7 @@ export function report(
           ...(connections ?? []).map((c) => [c.source, c.target, c.kind]),
         ],
         KPIs: stats,
+        Review: audit,
       }),
     );
   if (format === "csv") download(file, csv(grid));
@@ -226,6 +248,7 @@ export function report(
           ...s,
           checks: rows.length === s.resources.length ? s.checks : undefined,
           resources: rows,
+          review,
           connections,
         },
         null,
@@ -240,6 +263,7 @@ export function report(
         "view.json": strToU8(JSON.stringify(view)),
         "inventory.csv": strToU8(csv(grid)),
         "changes.csv": strToU8(csv(drift)),
+        "review.csv": strToU8(csv(audit)),
         "KPIs.md": strToU8(md),
       }),
     );

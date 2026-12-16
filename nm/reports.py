@@ -40,21 +40,38 @@ def workbook(snapshot):
     sheet = doc.active
     sheet.title = "CloudTwin"
     sheet.freeze_panes = "A2"
-    fields = ("name","type","region","state","id")
+    fields = ["name","type","region","state","id"]
+    fields.extend(sorted({k for row in snapshot["resources"] for k in row} - set(fields)))
     sheet.append([key.title() for key in fields])
     for cell in sheet[1]:
         cell.fill = PatternFill("solid",fgColor="5846DF")
         cell.font = Font(color="FFFFFF",bold=True)
         sheet.column_dimensions[cell.column_letter].width = 34
-    for row in snapshot["resources"]:
-        sheet.append([row[key] for key in fields])
-        for cell in sheet[sheet.max_row]:
-            cell.data_type = "s"
+    for i, row in enumerate(snapshot["resources"],2):
+        sheet.append([row.get(key,"") for key in fields])
+        for col in range(1,len(fields)+1):
+            sheet.cell(i,col).data_type = "s"
     sheet.auto_filter.ref = sheet.dimensions
     summary = doc.create_sheet("Snapshot")
     for key in ("provider","account","scope","capturedAt","id"):
         summary.append([key,snapshot[key]])
     summary.column_dimensions["B"].width = 48
+    for key, title, headings in [
+        ("connections","Connections",["source","target","kind"]),
+        ("review","Review",["table","owner","name","count"]),
+    ]:
+        if key not in snapshot:
+            continue
+        extra = doc.create_sheet(title)
+        extra.freeze_panes = "A2"
+        extra.append([h.title() for h in headings])
+        for i, item in enumerate(snapshot[key],2):
+            extra.append([item.get(h,"") for h in headings])
+            for col in range(1,len(headings)+1):
+                cell = extra.cell(i,col)
+                if isinstance(cell.value,str):
+                    cell.data_type = "s"
+        extra.auto_filter.ref = extra.dimensions
     path = Path("cloudtwin-"+snapshot["id"]+".xlsx")
     with path.open("xb") as output:
         doc.save(output)
@@ -70,15 +87,39 @@ INVENTORY = {
     "appgws": ("Application gateway", "id", "state"),
     "pes": ("Private endpoint", "id", "status"),
     "paas": ("Managed service", "id", "state"),
+    "pips": ("Public IP", "id", "alloc"),
     "diag": ("Diagnostics", "id", "status"),
 }
 
 
-def read_inventory(path):
+def read_profile(path):
+    """Read only comparison metadata, never the original collection options."""
+    with closing(sqlite3.connect(path.resolve(strict=True).as_uri()+"?mode=ro", uri=True)) as conn:
+        conn.execute("PRAGMA trusted_schema=OFF")
+        meta = {k: json.loads(v) for k, v in conn.execute(
+            "SELECT k,v FROM meta WHERE k IN ('deep','deep_ran','query_version') AND length(v)<128 LIMIT 3")}
+    profile = {}
+    version = meta.get("query_version")
+    if isinstance(version, str) and version.isprintable() and version:
+        profile["version"] = version
+    detailed = meta.get("deep_ran", meta.get("deep"))
+    if isinstance(detailed, bool):
+        profile["detailed"] = detailed
+    return profile or None
+
+
+def read_inventory(path, *, with_review=False):
     """Project normalized tables from one completed, operator-selected database."""
     import hashlib
     stamp, _ = read_summary(path)
     rows, subscriptions, missing = [], {}, []
+    networks, links, review = {}, [], []
+    def digest(table, key):
+        return table+"-"+hashlib.sha256(key.lower().encode()).hexdigest()[:32]
+
+    def clean(value):
+        return " ".join(str(value or "").split())[:256]
+
     with closing(sqlite3.connect(path.resolve(strict=True).as_uri()+"?mode=ro", uri=True)) as conn:
         conn.execute("PRAGMA trusted_schema=OFF")
         conn.row_factory = sqlite3.Row
@@ -93,11 +134,12 @@ def read_inventory(path):
             if "name" not in columns:
                 raise ValueError(f"Unsupported {table} schema.")
             allowed = ("name","sub","sub_name","mg_path","env","location","region","role",
-                       "type_label","rg",identity,status)
+                       "type_label","rg",identity,status,"max_sev","hub_family","egress",
+                       "n_settings","n_pe","n_vnets","n_subnets","sku","tier","public_access")
             fields = ", ".join(f'"{k}"' for k in dict.fromkeys(allowed) if k in columns)
-            for raw in conn.execute(f'SELECT {fields} FROM "{table}" LIMIT 5001'):
-                if len(rows) >= 5000:
-                    raise ValueError("More than 5000 inventory rows. No partial snapshot was saved.")
+            for raw in conn.execute(f'SELECT {fields} FROM "{table}" LIMIT 100001'):
+                if len(rows) >= 100000:
+                    raise ValueError("More than 100000 inventory rows. No partial snapshot was saved.")
                 r = {k:str(v).strip() for k,v in dict(raw).items() if v is not None and str(v).strip()}
                 if any(len(v)>256 or any(ord(c)<32 or ord(c)==127 for c in v)
                        for k,v in r.items() if k!="id"):
@@ -109,7 +151,7 @@ def read_inventory(path):
                     subscriptions[sub] = r
                 parent = subscriptions.get(sub,{})
                 key = r.get(identity) or json.dumps([sub,r.get("sub_name"),r.get("rg"),r["name"]])
-                rid = table+"-"+hashlib.sha256(key.lower().encode()).hexdigest()[:32]
+                rid = digest(table, key)
                 row = dict(id=rid, name=r["name"], type=r.get("type_label",kind),
                            region=r.get("location") or r.get("region") or parent.get("region","Unreported"),
                            state=r.get(status,"Unreported"), category=kind)
@@ -120,7 +162,175 @@ def read_inventory(path):
                             "group":r.get("rg")}.items():
                     if v:
                         row[k] = v
+                for field, value in {
+                    "severity":parent.get("max_sev"), "family":parent.get("hub_family"),
+                    "egress":r.get("egress"), "sku":r.get("sku") or r.get("tier"),
+                    "access":r.get("public_access"), "settings":r.get("n_settings"),
+                    "privateEndpoints":r.get("n_pe"), "subnets":r.get("n_subnets"),
+                    "networks":r.get("n_vnets")
+                }.items():
+                    if value:
+                        row[field] = value
+                if parent and table != "subs":
+                    row["owner"] = digest("subs",sub)
+                if table == "vnets" and r.get("id"):
+                    networks[r["id"].lower()] = row
                 rows.append(row)
+        if with_review:
+            def fields_for(table):
+                return {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')} if table in tables else set()
+
+            # Use only recorded peerings. Do not infer remote inventory from names or IP ranges.
+            if {"id","name","family"} <= fields_for("hubs"):
+                for nid, name, family in conn.execute("SELECT id,name,family FROM hubs"):
+                    row = networks.get(str(nid).lower())
+                    if not row and nid and name:
+                        # A referenced hub is an explicit record in the input, not a readable VNet.
+                        row = dict(id=digest("vnets",str(nid)), name=clean(name),type="Hub",
+                                   state="Referenced only", region="Unreported", category="Hub")
+                        rows.append(row)
+                        networks[str(nid).lower()] = row
+                    if row:
+                        row["role"] = "hub"
+                        if family:
+                            row["family"] = clean(family)
+            unseen = 0
+            if {"vnet","remote_id"} <= fields_for("peerings"):
+                seen = set()
+                for local, remote in conn.execute("SELECT vnet,remote_id FROM peerings"):
+                    left, right = networks.get(str(local).lower()), networks.get(str(remote).lower())
+                    if not left or not right:
+                        unseen += 1
+                        continue
+                    if left is right:
+                        continue
+                    a,b = sorted((left,right), key=lambda r: (r.get("role","").lower()!="hub", r["id"]))
+                    pair = (a["id"],b["id"])
+                    if pair not in seen:
+                        links.append(dict(source=pair[0],target=pair[1],kind="peering"))
+                        seen.add(pair)
+            elif "_empty" not in fields_for("peerings"):
+                missing.append("Peering")
+            if unseen:
+                review.append(dict(table="Coverage",name="Peerings with unavailable endpoints",count=unseen))
+            # Keep audit totals without transferring rule contents, hostnames, addresses or evidence.
+            for table, title, dims in [
+                ("findings","Findings",("sub","severity","code")),
+                ("exposure","Public exposure",("sub","type","rating")),
+                ("nsg_rules","NSG rules",("sub","direction","access")),
+                ("nvas","NVA next hops",("family","region")),
+                ("coverage","Coverage",("area",)),
+            ]:
+                cols = fields_for(table)
+                if not cols:
+                    missing.append(title)
+                    continue
+                if "_empty" in cols:
+                    continue
+                groups = [k for k in dims if k in cols]
+                clause = ", ".join('"'+k+'"' for k in groups)
+                count = 'SUM("count")' if table=="coverage" and "count" in cols else 'COUNT(*)'
+                sql = f'SELECT {count} AS total' + (', '+clause if clause else '') + f' FROM "{table}"'
+                if clause:
+                    sql += ' GROUP BY '+clause
+                for raw in conn.execute(sql):
+                    record = dict(raw)
+                    n = int(record.pop("total") or 0)
+                    if n<=0:
+                        continue
+                    sub = str(record.pop("sub","")).lower()
+                    title_text = " · ".join(clean(v) for v in record.values() if v)
+                    item = dict(table=title, name=clean(title_text) or title, count=n)
+                    if sub:
+                        item["owner"] = digest("subs", sub)
+                    review.append(item)
+                    if len(review)>100000:
+                        raise ValueError("Too many audit groups. No partial snapshot was saved.")
+    if len(rows) > 100000:
+        raise ValueError("Too many inventory records.")
     if not rows or len({r["id"] for r in rows}) != len(rows):
         raise ValueError("Empty or ambiguous inventory. No snapshot was saved.")
+    if with_review:
+        return stamp, rows, missing, (None if "Peering" in missing else links), review
     return stamp, rows, missing
+
+
+def compare_rows(old, new):
+    """Compare only the same inventory series. Absence is not proof of deletion."""
+    if any(old[k] != new[k] for k in ("account", "provider", "scope")):
+        raise ValueError("Select two snapshots from the same source.")
+    a, b = old.get("collection",{}), new.get("collection",{})
+    def differs(key):
+        return key in a and key in b and a[key] != b[key]
+    def services(snapshot):
+        return {r["type"] for r in snapshot["resources"] if r.get("category") == "Managed service"}
+    excluded = services(old) ^ services(new) if differs("version") else set()
+    def comparable(snapshot):
+        for r in snapshot["resources"]:
+            if r.get("category") == "Diagnostics" and differs("detailed"):
+                continue
+            if r.get("category") == "Managed service" and r["type"] in excluded:
+                continue
+            yield r
+    prior = {r["id"]: r for r in comparable(old)}
+    def parents(snapshot):
+        return {r["id"]: r for r in snapshot["resources"] if r.get("category")=="Subscription"}
+    earlier, later = parents(old), parents(new)
+    inherited = {"subscription","management","environment","severity","family","role"}
+    for row in comparable(new):
+        previous = prior.pop(row["id"], None)
+        if previous is None:
+            if row.get("category",row["type"]) not in old.get("missing", []):
+                yield row["name"], "Newly visible", "", row["type"], row["id"]
+        else:
+            for k in sorted(set(row) | set(previous)):
+                # An inherited field change belongs on the subscription once.
+                owner = row.get("owner")
+                if k == "owner" or (k in inherited and owner and owner == previous.get("owner")
+                        and owner in earlier and owner in later
+                        and earlier[owner].get(k) == previous.get(k)
+                        and later[owner].get(k) == row.get(k)):
+                    continue
+                if row.get(k) != previous.get(k):
+                    yield row["name"], k, previous.get(k,""), row.get(k,""), row["id"]
+    for row in prior.values():
+        if row.get("category",row["type"]) not in new.get("missing", []):
+            yield row["name"], "No longer visible", row["type"], "", row["id"]
+    if "connections" in old and "connections" in new:
+        def edges(snapshot):
+            return {(c["source"],c["target"],c["kind"]) for c in snapshot["connections"]}
+        before, after = edges(old), edges(new)
+        names = {r["id"]:r["name"] for snap in (old,new) for r in snap["resources"]}
+        for a,b,kind in sorted(before ^ after):
+            added = (a,b,kind) in after
+            yield names[a], "Declared "+kind, "" if added else names[b], names[b] if added else "", a
+
+
+def write_diff(old, new):
+    import csv
+    def safe(value):
+        return "'"+value if value.lstrip().startswith(("=", "+", "-", "@")) else value
+    output = Path("exports")
+    output.mkdir(exist_ok=True,mode=0o700)
+    path = output / ("CloudTwin_"+old["id"]+"_"+new["id"]+".csv")
+    changes = list(compare_rows(old,new))
+    with path.open("x",encoding="utf-8",newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Resource","Field","Before","After","ID"])
+        writer.writerows([safe(value) for value in row] for row in changes)
+    return len(changes),path
+
+
+def kpi(snapshot, baseline=None):
+    def counts(s):
+        rows=s["resources"]
+        return (len(rows),len({r["type"] for r in rows}),
+                len({r["region"] for r in rows if r["region"]!="Unreported"}),
+                sum(r["state"]=="Unreported" for r in rows))
+    if baseline and any(baseline[k]!=snapshot[k] for k in ("account","provider","scope")):
+        raise ValueError("Choose a baseline from the same source.")
+    values = counts(snapshot)
+    previous = counts(baseline) if baseline else ["—"]*4
+    print("| Metric | Current | Baseline | Change |\n| --- | ---: | ---: | ---: |")
+    for title,now,then in zip(("Records","Resource types","Reported regions","Unreported state"),values,previous):
+        print("|",title,"|",now,"|",then,"|",now-then if baseline else "—","|")

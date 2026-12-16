@@ -24,7 +24,7 @@ From the same `orbiq-cloudtwin` directory, sign in to **one** provider with its 
 
 | Provider | Sign in | Choose in CloudTwin |
 | --- | --- | --- |
-| Azure | `az login --use-device-code` | Subscription and resource group |
+| Azure | `az login --use-device-code` | One resource group or the whole subscription via Resource Graph |
 | AWS | `aws sso login --profile my-profile` | Configured profile, region and CloudFormation stack |
 | Google Cloud | `gcloud auth login` | Project and supported services or VM zone |
 
@@ -38,8 +38,8 @@ Select the cloud, check the scope and choose **Allow read-only access**. Check *
 
 ## Navigate the console
 
-- **Scope** switches cloud sources, filters records and saves views.
-- **Diagram** expands groups. Click a box or line to see its records below. Drag the divider to resize the table.
+- **Scope** switches cloud sources, filters records and saves views. Try `/prod|test/` to match names.
+- **Diagram** expands groups. Click a box or line to see its records below. Right-click a group to explore recorded neighbours. Drag the divider to resize the table.
 - **Compare with** selects an earlier snapshot. **Drift** lists changes. **Open changes** focuses the diagram.
 - **Connections** lists declared links. Gray lines show group membership. Violet lines summarize supplied links to each group. Inventory alone does not establish connectivity.
 
@@ -65,6 +65,6 @@ Select the cloud, check the scope and choose **Allow read-only access**. Check *
 2. Follow the sign-in link to **Infrastructure → CloudTwin**. Choose **Connect CLI → Generate upload code**.
 3. Paste the single-use code locally and confirm within five minutes. Refresh the hosted console to see your snapshot.
 
-Publishing is optional. The upload limit is 2 MB. Cloud credentials stay local.
+Publishing is optional. The updated connector compresses snapshots over 2 MB. Both ends must support the new limits of 48 MB of JSON and 3.9 MB compressed. Cloud credentials stay local.
 
 See [snapshot imports, connections and exports](methodology/README.md). Developed by **ORBIQ Lab**.

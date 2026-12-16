@@ -57,17 +57,23 @@ const coverage = {
 function Start({
   data,
   open,
+  prior,
   update,
 }: {
   data: Data;
-  open: (id: string) => void;
+  open: (id: string, fresh?: boolean) => void;
+  prior?: Snapshot;
   update: (providers: Providers) => void;
 }) {
   const [selected, select] = useState<Provider>(
     () =>
+      prior?.provider ??
       providers.find((k) => data.providers[k].state === "active") ??
       providers.find((k) => data.providers[k].state !== "missing") ??
       "azure",
+  );
+  const [wide, setWide] = useState(
+    prior?.provider === "azure" && prior.scope === "azure-subscription",
   );
   const [vmOnly, limitVM] = useState(false);
   const [working, setWorking] = useState(""),
@@ -87,7 +93,7 @@ function Start({
     try {
       if (kind === "read") {
         const result = await request<{ id: string }>("/read", params);
-        open(result.id);
+        open(result.id, true);
       } else update(await request<Providers>("/" + kind, params));
     } catch (problem) {
       setError(
@@ -214,7 +220,30 @@ function Start({
                           </select>
                         </label>
                       )}
-                      {selected === "gcp" && !vmOnly ? (
+                      {selected === "azure" && (
+                        <label>
+                          Inventory
+                          <select
+                            name="inventory"
+                            value={wide ? "subscription" : "group"}
+                            onChange={(e) =>
+                              setWide(e.target.value === "subscription")
+                            }
+                          >
+                            <option value="group">One resource group</option>
+                            <option value="subscription">
+                              Subscription · Resource Graph
+                            </option>
+                          </select>
+                        </label>
+                      )}
+                      {selected === "azure" && wide ? (
+                        <input
+                          type="hidden"
+                          name="scope"
+                          value="azure-subscription"
+                        />
+                      ) : selected === "gcp" && !vmOnly ? (
                         <input
                           type="hidden"
                           name="scope"
@@ -236,11 +265,21 @@ function Start({
                         </label>
                       )}
                     </div>
+                    <label>
+                      Snapshot label
+                      <input
+                        name="label"
+                        maxLength={60}
+                        placeholder="Optional label"
+                      />
+                    </label>
                     <p className="ct-permission">
                       <ShieldCheck />{" "}
-                      {selected === "gcp" && vmOnly
-                        ? "Compute Engine VMs only"
-                        : coverage[selected]}{" "}
+                      {selected === "azure" && wide
+                        ? "Subscription inventory and recorded in-scope VNet peerings via Resource Graph"
+                        : selected === "gcp" && vmOnly
+                          ? "Compute Engine VMs only"
+                          : coverage[selected]}{" "}
                       · names, IDs, locations, resource types and status.
                     </p>
                     <button className="ct-primary" disabled={!!working}>
@@ -309,6 +348,8 @@ function Start({
 function Local() {
   const [data, setData] = useState<Data>(),
     [id, setId] = useState(""),
+    [prior, keep] = useState<Snapshot>(),
+    [compareTo, baseline] = useState<string>(),
     [offline, stop] = useState(false);
   async function refresh() {
     try {
@@ -355,7 +396,9 @@ function Local() {
       <Start
         data={data}
         update={(providers) => setData({ ...data, providers })}
-        open={async (next) => {
+        prior={prior}
+        open={async (next, fresh) => {
+          baseline(fresh ? prior?.id : undefined);
           await refresh();
           setId(next);
         }}
@@ -365,7 +408,15 @@ function Local() {
     <CloudTwin
       history={data.history}
       initialId={id}
-      connect={data.demo ? undefined : () => setId("")}
+      compareTo={compareTo}
+      connect={
+        data.demo
+          ? undefined
+          : (s) => {
+              keep(s);
+              setId("");
+            }
+      }
       demo={data.demo}
       library={data.library}
       edit={async (edit) => {
