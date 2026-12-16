@@ -124,6 +124,16 @@ print(json.dumps(data))
         );
       } else await click(page, "Open snapshot");
       const inspect = async (p) => {
+        if (provider === "Microsoft Azure") {
+          await p.locator(".nm-sub").getByText(leaf, { exact: true }).waitFor();
+          await p
+            .locator(".nm-sub")
+            .filter({ hasText: leaf })
+            .getByTitle("Show or hide resources")
+            .click();
+          await p.locator(".nm-entry").getByText(/×1/).first().waitFor();
+          await click(p, "Inventory workspace");
+        }
         await p
           .locator(".nm-cluster")
           .getByText(branch, { exact: true })

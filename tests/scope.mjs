@@ -65,7 +65,7 @@ print(len(app["payload"](snap)))
   });
   assert.equal(snap.resources.length, 1131);
   assert(raw.length < 500000);
-  const response = await fetch(url.origin + "/browse", {
+  const response = await fetch(url.origin + "/view", {
     method: "POST",
     headers,
     body: "{}",
@@ -89,7 +89,9 @@ print(len(app["payload"](snap)))
     pages = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("response", (r) => {
-    if (new URL(r.url()).pathname === "/browse") pages.push(r.json());
+    const path = new URL(r.url()).pathname;
+    if (path === "/browse" || path === "/export") errors.push("Unbounded load");
+    if (path === "/view") pages.push(r.json());
   });
   page.setDefaultTimeout(15000);
   await page.goto(url.href);
@@ -103,42 +105,51 @@ print(len(app["payload"](snap)))
     await tree.getByRole("checkbox", { name: "Shop 0", exact: true }).count(),
     0,
   );
-  assert.equal(pages.length, 0);
+  await page.locator(".nm-cluster").first().waitFor();
+  await page.getByText(/1–100 of 1,099 records/).waitFor();
+  const initial = await Promise.all(pages);
+  assert.equal(
+    initial[0].nodes.filter((n) => n.data.kind === "cluster").length,
+    29,
+  );
+  assert.equal(initial[0].tabs.Resources, 172243);
+  assert.equal(initial[0].tabs.Connections, 63651);
+  assert.equal(initial[1].rows.length, 100);
+  console.log(
+    "Visible graph + first risk page",
+    JSON.stringify(initial).length,
+    "bytes",
+  );
+  await page.locator("#tabs button").filter({ hasText: "Resources" }).click();
+  await page.getByText("1–100 of 172,243 records").waitFor();
+  await page.getByPlaceholder("Filter resources").fill("widget-171111");
+  await page.getByText("widget-171111", { exact: true }).waitFor();
+  await page.getByPlaceholder("Filter resources").fill("");
+  await page.getByText("1–100 of 172,243 records").waitFor();
   const group = tree
     .locator("summary")
     .filter({ hasText: /Region 0\s*38/ })
     .first();
   await group.click({ position: { x: 5, y: 8 } });
   await tree.getByRole("checkbox", { name: "Shop 0", exact: true }).check();
-  const click = (name) =>
-    page.getByRole("button", { name, exact: true }).first().click();
-  const opened = Date.now();
-  await click("Open selected scope");
-  await page
-    .getByText(/157 of 157 records/)
-    .first()
-    .waitFor();
+  await page.getByText("1–100 of 157 records").waitFor();
   const parts = await Promise.all(pages);
-  assert.equal(parts.length, 3);
-  assert(parts[0].rows.every((r) => (r.owner ?? r.id) === "s0"));
-  assert.equal(parts[1].rows.length, 7);
-  assert.equal(parts[2].rows.length, 58);
-  console.log(
-    "Selected scope bytes",
-    JSON.stringify(parts).length,
-    "ms",
-    Date.now() - opened,
+  assert(parts.every((p) => !p.rows || p.rows.length <= 100));
+  const scoped = parts.find((p) => p.tabs?.Resources === 157);
+  assert.equal(scoped.tabs.Findings, 7);
+  assert.equal(scoped.tabs.Connections, 58);
+  assert(
+    parts
+      .find((p) => p.total === 157)
+      .rows.every((r) => (r.owner ?? r.id) === "s0"),
   );
-  await click("Change scope");
-  await page.getByLabel("Find in hierarchy").fill("Shop 1098");
-  await tree.getByRole("checkbox", { name: "Shop 1098", exact: true }).check();
-  await click("Open selected scope");
+  await page.getByRole("button", { name: "Directory", exact: true }).click();
+  await page.getByText("1–100 of 172,243 records").waitFor();
+  await page.getByRole("button", { name: "Publish to ORBIQ" }).click();
   await page
-    .getByText(/313 of 313 records/)
-    .first()
+    .getByRole("dialog")
+    .getByText(/172,243 resources/)
     .waitFor();
-  await click("Publish to ORBIQ");
-  await page.getByText(/172,243 resources/).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "Directory counts, lazy branches, scoped data and full publish totals passed.",

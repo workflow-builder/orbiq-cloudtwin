@@ -218,9 +218,11 @@ function Inner({ opts, onReady }) {
     const height = el.clientHeight - 84;
     // Keep the whole tree in view as branches open. Virtualize very large inventories.
     const fit = Math.min(1, width / b.width, height / b.height);
-    const z = Math.max(list.length > 350 && (!explicit || list.length > 3000) ? 0.18 : 0.001, fit);
+    // Keep tall directory trees readable. Fit explicitly zooms out to the entire map.
+    const minimum = opts.networkMap && !explicit ? Math.min(0.76, width / b.width) : 0.001;
+    const z = Math.max(minimum, list.length > 350 && (!explicit || list.length > 3000) ? 0.18 : 0.001, fit);
     // In a virtualized tree, keep the branch in place when opening a card far down the page.
-    if (anchor && list.length > 350 && z > fit) {
+    if (anchor && (opts.networkMap || list.length > 350) && z > fit) {
       const node = list.find(n=>n.id===anchor.id);
       if (node) {
         const view = rf.getViewport();
@@ -233,7 +235,7 @@ function Inner({ opts, onReady }) {
       y: 58 - b.y*z,
       zoom: z
     });
-  }, [rf]);
+  }, [rf, opts.networkMap]);
   useEffect(() => {
     const observer = new ResizeObserver(() => fitSmart());
     observer.observe(canvas.current);
@@ -277,20 +279,25 @@ function Inner({ opts, onReady }) {
       },
       clear: () => { setPins([]); setSelEdge(null); markSelected(null); },
       exportImage: async (fmt) => {
+        printAll(true);
+        try {
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         const ns = rf.getNodes();
         const b = getNodesBounds(ns);
         const pad = 60;
         const w = Math.min(9000, Math.ceil(b.width + pad * 2)), h = Math.min(9000, Math.ceil(b.height + pad * 2 + 60));
-        const vp = getViewportForBounds(b, w, h, 0.05, 1.5, 0.04);
+        const vp = getViewportForBounds(b, w, h, 0.00001, 1.5, 0.04);
         const el = document.querySelector(".nm-flow .react-flow__viewport");
         const o = { skipFonts:true, backgroundColor: "#ffffff", width: w, height: h, pixelRatio: fmt === "png" ? 1.5 : 1,
           style: { width: w + "px", height: h + "px", transform: `translate(${vp.x}px, ${vp.y + 30}px) scale(${vp.zoom})` } };
         return { data: fmt === "png" ? await toPng(el, o) : await toSvg(el, o), width: w, height: h };
+        } finally { printAll(false); }
       },
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const big = nodes.length > 350;
+  const [printing, printAll] = useState(false);
+  const big = nodes.length > 350 && !printing;
   return (
     <ReactFlow
       ref={canvas} className="nm-flow"

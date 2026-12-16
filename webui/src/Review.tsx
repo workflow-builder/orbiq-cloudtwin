@@ -68,7 +68,7 @@ import {
   type Lookup,
 } from "./Analysis";
 import type { Scoring, Activity } from "./model";
-type Props = {
+export type Props = {
   browse?: Browse;
   changeScope?: React.ReactNode;
   sketch: () => void;
@@ -457,252 +457,44 @@ function History({
   );
 }
 
-async function loadRows(
-  header: Snapshot,
-  branches: string[],
-  browse: Browse,
-  signal: AbortSignal,
-  progress: (n: number) => void,
-) {
-  const { summary, ...s } = header;
-  const result: Snapshot = { ...s, resources: [] };
-  if (s.connections) result.connections = [];
-  if (s.review) result.review = [];
-  if (s.activity) result.activity = { ...s.activity, events: [] };
-  let offset: number | null = 0;
-  while (offset !== null) {
-    const page = await browse(header.id, branches, offset, signal);
-    if (signal.aborted) throw Error("Cancelled");
-    const dest: unknown[] | undefined =
-      page.kind === "events" ? result.activity?.events : result[page.kind];
-    if (!dest || (page.next !== null && page.next <= offset))
-      throw Error("Invalid snapshot page");
-    for (const r of page.rows) dest.push(r);
-    progress(result.resources.length);
-    offset = page.next;
-  }
-  if (
-    !branches.length &&
-    summary &&
-    (result.resources.length !== summary.resources ||
-      (result.connections?.length ?? 0) !== summary.connections ||
-      (result.review?.length ?? 0) !== summary.review)
-  )
-    throw Error("Incomplete snapshot");
-  if (branches.length)
-    result.checks = [
-      { kind: "Selected scope", count: result.resources.length },
-      ...(s.checks ?? []).filter((c) => "error" in c),
-    ];
-  return result;
-}
-
+import { Explorer } from "./Explorer";
 export function Review(props: Props) {
-  const { snap, series, browse, library, select } = props;
-  const [selection, setSelection] = useState<View>(emptyView);
-  const [requested, request] = useState<string[] | undefined>();
-  const [loaded, store] = useState<Snapshot>();
-  const [count, progress] = useState(0);
-  const [error, fail] = useState(false);
-  const rows = snap.resources;
-  const names = hierarchyLabels[snap.provider];
-  const overlay = React.useMemo(
-    () => ({
-      active: [],
-      data: layerData(snap.summary ? rows : [], [], snap.provider),
-    }),
-    [snap],
+  const { snap, series } = props;
+  const large = !!snap.summary;
+  const [map, setMap] = useState(
+    large ||
+      !!snap.review?.some((r) => r.table === "Subscription risk") ||
+      !!series.find((r) => r.id === props.compareTo)?.summary,
   );
-  const empty = React.useMemo(() => new Set<string>(), []);
-  const noLinks = React.useMemo(() => [], []);
-  React.useEffect(() => {
-    if (!requested || !browse || !snap.summary) return;
-    const task = new AbortController();
-    progress(0);
-    fail(false);
-    loadRows(snap, requested, browse, task.signal, progress)
-      .then((result) => {
-        if (!task.signal.aborted) store(result);
-      })
-      .catch(() => {
-        if (!task.signal.aborted) {
-          fail(true);
-          request(undefined);
-        }
-      });
-    return () => task.abort();
-  }, [requested, snap]);
-  if (!snap.summary) return <Detail {...props} />;
-  if (loaded && requested)
+  if (props.browse && (large || map))
     return (
-      <Detail
+      <Explorer
         {...props}
-        snap={loaded}
-        series={series.map((s) => (s.id === snap.id ? loaded : s))}
-        changeScope={
-          <button
-            className="chip"
-            onClick={() => {
-              store(undefined);
-              request(undefined);
+        browse={props.browse}
+        compact={!large ? () => setMap(false) : undefined}
+        historyPanel={
+          <History
+            {...props}
+            save={async (e) => {
+              try {
+                await props.edit(e);
+                return true;
+              } catch {
+                return false;
+              }
             }}
-          >
-            {requested.length ? "Change scope" : "Directory"}
-          </button>
+          />
         }
-        loadedBranches={requested}
       />
     );
-  const selected = selection.branches ?? [];
-  const ownerCount = rows.filter(isOwner).length;
-  const label = (s: Snapshot) =>
-    [library.labels[s.id], display(s)].filter(Boolean).join(" · ");
-  function choose(item?: Item) {
-    if (item)
-      setSelection({
-        ...emptyView,
-        branches: Array.from(new Set(item.members.map((r) => r.owner ?? r.id))),
-      });
-  }
   return (
-    <>
-      <div id="top">
-        {props.connector}
-        <CloudTwinBrand />
-        <label>
-          Snapshot{" "}
-          <select
-            aria-label="Snapshot"
-            value={snap.id}
-            onChange={(e) => select(e.target.value)}
-          >
-            {series.map((s) => (
-              <option key={s.id} value={s.id}>
-                {label(s)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="spacer" />
-        {props.controls}
-      </div>
-      <div className="ct-sketch ct-directory">
-        <aside id="side">
-          <section>
-            <h3>Scope</h3>
-            <select
-              aria-label="Cloud source"
-              value={source(snap)}
-              onChange={(e) =>
-                select(
-                  props.sources.find((s) => source(s) === e.target.value)!.id,
-                )
-              }
-            >
-              {props.sources.map((s) => (
-                <option key={s.id} value={source(s)}>
-                  {labels[s.provider]} · {s.account} / {s.scope}
-                </option>
-              ))}
-            </select>
-            {props.loadMore && (
-              <button onClick={props.loadMore}>Load older sources</button>
-            )}
-            <p>
-              <b>{snap.summary.resources.toLocaleString()}</b> records ·{" "}
-              {snap.summary.connections.toLocaleString()} connections
-            </p>
-            {ownerCount > 0 && (
-              <p>
-                Select {names.leaves.toLowerCase()} or a{" "}
-                {names.group.toLowerCase()} to load its resources and internal
-                connections.
-              </p>
-            )}
-            {partialReview(snap) || inventoryGaps(snap).length > 0 ? (
-              <p className="ct-warning">
-                Saved with coverage gaps. Open Coverage in the map for details.
-              </p>
-            ) : null}
-            <div className="ct-load-actions">
-              {requested ? (
-                <>
-                  <span role="status">
-                    Loading scope · {count.toLocaleString()} records
-                  </span>
-                  <button onClick={() => request(undefined)}>Cancel</button>
-                </>
-              ) : (
-                <>
-                  {ownerCount > 0 && (
-                    <button
-                      className="primary"
-                      disabled={!selected.length}
-                      onClick={() => request(selected)}
-                    >
-                      Open selected scope
-                    </button>
-                  )}
-                  <button
-                    className={ownerCount ? "" : "primary"}
-                    onClick={() => request([])}
-                  >
-                    Load entire snapshot
-                  </button>
-                </>
-              )}
-            </div>
-            {error && (
-              <p role="alert">
-                Could not load this scope. Retry or refresh history.
-              </p>
-            )}
-            {ownerCount > 0 && (
-              <ScopeTree
-                resources={rows}
-                view={selection}
-                provider={snap.provider}
-                update={(v) => {
-                  request(undefined);
-                  setSelection(v);
-                }}
-              />
-            )}
-          </section>
-        </aside>
-        <div id="graphPane">
-          {rows.length > 0 ? (
-            <Hierarchy
-              provider={snap.provider}
-              rows={rows}
-              connections={noLinks}
-              resourcesMenu={null}
-              group="management"
-              overlay={overlay}
-              changed={empty}
-              compare={false}
-              levels
-              select={choose}
-              investigate={choose}
-              focus={undefined}
-              file="cloudtwin-directory"
-              changesOnly={false}
-              setChanges={() => {}}
-              reset={() => setSelection(emptyView)}
-            />
-          ) : (
-            <div className="ct-sketch-empty">
-              <CloudTwinBrand />
-              <h2>{snap.summary.resources.toLocaleString()} saved records</h2>
-              <p>
-                Open this snapshot to load its resources, connections and
-                review.
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-    </>
+    <Detail
+      {...props}
+      changeScope={
+        props.browse &&
+        !props.demo && <button onClick={() => setMap(true)}>Network map</button>
+      }
+    />
   );
 }
 
@@ -742,8 +534,6 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
           : "Resources",
     ),
     [baseline, compare] = useState(props.compareTo ?? ""),
-    [loadedBaseline, setBaseline] = useState<Snapshot>(),
-    [baselineError, setBaselineError] = useState(false),
     [view, setView] = useState<View>(initial),
     [choice, choose] = useState<Item>(),
     [focus, pick] = useState<Resource>(),
@@ -774,53 +564,15 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
     [types, filterTypes] = useState<string[]>([]),
     [drawer, details] = useState<Resource>(),
     [side, sidebar] = useState(false);
-  const older = series.slice(series.indexOf(snap) + 1);
+  const older = series
+    .slice(series.indexOf(snap) + 1)
+    .filter((s) => !s.summary);
   const desired =
     baseline === "none"
       ? undefined
       : (older.find((s) => s.id === baseline) ??
         (older[0]?.summary ? undefined : older[0]));
-  const previous = React.useMemo(() => {
-    if (desired?.summary)
-      return loadedBaseline?.id === desired.id
-        ? profile
-          ? rescore(loadedBaseline, profile)
-          : loadedBaseline
-        : undefined;
-    if (!desired || !props.loadedBranches?.length) return desired;
-    const included = new Set(props.loadedBranches);
-    const resources = desired.resources.filter((r) =>
-      included.has(branchId(r)),
-    );
-    const ids = new Set(resources.map((r) => r.id));
-    return {
-      ...desired,
-      resources,
-      review: scopedReview(desired, resources),
-      connections: desired.connections?.filter(
-        (c) => ids.has(c.source) && ids.has(c.target),
-      ),
-    };
-  }, [desired, loadedBaseline, profile, props.loadedBranches]);
-  React.useEffect(() => {
-    setBaselineError(false);
-    if (!desired?.summary || !props.browse) return;
-    const task = new AbortController();
-    loadRows(
-      desired,
-      props.loadedBranches ?? [],
-      props.browse,
-      task.signal,
-      () => {},
-    )
-      .then((s) => {
-        if (!task.signal.aborted) setBaseline(s);
-      })
-      .catch(() => {
-        if (!task.signal.aborted) setBaselineError(true);
-      });
-    return () => task.abort();
-  }, [desired?.id]);
+  const previous = desired;
   const attached =
     props.attachment?.id === snap.id ? props.attachment.report : snap.activity;
   const activity =
@@ -1353,11 +1105,6 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
             ))}
           </select>
         </label>
-        {desired?.summary && !previous && (
-          <span role="status">
-            {baselineError ? "Baseline unavailable" : "Loading baseline…"}
-          </span>
-        )}
         {props.changeScope}
         <button className="chip warn" onClick={() => show("Coverage")}>
           Coverage

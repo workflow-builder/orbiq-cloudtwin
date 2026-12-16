@@ -24,7 +24,13 @@ def edit(conn, req):
                 raise ValueError("Snapshot missing or labelled")
         return
     sid = req["id"]
-    snapshot = json.loads(conn.execute("SELECT payload FROM snapshots WHERE id=?", (sid,)).fetchone()[0])
+    # Editing a label or a saved scope needs only the immutable header.
+    indexed = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='view_meta'").fetchone()
+    row = indexed and conn.execute("SELECT account,provider,scope FROM view_meta WHERE sid=?", (sid,)).fetchone()
+    if row:
+        snapshot = dict(zip(("account","provider","scope"), row))
+    else:
+        snapshot = json.loads(conn.execute("SELECT payload FROM snapshots WHERE id=?", (sid,)).fetchone()[0])
     if req["action"] == "label":
         label = req["label"]
         if not isinstance(label,str) or len(label)>60:

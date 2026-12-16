@@ -1,0 +1,91 @@
+"""Exercise network projection, lazy upgrades, comparison and cleanup offline."""
+import json
+import sqlite3
+import unittest
+import uuid
+try:
+    from nm import views
+except ModuleNotFoundError:
+    from packages.cloudtwin.cli import views
+
+
+def fixture():
+    def resource(key, owner=None, kind="Subscription", **attrs):
+        return dict(id=key, name=key, type=kind, category=kind, region="west", state="Enabled",
+                    **({"owner": owner} if owner else {}), **attrs)
+    rows = [resource("retail", management="Root / Retail"), resource("platform", management="Root / Platform"),
+            resource("hub", "platform", "VNet", role="hub", hubId="hub"),
+            resource("v1", "retail", "VNet", role="spoke", hubId="hub"),
+            resource("v2", "platform", "VNet"), resource("gateway", "platform", "Microsoft.Network/applicationGateways"),
+            resource("shop", "retail", "Microsoft.Web/sites")]
+    review = [dict(table="Public exposure", name="Storage", owner="retail", mechanism="PaaS public-all",
+                   count=1, resourceId="shop", rating="Critical") for _ in range(2)]
+    review.extend([dict(table="Hubs", count=1, name="hub", hubId="hub", state="Readable", spokes="1", gateway="Gateway"),
+                   dict(table="Subscription risk", name="retail", count=1, owner="retail", score="91", severity="High"),
+                   dict(table="Peerings", name="v1", count=1, owner="retail", resourceId="v1", remoteId="v2",
+                        category="spoke-spoke", targetOwner="platform", state="Disconnected", flags="cross-tenant"),
+                   dict(table="Egress", name="spoke-nva", count=3, entry="192.0.2.1", owner="retail")])
+    return dict(id=str(uuid.uuid4()), provider="azure", account="demo", scope="tenant", resources=rows, review=review,
+                connections=[dict(kind="peering", source="v1", target="v2"),
+                             dict(kind="attachment", source="gateway", target="shop")])
+
+
+class ServerViews(unittest.TestCase):
+    def setUp(self):
+        self.conn = sqlite3.connect(":memory:")
+        self.addCleanup(self.conn.close)
+        self.conn.execute("CREATE TABLE snapshots(id TEXT PRIMARY KEY, payload TEXT)")
+        views.schema(self.conn)
+        self.snap, self.viewer = fixture(), views.Views()
+        self.insert(self.snap)
+
+    def insert(self, snap):
+        with self.conn:
+            self.conn.execute("INSERT INTO snapshots VALUES(?,?)", (snap["id"], json.dumps(snap)))
+
+    def query(self, op="graph", **kwargs):
+        return self.viewer.query(self.conn, dict(op=op, id=self.snap["id"], **kwargs))
+
+    def test_visible_projection(self):
+        layers = ["public", "egress", "pe", "onprem"]
+        result = self.query(layers=layers, all=False)
+        self.assertEqual({n["data"]["kind"] for n in result["nodes"]}, {"hub","cluster","internet","onprem","nva"})
+        self.assertEqual(result["types"], {"Storage": 2})
+        self.assertTrue(any("xt" in e["classes"] and "bad" in e["classes"] for e in result["edges"]))
+        self.assertEqual({e["data"]["kind"] for e in result["edges"]}, {"peering","bypass","public","egress","onprem"})
+        opened = self.query(layers=layers, open=["retail"])
+        self.assertEqual([n["data"]["label"] for n in opened["nodes"] if n["data"]["kind"]=="entry"], ["Storage ×2"])
+        self.assertFalse(any(n["data"]["kind"]=="entry" for n in self.query(layers=layers,open=["retail"],hide=["Storage"])["nodes"]))
+        self.assertEqual(self.query(focus="sub:retail")["stats"]["subs_in_scope"], 2)
+        self.assertEqual(self.query("table",table="Risk")["rows"][0]["sub"], "retail")
+        self.assertEqual(self.query("blast",resource="retail")["rows"][-1]["via"], "peering")
+        self.assertEqual(self.query("chain",resource="shop")["rows"][-1]["name"], "gateway")
+
+    def test_index_once_scope_diff_and_delete(self):
+        before = fixture()
+        before["resources"][-1]["state"]="Paused"
+        self.insert(before)
+        self.assertEqual(self.query(base=before["id"])["tabs"]["Drift"], 1)
+        def deny_blob(action, name, column, *_):
+            if action==sqlite3.SQLITE_READ and name=="snapshots" and column=="payload":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        self.conn.set_authorizer(deny_blob)
+        rows=self.query("table",table="Drift",base=before["id"],branches=["retail"])["rows"]
+        self.assertEqual((rows[0]["change"],rows[0]["fields"]),("Changed","state"))
+        self.assertEqual(self.query("table",table="Resources",branches=["retail"])["total"],3)
+        self.assertEqual(self.query("table",table="Connections",branches=["retail"])["total"],0)
+        self.assertEqual(self.query(branches=["retail"])["tabs"]["Resources"],3)
+        self.conn.set_authorizer(None)
+        with self.conn:
+            self.conn.execute("DELETE FROM snapshots WHERE id=?", (self.snap["id"],))
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM view_rows WHERE sid=?", (self.snap["id"],)).fetchone()[0],0)
+        with self.assertRaises(KeyError):
+            self.query()
+
+    def test_compare_requires_same_source(self):
+        other = fixture()
+        other["account"]="unrelated"
+        self.insert(other)
+        with self.assertRaises(ValueError):
+            self.query(base=other["id"])

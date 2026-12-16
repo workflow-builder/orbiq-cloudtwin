@@ -12,6 +12,7 @@ import http.client
 import importlib.resources
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import sqlite3
@@ -26,12 +27,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
 if __package__:
-    from . import organization, assessment, providers, activity, scoring, policies, networks
+    from . import organization, assessment, providers, activity, scoring, policies, networks, views
     from .library import library, edit
     from .providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from .reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
 else:
-    import organization, assessment, providers, activity, scoring, policies, networks
+    import organization, assessment, providers, activity, scoring, policies, networks, views
     from library import library, edit
     from providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
@@ -52,6 +53,7 @@ def db():
                     BEGIN DELETE FROM catalog WHERE id = OLD.id; END""")
     conn.execute("CREATE TABLE IF NOT EXISTS labels (id TEXT PRIMARY KEY, label TEXT)")
     conn.execute("CREATE TABLE IF NOT EXISTS saved_views (source TEXT PRIMARY KEY, views TEXT)")
+    views.schema(conn)
     return conn
 
 
@@ -92,8 +94,9 @@ def save(provider, account, scope, rows, captured=None, missing=None, checks=Non
     with closing(db()) as conn, conn:
         raw = payload(snap)
         conn.execute("INSERT INTO snapshots VALUES(?,?,?)", (snap["id"], snap["capturedAt"], raw.decode()))
-        if len(raw) > SUMMARY_BYTES:
+        if needs_index(snap, len(raw)):
             cache_summary(conn, snap)
+            views.index(conn, snap)
         if label.strip():
             conn.execute("INSERT INTO labels VALUES(?,?)", (snap["id"], label.strip()))
     return snap
@@ -111,8 +114,12 @@ def stored(conn, sid):
     return json.loads(row[0])
 
 
-SUMMARY_BYTES = 4_000_000
+SUMMARY_BYTES = 1_000_000
 DIRECTORY = {"Management group", "Folder", "Organizational unit", "Subscription", "Account", "Project"}
+
+
+def needs_index(snap, size):
+    return size > SUMMARY_BYTES or any(len(snap.get(k, [])) >= 1000 for k in ("resources","review","connections"))
 
 
 def cache_summary(conn, snap):
@@ -137,60 +144,13 @@ def history_doc(conn, sid):
         return cached[0]
     row = conn.execute("SELECT CAST(payload AS blob) FROM snapshots WHERE id=?", (sid,)).fetchone()
     if row:
-        return row[0] if len(row[0]) <= SUMMARY_BYTES else cache_summary(conn, json.loads(row[0]))
+        if len(row[0]) < 40_000:
+            return row[0]
+        snap = json.loads(row[0])
+        return cache_summary(conn, snap) if needs_index(snap,len(row[0])) else row[0]
 
 
-class BrowserIndex:
-    """One immutable snapshot in the terminal. Pages never accumulate across scopes."""
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.sid = self.key = None
-
-    def page(self, conn, request):
-        sid = str(uuid.UUID(request["id"]))
-        branches, offset = request["branches"], request["offset"]
-        if (not isinstance(branches, list) or len(branches)>250000 or
-                not all(isinstance(s,str) and 0 < len(s) <= 4096 for s in branches)
-                or type(offset) is not int or offset < 0):
-            raise ValueError("Invalid scope")
-        with self.lock:
-            if not conn.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone():
-                raise KeyError(sid)
-            if sid != self.sid:
-                self.sid = self.key = None
-                self.rows = self.scope = None
-                snap = stored(conn, sid)
-                self.rows = [snap["resources"], snap.get("review", []), snap.get("connections", []),
-                             snap.get("activity", {}).get("events", [])]
-                self.owners = {r["id"]:r.get("owner",r["id"]) for r in self.rows[0]}
-                self.sid = sid
-            key = frozenset(branches)
-            if self.key != key:
-                self.scope = self.rows
-                if key:
-                    owner = self.owners.get
-                    self.scope = [
-                        [r for r in self.rows[0] if owner(r["id"]) in key],
-                        [r for r in self.rows[1] if r.get("table")=="Coverage" or
-                         (owner(r.get("resourceId")) or r.get("owner")) in key],
-                        [r for r in self.rows[2] if owner(r["source"]) in key and owner(r["target"]) in key],
-                        [r for r in self.rows[3] if owner(r["resourceId"]) in key],
-                    ]
-                self.key = key
-            pos = offset
-            for kind, rows in zip(("resources","review","connections","events"), self.scope):
-                if pos >= len(rows):
-                    pos -= len(rows)
-                    continue
-                page = rows[pos:pos+2500]
-                while len(page)>1 and len(payload(page))>2_900_000:
-                    page = page[:len(page)//2]
-                end = offset + len(page)
-                return dict(kind=kind, rows=page, next=end if end < sum(map(len,self.scope)) else None)
-            return dict(kind="resources", rows=[], next=None)
-
-
-def history_page(conn, offset, selected, budget=16_000_000):
+def history_page(conn, offset, selected, budget=2_000_000):
     entries = conn.execute("""SELECT id FROM snapshots
                               ORDER BY captured DESC,rowid DESC LIMIT 51 OFFSET ?""", (offset,)).fetchall()
     ids, docs, used = [], [], 0
@@ -223,7 +183,7 @@ def read_organization(provider,account,profile="default",aggregator="",label="",
     else:
         raise ReadError("Unsupported organization provider.")
     if provider=="azure":
-        result["collection"]=dict(version="2026-12-15.2",detailed=bool(deep))
+        result["collection"]=dict(version="2026-12-16.1",detailed=bool(deep))
     progress("Saving the organization snapshot to SQLite")
     return save(provider,label=label,**result)
 
@@ -239,7 +199,7 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
     if provider == "azure" and subscription_wide:
         sid, rows, links, review = azure_inventory(account,deep,progress,preview,network)
         return save("azure", sid, "azure-subscription-network" if network else "azure-subscription", rows, label=label, connections=links, review=review,
-                    checks=[dict(kind="Subscription resources", count=len(rows))],collection=dict(version="2026-12-15.2",detailed=bool(deep)))
+                    checks=[dict(kind="Subscription resources", count=len(rows))],collection=dict(version="2026-12-16.1",detailed=bool(deep)))
     if provider == "gcp" and scope == "project-wide":
         rows, checks, links = project_inventory(account,with_links=True,progress=progress)
         missing = [item["kind"] for item in checks if "error" in item]
@@ -256,7 +216,7 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
         with providers.azure_session(account, progress) as client:
             assessment.collect(providers,client,{account:account},rows,review,False,progress,deep,{},links,group=scope)
         return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label,
-                    connections=links,review=review,collection=dict(version="2026-12-15.2",detailed=bool(deep)))
+                    connections=links,review=review,collection=dict(version="2026-12-16.1",detailed=bool(deep)))
     review = policies.review(rows) if provider=="gcp" else policies.stack(providers,account,scope,profile,rows) if deep else None
     return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label, review=review)
 
@@ -454,7 +414,7 @@ def saved_status(snap):
 
 def console(port=0, browser=True, demo=False):
     operation = threading.Lock()
-    browse = BrowserIndex()
+    viewer = views.Views()
     pending = {}
     # A read belongs to the terminal, not the browser connection that started it.
     state_lock = threading.Lock()
@@ -497,6 +457,8 @@ def console(port=0, browser=True, demo=False):
             inventory = req.get("inventory")
             label = req.get("label", "")
             deep = req.get("deep") == "on"
+            if deep and provider == "azure" and req.get("deepFilter", "").strip():
+                deep = re.escape(req["deepFilter"].strip()[:128])
             network = provider == "azure" and req.get("coverage") == "network"
             print("Reading approved metadata via", TOOLS[provider], flush=True)
             if inventory == "regional" and provider == "aws":
@@ -613,11 +575,11 @@ def console(port=0, browser=True, demo=False):
             return self.send_error(403)
 
         def do_POST(self):
-            if self.path not in ("/publish","/edit","/activity","/session","/signin","/read","/browse","/export","/preview") or not self.authorized() or self.headers.get("Origin") != origin:
+            if self.path not in ("/publish","/edit","/activity","/session","/signin","/read","/view","/export","/preview") or not self.authorized() or self.headers.get("Origin") != origin:
                 return self.send_error(403)
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= (2_000_000 if self.path == "/browse" else 65536):
+                if not 0 < size <= (2_000_000 if self.path == "/view" else 65536):
                     return self.send_error(400)
                 req = json.loads(self.rfile.read(size))
                 if self.path == "/preview":
@@ -639,7 +601,7 @@ def console(port=0, browser=True, demo=False):
                         if r.get("category") not in DIRECTORY:
                             seen += 1
                     return self.send(payload(dict(rows=matches if changed else None,count=count,limited=seen>1000)))
-                if self.path in ("/browse","/export"):
+                if self.path in ("/view","/export"):
                     try:
                         with closing(db()) as conn:
                             if self.path == "/export":
@@ -650,7 +612,7 @@ def console(port=0, browser=True, demo=False):
                                         return self.send_error(400)
                                     snap["activity"] = report
                                 return self.send(payload(snap))
-                            return self.send(payload(browse.page(conn, req)))
+                            return self.send(payload(viewer.query(conn, req)))
                     except (ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
                         return self.send(b'{"error":"Scope unavailable. Refresh snapshot history."}',status=400)
                 if self.path in ("/activity","/session","/signin","/read"):
@@ -835,7 +797,7 @@ def main():
             print("Checking local CLI settings…", flush=True)
             sessions()
         else:
-            print("ORBIQ CloudTwin 0.12.5 · Local console", flush=True)
+            print("ORBIQ CloudTwin 0.13.0 · Local console", flush=True)
             console(args.port, not args.no_browser)
         return
     if args.cmd == "prune":

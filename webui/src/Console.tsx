@@ -314,9 +314,9 @@ export function CloudTwin({
                   <p>
                     The entire saved snapshot, including all branches, goes to
                     the account that created the code. Review names, resource
-                    IDs, relationships, configuration findings and ratings
-                    before publishing. Local history and CLI credentials stay on
-                    this device.
+                    IDs, network addresses, listeners, workspace names, target
+                    tenant IDs, finding evidence and ratings before publishing.
+                    Local history and CLI credentials stay on this device.
                   </p>
                   <a href={lab} rel="noreferrer" target="_blank">
                     Sign in at {new URL(lab!).host} and select Connect CLI ↗

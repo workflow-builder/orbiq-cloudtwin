@@ -8,11 +8,13 @@ import { Hierarchy } from "./Hierarchy";
 import { layerData, type Item } from "./topology";
 import { type Resource, labels, type Snapshot, type Library } from "./model";
 const resumeKey = "cloudtwin-local-snapshot";
-const opening = !!location.hash;
+const opening = /^#[a-zA-Z0-9_-]{43}$/.test(location.hash);
 if (opening) sessionStorage.removeItem(resumeKey);
-const token = location.hash.slice(1) || sessionStorage.getItem("ct") || "";
+const token = opening
+  ? location.hash.slice(1)
+  : sessionStorage.getItem("ct") || "";
 sessionStorage.setItem("ct", token);
-history.replaceState(null, "", "/");
+if (opening) history.replaceState(null, "", "/");
 const root = createRoot(document.getElementById("root")!);
 async function request<T>(
   path: string,
@@ -597,6 +599,20 @@ function Start({
                         </small>
                       </label>
                     )}
+                    {selected === "azure" && (org || mode !== "basic") && (
+                      <label>
+                        Additional settings filter
+                        <input
+                          name="deepFilter"
+                          placeholder="Subscription or group name"
+                          maxLength={128}
+                        />
+                        <small>
+                          Matches part of a subscription or management group
+                          name. Inventory stays complete.
+                        </small>
+                      </label>
+                    )}
                     {selected === "gcp" && org && (
                       <label className="ct-deep">
                         <input type="checkbox" name="deep" /> Include VPC
@@ -1076,9 +1092,7 @@ function Local() {
           readState={job?.state}
           readProvider={job?.provider}
           history={data.history}
-          browse={(id, branches, offset, signal) =>
-            request("/browse", { id, branches, offset }, signal)
-          }
+          browse={(body, signal) => request("/view", body, signal)}
           exportSnapshot={async (id, ticket) => {
             const response = await fetch("/export", {
               method: "POST",
@@ -1193,7 +1207,9 @@ function Local() {
                 select("");
               }}
               view={(next) => {
-                baseline(sessionStorage.getItem(resumeKey) ?? undefined);
+                baseline(
+                  prior?.id ?? sessionStorage.getItem(resumeKey) ?? undefined,
+                );
                 select(next);
                 dismiss(job);
               }}

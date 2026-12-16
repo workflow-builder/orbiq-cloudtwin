@@ -90,6 +90,14 @@ export const snapshotFields = z
               "Access policies",
               "NSG rules",
               "NVA next hops",
+              "Subscription risk",
+              "Hubs",
+              "Peerings",
+              "Gateways",
+              "Next hops",
+              "Egress",
+              "Listeners",
+              "Log coverage",
             ]),
             name: field,
             count: z.number().int().positive().max(1e12),
@@ -105,6 +113,30 @@ export const snapshotFields = z
             mechanism: field.optional(),
             protection: field.optional(),
             recommendation: field.optional(),
+            entry: field.optional(),
+            ports: field.optional(),
+            evidence: field.optional(),
+            family: field.optional(),
+            severity: field.optional(),
+            region: field.optional(),
+            role: field.optional(),
+            egress: field.optional(),
+            findings: field.optional(),
+            spokes: field.optional(),
+            hubOrder: field.optional(),
+            gateway: field.optional(),
+            state: field.optional(),
+            flags: field.optional(),
+            targetTenant: field.optional(),
+            targetOwner: field.optional(),
+            subnets: field.optional(),
+            listeners: field.optional(),
+            publicListeners: field.optional(),
+            hosts: field.optional(),
+            workspace: field.optional(),
+            settings: field.optional(),
+            remoteId: pathField.max(1024).optional(),
+            hubId: pathField.max(1024).optional(),
             resourceId: z.string().min(1).max(1024).optional(),
             policy: z
               .enum(["Enabled", "Disabled", "Secured by perimeter", "Other"])
@@ -144,6 +176,11 @@ export const snapshotFields = z
             subnet: field.optional(),
             zone: field.optional(),
             networkId: pathField.max(1024).optional(),
+            hubId: pathField.max(1024).optional(),
+            prefixes: field.optional(),
+            targetTenant: field.optional(),
+            targetOwner: field.optional(),
+            flags: field.optional(),
             owner: field.optional(),
             severity: field.optional(),
             family: field.optional(),
@@ -225,17 +262,10 @@ export const snapshotSchema = snapshotFields
 export type Snapshot = z.infer<typeof snapshotSchema> & {
   summary?: { resources: number; connections: number; review: number };
 };
-export type Page = {
-  kind: "resources" | "connections" | "review" | "events";
-  rows: unknown[];
-  next: number | null;
-};
-export type Browse = (
-  id: string,
-  branches: string[],
-  offset: number,
+export type Browse = <T>(
+  request: Record<string, unknown>,
   signal: AbortSignal,
-) => Promise<Page>;
+) => Promise<T>;
 export const inventoryGaps = (s?: Snapshot) =>
   (s?.missing ?? []).filter(
     (k) => s?.provider !== "azure" || k !== "Inactive subscriptions",
@@ -277,6 +307,14 @@ export const reviewFields = {
   mechanism: "Mechanism",
   protection: "Protection",
   recommendation: "Recommendation",
+  entry: "Entry IP",
+  ports: "Ports",
+  evidence: "Evidence",
+  flags: "Flags",
+  state: "State",
+  targetTenant: "Target tenant",
+  workspace: "Workspace",
+  hosts: "Listeners",
   resourceId: "Resource ID",
 };
 export type ReviewRow = NonNullable<Snapshot["review"]>[number];
@@ -714,18 +752,18 @@ export function investigation(
   const consumers: Resource[] = [],
     providers: Resource[] = [],
     attached: Resource[] = [];
+  const peered: Resource[] = [];
   const seenAttachments = new Set<string>();
   const items = new Map([[focus.id, focus]]);
   for (const c of links) {
-    if (
-      c.kind === "peering" ||
-      (c.source !== focus.id && c.target !== focus.id)
-    )
-      continue;
+    if (c.source !== focus.id && c.target !== focus.id) continue;
     const consumer = c.target === focus.id;
     const other = index.get(consumer ? c.source : c.target);
     if (!other) continue;
-    if (c.kind === "attachment") {
+    if (c.kind === "peering") {
+      if (apps || items.has(other.id)) continue;
+      peered.push(other);
+    } else if (c.kind === "attachment") {
       if (seenAttachments.has(other.id)) continue;
       seenAttachments.add(other.id);
       attached.push(other);
@@ -817,6 +855,7 @@ export function investigation(
       ["Direct dependents (" + consumers.length + ")", summary(consumers)],
       ["Depends on (" + providers.length + ")", summary(providers)],
       ["Attachments (" + attached.length + ")", summary(attached)],
+      ["Peered networks (" + peered.length + ")", summary(peered)],
     );
     if (focus.privateEndpoints)
       sections.push(["Recorded private endpoints", focus.privateEndpoints]);

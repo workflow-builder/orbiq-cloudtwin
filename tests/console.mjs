@@ -187,7 +187,11 @@ try {
         .locator(".ct-stages")
         .getByText("Direct dependents (0)")
         .waitFor();
-      assert.equal(await page.locator("#tablePane tbody tr").count(), 1);
+      await page
+        .locator(".ct-stages")
+        .getByText("Peered networks (3)")
+        .waitFor();
+      assert.equal(await page.locator("#tablePane tbody tr").count(), 4);
       await click("Log coverage");
       await page.locator("#tablePane td").getByText("checkout-logs").waitFor();
       await click("Clear investigation");

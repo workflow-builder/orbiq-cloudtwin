@@ -52,7 +52,9 @@ For Azure, choose **Coverage → Network and exposure only** to read network top
 
 For an Azure tenant, **Live preview** shows the directory first and adds searchable inventory while the read runs. When a saved map is open, choose **Live preview** to switch. The preview shows up to 1,000 matching resources plus the directory. Search includes all records received so far. Only the completed snapshot includes the final analysis and can be published.
 
-Large snapshots open with the directory and totals. Expand a group to see its subscriptions, accounts or projects. Choose **Open selected scope** for the selected branches and their internal links, or **Load entire snapshot** for a cross-branch investigation. **Change scope** returns to the directory. Publishing always uses the complete saved snapshot.
+Large snapshots open as a collapsed **Network map**. The server builds the visible diagram and pages the active table 100 rows at a time. Choose a branch to narrow the view or **Directory** to return to the whole organization. **Show VNets** opens a subscription. **Resources** filters exposed service types.
+
+Existing large snapshots are indexed once on first open. This uses additional local disk space and requires no cloud access. Older captures can only display the fields they recorded. Use **New snapshot** to collect missing details.
 
 The first snapshot opens automatically. If you already have one open, choose **Open snapshot** when the new one is ready. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. Failed reads leave history unchanged.
 
@@ -70,7 +72,7 @@ Both the connector and the command run the same Python collector. It reuses HTTP
 
 Azure reads remove repeated Resource Graph IDs before counting resources and report the total in **Coverage**. If a resource changes between pages, CloudTwin keeps the first version and counts the change separately. Inactive subscriptions stay in the directory. Unfinished queries and missing details are flagged as coverage gaps. A failed read with no usable inventory leaves the previous snapshot intact. Large maps open in expandable ranges. Choose **Load older sources** to bring earlier snapshots into memory.
 
-Local Azure inventory supports up to 250,000 records including the directory and subnets. Large snapshots publish in batches. The local and hosted maps use the same scope picker.
+Local Azure inventory supports up to 250,000 records including the directory and subnets. Large snapshots publish in batches. The local and hosted maps share the same controls.
 
 If Azure rejects Resource Graph, check the subscription and sign-in, then try **Subscription · Resource list** for basic inventory. It has separate history and skips peerings and policy totals.
 
@@ -109,6 +111,8 @@ Choose **Subscription · Resource Graph** or **Entire tenant**. A single resourc
 Open **Public exposure** and select a resource to locate it. Try `stretailarchive` in the demo. Storage network access and permission to allow anonymous blobs are separate settings. Neither proves a container is readable. Check **Coverage** for incomplete reads.
 
 ## Navigate the console
+
+Use **Network map** for server-side navigation and risk ranking. Smaller snapshots also offer **Inventory workspace** for individual resource cards and reports. The diagram and table controls below depend on the selected view.
 
 - **Scope** switches cloud sources, filters records and saves views. Try `/prod|test/` to match names.
 - **Diagram** expands groups. Click a box or line to see its records below. Right-click a group to explore recorded neighbours. **Resources** filters the diagram. The legend follows the visible items. Use **Columns** above the table to show or reorder fields.
@@ -173,7 +177,7 @@ From the repository root on macOS or Linux with OpenSSL 3, run `python3 tests/be
 
 ## Publish to ORBIQ
 
-1. Choose **Publish to ORBIQ** locally and review the full snapshot, including resource names, IDs and links. Filters do not limit uploads.
+1. Choose **Publish to ORBIQ** locally and review the full snapshot, including resource names, IDs, IP addresses, network prefixes, ports, target tenant IDs, listener hosts, workspaces and finding evidence. Filters do not limit uploads.
 2. Follow the sign-in link to **Infrastructure → CloudTwin**. Choose **Connect CLI → Generate upload code**.
 3. Paste the single-use code locally and confirm within five minutes. Refresh the hosted console to see your snapshot.
 

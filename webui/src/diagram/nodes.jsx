@@ -55,7 +55,7 @@ export const HubNode = memo(({ data: d }) => (
     <div className="nm-hub-m">
       <span>{String(d.family || "").replace(/ \(.*\)/, "")}</span><span>{d.region}</span>{!d.readable && <span className="tag">inferred</span>}
     </div>
-    <div className="nm-hub-f"><b>{d.count}</b> {d.unit || "connections"}</div>
+    <div className="nm-hub-f"><b>{d.count}</b> {d.n_spokes != null ? "spokes in scope · "+d.n_spokes+" total" : d.unit || "connections"}</div>
   </div>
 ));
 
@@ -67,7 +67,7 @@ export const ClusterNode = memo(({ data: d }) => {
       <div className="bar" style={{ background: "#4338aa" }} />
       <div className="body">
         <div className="t" title={d.label}>{d.label}</div>
-        <div className="meta"><span className="cnt">{d.count} {d.unit}</span><span>{d.n_apps} types</span>{d.n_hubs > 1 && <span>{d.n_hubs} hubs</span>}</div>
+        <div className="meta"><span className="cnt">{d.count} {d.unit}</span><span>{d.n_apps} {d.unit ? "types" : "apps"}</span>{d.n_hubs > 1 && <span>{d.n_hubs} hubs</span>}</div>
         <div className="meta" title={d.location}>{d.location || <EnvDots envs={d.envs} />}</div>
       </div>
       <div className="side">
@@ -89,7 +89,7 @@ export const EnvNode = memo(({ data: d }) => {
       <div className="bar" style={{ background: ENV[d.env] || ENV.unknown }} />
       <div className="body">
         <div className="t"><span className="envname" style={{ color: ENV[d.env] || "#475569" }}>{String(d.label).toUpperCase()}</span></div>
-        <div className="meta"><span className="cnt">{d.count} {d.unit}</span><span>{d.n_apps} types</span></div>
+        <div className="meta"><span className="cnt">{d.count} {d.unit}</span><span>{d.n_apps} {d.unit ? "types" : "apps"}</span></div>
       </div>
       <div className="side">
         <Sev v={d.sev} />

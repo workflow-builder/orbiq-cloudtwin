@@ -1216,3 +1216,8 @@
   gap: 5px;
   margin: 10px 0;
 }
+.ct-workspace .ct-map-note {padding:5px 10px;line-height:1.55;border-top:1px solid var(--line);color:var(--navy);background:var(--panel);overflow:auto;max-height:105px;overflow-wrap:anywhere}
+.ct-workspace .ct-map-note button {margin-inline:4px}
+.ct-workspace .ct-table td button {font-size:11px;padding:2px 5px;margin-right:3px}
+.ct-workspace .ct-side-open{display:none}
+@media(max-width:900px){.ct-workspace .ct-side-open{display:block}}

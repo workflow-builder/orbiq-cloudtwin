@@ -6,9 +6,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 if __package__:
-    from . import analyze, queries, deepscan, scoring, networks
+    from . import analyze, queries, deepscan, scoring, networks, facts
 else:
-    import analyze, queries, deepscan, scoring, networks
+    import analyze, queries, deepscan, scoring, networks, facts
 
 NETWORK = {
     "vnets": "virtualnetworks", "subnets": "virtualnetworks",
@@ -51,7 +51,7 @@ def clean(x):
 
 
 def project(review, index, owners, exposures, findings):
-    """Same projection for offline imports, demo, and live reads. No endpoint or rule payloads."""
+    """Same projection for offline imports, demo, and live reads. No raw rule payloads."""
     def add(table, record, key, name, **fields):
         row = index.get(str(record.get(key) or "").lower())
         item = dict(table=table, name=clean(name) or "Unclassified", count=1)
@@ -76,6 +76,7 @@ def project(review, index, owners, exposures, findings):
                   environment=e.get("env"), rating=e.get("rating"), confidence=e.get("confidence"),
                   code=e.get("code"), score=str(e.get("score")) if e.get("score") is not None else "",
                   mechanism=e.get("mechanism"), protection=protection)
+        facts.exposure(review[-1], e)
         if e.get("factors"):
             review[-1]["factors"] = list(e["factors"])
         if "fixedBase" in e:
@@ -89,6 +90,7 @@ def project(review, index, owners, exposures, findings):
         title,_,advice = analyze.FINDINGS.get(code, ("Recorded finding", "", ""))
         row = add("Findings", f, "resource", title, rating=f.get("severity"), confidence=f.get("confidence"),
                   code=code, environment=f.get("env"), recommendation=advice)
+        facts.evidence(review[-1], f)
         if row and analyze.SEV_RANK.get(f.get("severity"),-1)>analyze.SEV_RANK.get(row.get("severity"),-1):
             row["severity"] = f["severity"]
 
@@ -339,7 +341,7 @@ def collect(api, client, subscriptions, rows, review, hierarchy, progress, deep,
 
 def _review(api, client, subscriptions, rows, review, owners, progress, deep, links, index, data, issue):
     if deep:
-        # Only the CLI accepts a local regex. The browser sends a boolean.
+        # Browser input is escaped before it reaches this point.
         flt = deep if isinstance(deep,str) else None
         if flt:
             issue.add("filtered additional settings")
@@ -376,6 +378,7 @@ def _review(api, client, subscriptions, rows, review, owners, progress, deep, li
     apply(result,index,owners,review)
     relationships(index,result.paas,result.agw_info.values(),result.pes,links)
     networks.azure(data,index,rows,links)
+    facts.capture(result, index, owners, review)
     if len(rows)>api.MAX_RECORDS:
         raise api.ReadError("The expanded subnet inventory exceeds 250,000 records.")
     for ds in sorted(issue - set(queries.DATASETS) - {"subnet parents"}):

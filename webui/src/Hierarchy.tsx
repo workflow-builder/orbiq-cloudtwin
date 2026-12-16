@@ -195,12 +195,6 @@ export function Hierarchy({
   }, [legend, api]);
   async function save(format: string) {
     if (!api) return;
-    if (data.nodes.length > 350) {
-      warn(
-        "Narrow the scope to 350 visible boxes before exporting the diagram.",
-      );
-      return;
-    }
     warn("");
     try {
       const { data } = await api.exportImage(format);
@@ -337,7 +331,7 @@ export function Hierarchy({
 }
 
 const legendPreference = "orbiq-cloudtwin-legend-hidden";
-function initialLegend() {
+export function initialLegend() {
   try {
     return localStorage.getItem(legendPreference) !== "1";
   } catch {
@@ -345,7 +339,7 @@ function initialLegend() {
   }
 }
 
-function Legend({
+export function Legend({
   data,
   group,
   provider,
@@ -353,7 +347,19 @@ function Legend({
   change,
 }: {
   provider: Snapshot["provider"];
-  data: ReturnType<typeof topology>;
+  data: {
+    nodes: {
+      data: {
+        kind: string;
+        readable?: unknown;
+        envs?: object;
+        env?: unknown;
+        sev?: unknown;
+        [key: string]: unknown;
+      };
+    }[];
+    edges: { data: { kind: string } }[];
+  };
   group: View["group"];
   open: boolean;
   change: (value: boolean) => void;
@@ -697,6 +703,9 @@ function Legend({
             {lines.has("public") && line("public", "Configured exposure")}
             {lines.has("pe") && line("pe", "Private endpoint")}
             {lines.has("peering") && line("peering", "Peering")}
+            {lines.has("bypass") && line("bypass", "Hub bypass peering")}
+            {lines.has("onprem") && line("onprem", "On-premises gateway")}
+            {lines.has("nvalink") && line("nvalink", "Hub next hop")}
             {lines.has("attachment") && line("attachment", "Attachment")}
             {lines.has("dependency") && line("dependency", "Dependency")}
             {lines.has("contains") && line("contains", "Group membership")}
