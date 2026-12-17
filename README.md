@@ -44,6 +44,9 @@ Sign in to **one** provider with its CLI. Choose an account with read access.
 | [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) | `aws configure sso --profile my-profile` then `aws sso login --profile my-profile` | Configured profile, region and CloudFormation stack |
 | [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install) | `gcloud init` | Project and supported services or VM zone |
 
+<details>
+<summary><strong>Connect and open your first snapshot</strong></summary>
+
 Replace `my-profile` with your AWS profile. If the connector is already open, choose **Check again** after signing in. Choose **View saved snapshots** to return without starting a read.
 
 Select the cloud, check the scope and choose **Allow read-only access**. CloudTwin opens immediately and shows progress at the top. Keep the terminal running. You can refresh the tab, explore a saved map or sketch a network while the read runs locally.
@@ -58,7 +61,10 @@ Existing large snapshots are indexed once on first open. This uses additional lo
 
 The first snapshot opens automatically. If you already have one open, choose **Open snapshot** when the new one is ready. Check **Coverage** for skipped services. Local snapshots are saved in `~/.orbiq-cloudtwin/history.sqlite`. Refresh the tab to stay on your snapshot. Failed reads leave history unchanged.
 
-### Collect from the terminal
+</details>
+
+<details>
+<summary><strong>Collect from the terminal</strong></summary>
 
 After signing in to Azure, use the active subscription to select the tenant. This command reads network and exposure data across its accessible subscriptions, saves the snapshot locally, then opens it.
 
@@ -82,7 +88,10 @@ Local Azure inventory supports up to 250,000 records including the directory and
 
 If Azure rejects Resource Graph, check the subscription and sign-in, then try **Subscription · Resource list** for basic inventory. It has separate history and skips peerings and policy totals.
 
-## Map a network
+</details>
+
+<details>
+<summary><strong>Map a network</strong></summary>
 
 Choose **Network view** in Diagram. Select a network or subnet to inspect its resources. Search by name, region, zone or ID. **Unmapped** keeps resources without a confirmed placement visible. Older snapshots may need a fresh read.
 
@@ -96,7 +105,10 @@ For a regional AWS snapshot from the terminal, run `python3 orbiq-cloudtwin.pyz 
 
 **Sketch a network** works without cloud access. Choose a provider and add planned placements. Download the sketch as JSON and reopen it later. Sketches stay separate from snapshots and never deploy resources.
 
-## View an entire organization
+</details>
+
+<details>
+<summary><strong>View an entire organization</strong></summary>
 
 Choose a cloud and tick the organization option before **Allow read-only access**.
 
@@ -108,7 +120,10 @@ Choose a cloud and tick the organization option before **Allow read-only access*
 
 Use the left tree to select a branch or combine accounts. **Show entire hierarchy** clears that selection. Check **Coverage** for gaps. A login only includes what your existing permissions allow.
 
-## Azure exposure review
+</details>
+
+<details>
+<summary><strong>Azure exposure review</strong></summary>
 
 Choose **Subscription · Resource Graph** or **Entire tenant**. A single resource group limits the review to that group. **Resource list** is inventory only. The collector reads configuration, without contacting workloads.
 
@@ -116,19 +131,9 @@ Choose **Subscription · Resource Graph** or **Entire tenant**. A single resourc
 
 Open **Public exposure** and select a resource to locate it. Try `stretailarchive` in the demo. Storage network access and permission to allow anonymous blobs are separate settings. Neither proves a container is readable. Check **Coverage** for incomplete reads.
 
+</details>
+
 ## Navigate the console
-
-Use **Network map** for server-side navigation and risk ranking. Smaller snapshots also offer **Inventory workspace** for individual resource cards and reports. The diagram and table controls below depend on the selected view.
-
-- **Scope** switches cloud sources, filters records and saves views. Try `/prod|test/` to match names.
-- **Diagram** expands groups. Click a box or line to see its records below. Right-click a group to explore recorded neighbours. **Resources** filters the diagram. The legend follows the visible items. Use **Columns** above the table to show or reorder fields.
-- **Legend** shows the diagram symbols on the right. Hide or show it to resize the map. The browser remembers your choice for this site.
-- **Compare with** selects an earlier snapshot. **Drift** lists changes. **Open changes** focuses the diagram.
-- **Layers** shows recorded Internet exposure totals, egress classifications, cross-subscription private endpoints and gateways. Click a count for its table. A dash means no matching evidence in scope.
-- **Blast radius** shows direct dependents, dependencies and attachments. Try `sqldb-orders` in the Azure demo.
-- **Front chain** shows recorded service stages and diagnostics. Try `app-checkout`. A service in the same scope is not proof of a traffic route.
-- **Findings** shows resource-specific review codes and recommendations. Filter **Public exposure** by rating and confidence and compare counts with the baseline. **Access policies** shows separate policy counts for Azure subscription reads.
-- **Connections** lists declared links. Gray lines show group membership. Violet lines summarize supplied links to each group. Inventory alone does not establish connectivity.
 
 ![Azure demo with the scope sidebar, diagram and inventory table](docs/azure.png)
 
@@ -145,6 +150,18 @@ Use **Network map** for server-side navigation and risk ranking. Smaller snapsho
 ![Google Cloud project inventory and declared attachments](docs/gcp.png)
 
 </details>
+
+Use **Network map** for server-side navigation and risk ranking. Smaller snapshots also offer **Inventory workspace** for individual resource cards and reports. The diagram and table controls below depend on the selected view.
+
+- **Scope** switches cloud sources, filters records and saves views. Try `/prod|test/` to match names.
+- **Diagram** expands groups. Click a box or line to see related records below. Right-click a group to explore recorded neighbours. **Resources** filters the diagram. The legend follows the visible items. Use **Columns** above the table to show or reorder fields.
+- **Legend** shows the diagram symbols on the right. Hide or show it without moving the network map. The browser remembers your choice for this site.
+- **Compare with** selects an earlier snapshot. **Drift** lists changes. **Open changes** focuses the diagram.
+- **Layers** shows recorded Internet exposure totals, egress classifications, cross-subscription private endpoints and gateways. Click a count for its table. A dash means no matching evidence in scope.
+- **Blast radius** shows direct dependents, dependencies and attachments. Try `sqldb-orders` in the Azure demo.
+- **Front chain** shows recorded service stages and diagnostics. Try `app-checkout`. A service in the same scope is not proof of a traffic route.
+- **Findings** shows resource-specific review codes and recommendations. Filter **Public exposure** by rating and confidence and compare counts with the baseline. **Access policies** shows separate policy counts for Azure subscription reads.
+- **Connections** lists declared links. Gray lines show group membership. Violet lines summarize supplied links to each group. Inventory alone does not establish connectivity.
 
 ## Review changes and scores
 
