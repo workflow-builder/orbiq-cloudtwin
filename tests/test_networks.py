@@ -13,14 +13,15 @@ class NetworkPlacement(unittest.TestCase):
             if args[1]=="describe-nat-gateways":
                 raise providers.ReadError("No access")
             return {
-                "describe-vpcs":[dict(id="vpc-a"),dict(id="vpc-b")],
-                "describe-subnets":[dict(id="subnet-a",vpcId="vpc-a",availabilityZone="us-east-1a")],
-                "describe-instances":[dict(id="i-test",vpcId="vpc-a",subnetId="subnet-a",privateIp="OMITTED")],
-                "describe-vpc-peering-connections":[dict(id="pcx-1",a="vpc-a",b="vpc-b",state="active")]
+                "describe-vpcs":[dict(VpcId="vpc-a"),dict(VpcId="vpc-b")],
+                "describe-subnets":[dict(SubnetId="subnet-a",VpcId="vpc-a",AvailabilityZone="us-east-1a")],
+                "describe-instances":[dict(InstanceId="i-test",VpcId="vpc-a",SubnetId="subnet-a",UserData="OMITTED")],
+                "describe-vpc-peering-connections":[dict(VpcPeeringConnectionId="pcx-1",RequesterVpcInfo=dict(VpcId="vpc-a"),AccepterVpcInfo=dict(VpcId="vpc-b"),Status=dict(Code="active"))]
             }.get(args[1],[])
         run.side_effect=fixture
         result=networks.region_inventory(providers,"us-east-1","local")
         self.assertEqual(result["account"],"1234.us-east-1")
+        self.assertEqual(sum(c.args[1][1]=="describe-vpcs" for c in run.call_args_list),1)
         self.assertEqual(result["missing"],["AWS::EC2::NatGateway"])
         self.assertEqual(result["rows"][2]["zone"],"us-east-1a")
         self.assertEqual(result["rows"][3]["network"],"vpc-a")

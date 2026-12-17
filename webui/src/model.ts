@@ -112,6 +112,7 @@ export const snapshotFields = z
             ]),
             name: field,
             basis,
+            hubIds: pathField.optional(),
             workspaceKey: field.optional(),
             workspaceSub: field.optional(),
             count: z.number().int().positive().max(1e12),
@@ -363,11 +364,10 @@ export const inventoryGaps = (s?: Snapshot) =>
     (k) => s?.provider !== "azure" || k !== "Inactive subscriptions",
   );
 export const partialReview = (s?: Snapshot) =>
-  s?.provider === "azure" &&
-  !!s.review?.some(
+  !!s?.review?.some(
     (r) =>
       r.table === "Coverage" &&
-      r.name === "Azure configuration review" &&
+      (r.name === "Azure configuration review" || r.name.startsWith("Network · ")) &&
       r.category === "Partial",
   );
 export const incompleteMap = (s?: Snapshot) =>

@@ -50,7 +50,7 @@ def clean(x):
     return " ".join(str(x or "").split())[:256]
 
 
-def project(review, index, owners, exposures, findings):
+def project(review, index, owners, exposures, findings, titles=None):
     """Same projection for offline imports, demo, and live reads. No raw rule payloads."""
     def add(table, record, key, name, **fields):
         row = index.get(str(record.get(key) or "").lower())
@@ -92,7 +92,7 @@ def project(review, index, owners, exposures, findings):
             row["exposureScore"] = str(max(int(row.get("exposureScore",0)),int(e.get("score") or 0)))
     for f in findings:
         code = f.get("code")
-        title,_,advice = analyze.FINDINGS.get(code, ("Recorded finding", "", ""))
+        title,_,advice = (titles or analyze.FINDINGS).get(code) or analyze.FINDINGS.get(code, ("Recorded finding", "", ""))
         row = add("Findings", f, "resource", title, rating=f.get("severity"), confidence=f.get("confidence"),
                   code=code, environment=f.get("env"), recommendation=advice)
         facts.basis(review[-1],"findings",f)
@@ -102,7 +102,7 @@ def project(review, index, owners, exposures, findings):
             row["severity"] = f["severity"]
 
 
-def apply(result, index, owners, review):
+def apply(result, index, owners, review, titles=None):
     for p in result.paas:
         row = index.get(p["id"])
         if row:
@@ -126,7 +126,7 @@ def apply(result, index, owners, review):
     for d in result.diag:
         if d["id"] in index:
             index[d["id"]]["settings"]=str(d["n_settings"]) if d["status"]=="ok" else "Unavailable"
-    project(review, index, owners, result.exposure, result.findings)
+    project(review, index, owners, result.exposure, result.findings, titles)
     for family,count in Counter(n.get("family") or "Unclassified" for n in result.nva.values()).items():
         review.append(dict(table="NVA next hops",name=clean(family),count=count))
     hubs = 0

@@ -4,9 +4,9 @@ import json
 from collections import Counter, deque
 
 if __package__:
-    from . import providers as api, policies, networks
+    from . import providers as api, policies, networks, cloudnet
 else:
-    import providers as api, policies, networks
+    import providers as api, policies, networks, cloudnet
 
 Error = api.ReadError
 
@@ -271,8 +271,26 @@ def aws(region,profile,aggregator,progress=print,deep=False,preview=None):
                 policies.aws(r,item.get("configuration") or {})
             r["owner"]=owner
             resources.append(r)
-    return finish(account,scope,groups,owners,resources,"Organizational unit","Account",
-                  review=policies.review(resources) if deep else None, resource_title="AWS Config records" if aggregator else None)
+    records,checks=[],[]
+    if aggregator:
+        # Network review (hubs, peerings, egress, exposure, findings) like the Azure read, from the same aggregator.
+        records,checks=cloudnet.aws_config(api,flags,aggregator,owners,progress)
+        def make_row(rec,rid):
+            r=inventory_record(rid,rec["name"] or rec["id"],rec["type"],"Recorded",rec["region"] or "Global")
+            networks.aws(r,{k:cloudnet.g(rec["cfg"],k) for k in ("vpcId","subnetId","availabilityZone")},rec["id"])
+            r["owner"]=rec["owner"]
+            return r
+        cloudnet.aws_index(records,resources,lambda rec:cloudnet.config_row_id(rec["owner"],rec.get("region_raw"),rec["type"],rec["id"]),make_row)
+    review=policies.review(resources) if deep else []
+    result=finish(account,scope,groups,owners,resources,"Organizational unit","Account",
+                  review=review if (deep or aggregator) else None, resource_title="AWS Config records" if aggregator else None)
+    if records:
+        progress("Reviewing AWS network configuration locally")
+        result["connections"]=result.get("connections") or []
+        cloudnet.review(cloudnet.aws_net(records),result["rows"],result["review"],result["connections"])
+    if checks:
+        cloudnet.record_coverage(result["review"],checks)
+    return result
 
 
 def gcp(org,progress=print,deep=False,preview=None):
@@ -323,20 +341,23 @@ def gcp(org,progress=print,deep=False,preview=None):
         if preview and (owners or groups):
             preview(finish(org,"gcp-organization",groups,owners,[],"Folder","Project")["rows"])
             preview(resources)
-        progress("Reading network placement from Cloud Asset Inventory")
-        try:
-            index={r["id"]:r for r in resources}
-            records=api.run("gcp",["asset","list","--organization="+org,"--content-type=resource",
-                "--asset-types=compute.googleapis.com/Network,compute.googleapis.com/Subnetwork,compute.googleapis.com/Instance",
-                "--format=json(name,resource.data.selfLink,resource.data.network,resource.data.zone,resource.data.networkInterfaces[].network,resource.data.networkInterfaces[].subnetwork)",
-                "--limit=100001","--quiet"])
-            if len(records)>100000:
-                raise Error("Placement inventory too large.")
-            for record in records:
-                rid=record["name"]
-                if rid in index:
-                    networks.google(index[rid],record.get("resource",{}).get("data",{}))
-        except (ValueError,TypeError,KeyError,AttributeError):
-            notices.append(("VPC placement","VPC placement unavailable. Check Cloud Asset Inventory read access."))
-    return finish(org,"gcp-organization",groups,owners,resources,"Folder","Project",
-                  resource_title="Cloud Asset Inventory records",notices=notices)
+    assets,net_checks=cloudnet.gcp_assets(api,org,progress)
+    placement={r["name"]:r.get("resource") or {} for r in assets} if deep else {}
+    for r in resources:
+        if str(r["id"]).startswith("//"):
+            r["_key"]=r["id"].lower()
+        if r["id"] in placement:
+            networks.google(r,placement[r["id"]].get("data") or {})
+        if r["type"]=="compute.googleapis.com/Subnetwork":
+            r["category"]="Subnet"
+    result=finish(org,"gcp-organization",groups,owners,resources,"Folder","Project",
+                  resource_title="Cloud Asset Inventory records",notices=notices,review=[])
+    if assets:
+        progress("Reviewing Google Cloud network configuration locally")
+        result["connections"]=result.get("connections") or []
+        cloudnet.review(cloudnet.gcp_net(assets),result["rows"],result["review"],result["connections"])
+    else:
+        for r in result["rows"]:
+            r.pop("_key",None)
+    cloudnet.record_coverage(result["review"],net_checks)
+    return result

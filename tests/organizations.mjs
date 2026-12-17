@@ -153,7 +153,7 @@ print(json.dumps(data))
             .getByLabel("Filter column Subscription", { exact: true })
             .fill(leaf);
           await p.getByText("1–1 of 1 records").waitFor();
-          await p.locator("#tbar .chip").click();
+          await p.locator(".ct-filter-chip").click();
           await click(p, "Inventory workspace");
         }
         await p

@@ -74,7 +74,7 @@ class Organization(unittest.TestCase):
         self.assertEqual(len(directory["resources"]),3)
         self.assertEqual(directory["resources"][-1]["management"],"Root / Operations")
         run.side_effect=tree+[[json.dumps(dict(accountId=key,resourceType="Queue",resourceId="jobs",awsRegion="west"))
-                               for key in ["123","outside"]]]
+                               for key in ["123","outside"]]]+[[] for _ in organization.cloudnet.AWS_TYPES]
         s=cli.read_organization("aws","us-west-2","demo","central")
         self.assertEqual(s["resources"][-1]["subscription"],"Core")
         self.assertEqual(len(s["resources"]),4)
@@ -95,7 +95,7 @@ class Organization(unittest.TestCase):
         self.assertEqual(r["management"],"Organization 1 / Retail / Shopping")
         self.assertEqual(r["subscription"],"Project A")
         self.assertNotIn("PRIVATE",str(s))
-        self.assertIn("--scope=organizations/1",run.call_args.args[1])
+        self.assertTrue(any("--scope=organizations/1" in c.args[1] for c in run.call_args_list))
 
     def test_nested_groups(self):
         groups={str(i):("Operations",str(i+1) if i<60 else "") for i in range(61)}

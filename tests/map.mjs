@@ -145,7 +145,12 @@ print(len(app["payload"](snap)))
     .fill("net-10");
   await page.getByText("1–1 of 1 records").waitFor();
   await shot("table");
-  await page.locator("#tbar .chip").click();
+  await page.locator("#tabs .filtered").first().waitFor();
+  await page.locator(".ct-fold").click();
+  assert.equal(await page.locator(".ct-fold").getAttribute("aria-expanded"), "false");
+  await page.getByText("Show panel", {exact:false}).waitFor();
+  await page.locator(".ct-filter-chip").click();
+  await tab("Findings");
   await page.getByText("1–32 of 32 records").waitFor();
   await page.getByLabel("Filter by name", { exact: true }).fill("^net-10$");
   await page.getByText("1–1 of 1 records").waitFor();

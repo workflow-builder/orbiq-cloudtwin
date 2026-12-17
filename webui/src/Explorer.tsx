@@ -542,6 +542,7 @@ export function Explorer(
     }
   }
   const totals = data?.tabs ?? {};
+  const filtered = !!(selected && (picked || selection) && !released);
   const counts =
     !released && (picked || selection)
       ? ({ ...scopedCounts.data?.tabs, Risk: subset.length } as Record<
@@ -1250,8 +1251,21 @@ export function Explorer(
                 {tabs.map((k) => (
                   <button
                     key={k}
-                    className={tab === k ? "on" : ""}
-                    onClick={() => table(k)}
+                    className={
+                      (tab === k ? "on" : "") +
+                      (filtered && !["Snapshots", "Selection"].includes(k)
+                        ? " filtered"
+                        : "")
+                    }
+                    title={
+                      filtered && !["Snapshots", "Selection"].includes(k)
+                        ? "Filtered to " + nameOf(selected)
+                        : undefined
+                    }
+                    onClick={() => {
+                      if (folded) fold(false);
+                      table(k);
+                    }}
                   >
                     {titleOf(k)}
                     {!["Snapshots", "Selection"].includes(k) && (
@@ -1264,8 +1278,41 @@ export function Explorer(
                   </button>
                 ))}
               </div>
-              <button className="ct-fold" onClick={() => fold(!folded)}>
-                {folded ? "Show tables" : "Hide tables"}
+              {filtered && (
+                <button
+                  className="chip ct-filter-chip"
+                  title="Clear table selection"
+                  onClick={() => {
+                    release(true);
+                    filterBy({});
+                    page(0);
+                  }}
+                >
+                  Tabs filtered to: {nameOf(selected)}{" "}
+                  {picked
+                    ? "(" +
+                      picked.length +
+                      " " +
+                      (picked.length === 1
+                        ? names.leaf
+                        : names.leaves
+                      ).toLowerCase() +
+                      ")"
+                    : ""}{" "}
+                  <b>✕</b>
+                </button>
+              )}
+              <button
+                className="ct-fold"
+                aria-expanded={!folded}
+                title={
+                  folded
+                    ? "Show the table / details panel"
+                    : "Hide the table / details panel to give the diagram the full height"
+                }
+                onClick={() => fold(!folded)}
+              >
+                {folded ? "▴ Show panel" : "▾ Hide panel"}
               </button>
             </div>
             {!folded && (
@@ -1275,30 +1322,6 @@ export function Explorer(
                 ) : (
                   <>
                     <div id="tbar">
-                      {selected && (picked || selection) && !released && (
-                        <button
-                          className="chip"
-                          title="Clear table selection"
-                          onClick={() => {
-                            release(true);
-                            filterBy({});
-                            page(0);
-                          }}
-                        >
-                          Tabs filtered to: {nameOf(selected)}{" "}
-                          {picked
-                            ? "(" +
-                              picked.length +
-                              " " +
-                              (picked.length === 1
-                                ? names.leaf
-                                : names.leaves
-                              ).toLowerCase() +
-                              ")"
-                            : ""}{" "}
-                          ✕
-                        </button>
-                      )}
                       {tab !== "Selection" && (
                         <>
                           {query === "table" ? (
@@ -1992,6 +2015,7 @@ function SubscriptionProps({ s }: { s: Subscription }) {
         "egress",
         "region",
         "prefixes",
+        "n_resources",
         "score",
         "exposure_rating",
         "n_findings",
@@ -2115,12 +2139,13 @@ function DetailSection({
   const [expanded, show] = useState(initial);
   const result = useView<Result>(
     browse,
-    expanded && t !== "Risk"
+    // Collapsed sections still fetch one row so their heading shows the count (as in netmap).
+    t !== "Risk"
       ? {
           ...body,
           op: "table",
           table: t,
-          take: 12,
+          take: expanded ? 12 : 1,
           important,
           configured,
           sort:

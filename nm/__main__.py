@@ -786,7 +786,7 @@ def main():
             print("Checking local CLI settings…", flush=True)
             sessions()
         else:
-            print("ORBIQ CloudTwin 0.16.0 · Local console", flush=True)
+            print("ORBIQ CloudTwin 0.17.0 · Local console", flush=True)
             console(args.port, not args.no_browser)
         return
     if args.cmd == "prune":

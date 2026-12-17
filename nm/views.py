@@ -188,9 +188,13 @@ class Model:
                 remote_name=w["name"], remote_sub=w["sub"], remote_tenant="", state="Unknown", flags="State not recorded",
                 cls=("hub" if a in self.hubs else "spoke")+"-"+("hub" if b in self.hubs else "spoke")))
         tokens = assessment.config()["environment_tokens"]
+        # Every resource each subscription holds (the Resources tab lists them), not only networks.
+        held = dict(conn.execute("SELECT owner,count(*) FROM view_rows WHERE sid=? AND section='Resources' "
+                                 "AND kind NOT IN ('Owners','Referenced hub') GROUP BY owner", (sid,)))
         for sub, s in self.subs.items():
             vs, risk = self.vnets_by_sub[sub], risks.get(sub,{})
-            ids = sorted({v["hub"] for v in vs if v["role"] != "hub" and v["hub"] in self.hubs}, key=lambda h:(self.hubs[h].get("order",0),h))
+            extra = {h.strip() for h in str(risk.get("hubIds") or "").split(",") if h.strip() in self.hubs}
+            ids = sorted({v["hub"] for v in vs if v["role"] != "hub" and v["hub"] in self.hubs} | extra, key=lambda h:(self.hubs[h].get("order",0),h))
             recorded = next((e for e in [risk.get("environment"),s["env"],*(v["env"] for v in vs)] if e and e!="unknown"), "")
             env, src = analyze.infer_environment(s["name"], {}, s["mg_path"], tokens)
             if risk.get("env_src"):
@@ -200,7 +204,7 @@ class Model:
             region = Counter(v["region"] for v in vs if v["region"]).most_common(1)
             roles = {v["role"] for v in vs}
             role = next((k for k in ("hub","spoke","peered-no-hub","isolated") if k in roles),"no-vnet" if not vs else "")
-            s.update(n_exp=len(self.exp_by_sub[sub]),env_src=src, n_critical=findings[sub,"Critical"], n_high=findings[sub,"High"],
+            s.update(n_resources=held.get(sub,0), n_exp=len(self.exp_by_sub[sub]),env_src=src, n_critical=findings[sub,"Critical"], n_high=findings[sub,"High"],
                      prefixes=", ".join(v["prefixes"] for v in vs if v["prefixes"])[:300],
                      n_public=sum(e["category"]=="network" for e in self.exp_by_sub[sub]),
                      n_paas_public=sum(e["category"]=="paas" for e in self.exp_by_sub[sub]),

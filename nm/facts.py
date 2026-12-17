@@ -105,6 +105,8 @@ def capture(result, index, owners, review, *, imported=False):
              environment=s["env"], env_src=s.get("env_src"), family=s["hub_family"], severity=s["max_sev"],
              region=s["region"], role=s["role"], egress=s["egress"], findings=s["n_findings"])
         basis(item, "subs", s)
+        if s.get("attached_hubs"):  # Shared VPC service projects: attached to the host network without owning one
+            item["hubIds"] = ", ".join(ref(h) for h in s["attached_hubs"])
     # Stable primary hub order. Hub references stay pseudonymized when unreadable, but the hub is labelled
     # with its VNet name as in netmap: the name comes from the spoke's own peering, which this read returned.
     for order, (_, h) in enumerate(sorted(result.hubs.items())):

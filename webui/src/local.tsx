@@ -641,8 +641,8 @@ function Start({
                           ? selected === "azure"
                             ? "Reads tenant hierarchy, inventory and network configuration via Resource Graph for local exposure review"
                             : selected === "aws"
-                              ? "Reads roots, organizational units and accounts. Include an aggregator to read its recorded resources in the selected region"
-                              : "Reads folders, projects and supported resources via Cloud Asset Inventory"
+                              ? "Reads roots, organizational units and accounts. An aggregator also reads recorded resources, network configuration, traffic rules and public access settings"
+                              : "Reads folders, projects, resources, VPC networks, firewall rules and public access settings via Cloud Asset Inventory"
                           : selected === "azure" && wide
                             ? mode === "basic"
                               ? "Basic subscription inventory without peerings or access policies"
@@ -652,7 +652,7 @@ function Start({
                               : selected === "gcp" && vmOnly
                                 ? "Compute Engine VMs only"
                                 : selected === "aws" && regional
-                                  ? "Regional VPCs, subnets, EC2 instances, VPC endpoints, NAT and internet gateways and peering"
+                                  ? "Reads regional VPCs, subnets, EC2, gateways, peerings, routes, security groups, load balancers, listeners and RDS network settings"
                                   : coverage[selected]}{" "}
                       · names, IDs, locations, resource types, status and
                       reported network access settings.

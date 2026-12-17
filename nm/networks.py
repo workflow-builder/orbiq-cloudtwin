@@ -109,55 +109,56 @@ def aws(row, cfg, key):
         place(row,vpc,subnet,zone)
 
 
-# Narrow projections keep addresses, tags, policies, and request bodies out of the snapshot.
-REGIONAL = {
- "AWS::EC2::VPC":("vpcs","Vpcs","id:VpcId,state:State"),
- "AWS::EC2::Subnet":("subnets","Subnets","id:SubnetId,vpcId:VpcId,availabilityZone:AvailabilityZone,state:State"),
- "AWS::EC2::Instance":("instances","Reservations[].Instances","id:InstanceId,vpcId:VpcId,subnetId:SubnetId,availabilityZone:Placement.AvailabilityZone,state:State.Name"),
- "AWS::EC2::VPCEndpoint":("vpc-endpoints","VpcEndpoints","id:VpcEndpointId,vpcId:VpcId,subnets:SubnetIds,state:State"),
- "AWS::EC2::NatGateway":("nat-gateways","NatGateways","id:NatGatewayId,vpcId:VpcId,subnetId:SubnetId,state:State"),
- "AWS::EC2::InternetGateway":("internet-gateways","InternetGateways","id:InternetGatewayId,vpcId:Attachments[0].VpcId,state:Attachments[0].State"),
- "AWS::EC2::VPCPeeringConnection":("vpc-peering-connections","VpcPeeringConnections","id:VpcPeeringConnectionId,a:RequesterVpcInfo.VpcId,b:AccepterVpcInfo.VpcId,state:Status.Code"),
-}
-
-
 def region_inventory(api,region,profile,progress=None):
+    """Use one set of Describe responses for both inventory and the local review."""
+    if __package__:
+        from . import cloudnet
+    else:
+        import cloudnet
     flags=["--profile",api.check(profile),"--region",api.check(region),"--output","json","--no-cli-pager"]
     owner=api.check(api.run("aws",["sts","get-caller-identity","--query","Account",*flags]))
-    rows,checks=[],[]
-    refs=set()
-    for kind,(operation,root,fields) in REGIONAL.items():
-        if progress:
-            progress(f"Reading {operation.replace('-', ' ')} · {len(checks)+1} of {len(REGIONAL)} · {len(rows):,} records")
-        try:
-            data=api.run("aws",["ec2","describe-"+operation,"--query",root+"[].{"+fields+"}",*flags])
-            if not isinstance(data,list):
-                raise ValueError("Unexpected response")
-        except ValueError:
-            checks.append(dict(kind=kind,error="Unavailable. Check regional read access."))
-            continue
-        checks.append(dict(kind=kind,count=len(data)))
-        for item in data:
-            key=api.check(item["id"])
-            row=dict(id=key,name=key,type=kind,region=region,state=item.get("state") or "Unreported")
-            aws(row,item,key)
-            if item.get("a") and item.get("b") and item.get("state")=="active":
-                refs.add((item["a"],item["b"],"peering"))
-            subnets=item.get("subnets") or []
-            if len(subnets)==1:
-                row["subnet"]=subnets[0]
-            for subnet in subnets or [row.get("subnet")]:
-                if subnet and subnet!=key:
-                    refs.add((subnet,key,"attachment"))
-            rows.append(row)
+    account=owner+"."+region
+    records,net_checks=cloudnet.aws_describe(api,flags,account,region,progress or (lambda *_: None))
+    checks=[c for c in net_checks if c["kind"] in cloudnet.ROW_TYPES_AWS]
+    if not any(c.get("count") for c in checks):
+        raise api.ReadError("No regional inventory was readable. Check the AWS profile, region and EC2 read permissions.")
+
+    rows,review,refs=[],[],set()
+    def make_row(rec,rid):
+        cfg=rec["cfg"]
+        state=cfg.get("state") or cfg.get("status") or "Listed"
+        if isinstance(state,dict):
+            state=state.get("name") or state.get("code") or "Listed"
+        name=" ".join(str(rec["name"] or rid).split())[:256] or rid[:256]
+        row=dict(id=rid,name=name,type=rec["type"],region=region,state=str(state)[:256])
+        placement=dict(cfg)
+        if cfg.get("placement"):
+            placement["availabilityZone"]=cfg["placement"].get("availabilityZone")
+        if rec["type"]=="AWS::EC2::InternetGateway" and cfg.get("attachments"):
+            placement.update(cfg["attachments"][0])
+            row["state"]=placement.get("state") or row["state"]
+        aws(row,placement,rid)
+        subnets=cfg.get("subnetIds") or [cfg.get("subnetId")]
+        if len(subnets)==1 and subnets[0]:
+            row["subnet"]=subnets[0]
+        for subnet in subnets:
+            if subnet and subnet!=rid:
+                refs.add((subnet,rid))
+        return row
+    cloudnet.aws_index(records,rows,lambda rec:rec["id"],make_row)
     ids={r["id"] for r in rows}
-    if all("error" in c for c in checks):
-        raise api.ReadError("No regional inventory was readable. Check the AWS profile and EC2 read permissions.")
-    if len(rows)>100000 or len(ids)!=len(rows):
+    if len(rows)>100000 or len(ids)!=len(rows) or len(rows)!=sum(c.get("count",0) for c in checks):
         raise api.ReadError("Duplicate IDs or too many records. Choose a smaller scope.")
-    links=[dict(source=a,target=b,kind=k) for a,b,k in sorted(refs) if a in ids and b in ids and a!=b]
-    return dict(account=owner+"."+region,scope="aws-region",rows=rows,checks=checks,connections=links,
-                missing=[c["kind"] for c in checks if "error" in c])
+    links=[dict(source=a,target=b,kind="attachment") for a,b in sorted(refs) if a in ids and b in ids]
+    net=cloudnet.aws_net(records)
+    cloudnet.local_owner(net,owner,account)
+    if progress:
+        progress("Reviewing AWS network configuration locally")
+    cloudnet.review(net,rows,review,links,{account:dict(name=account,mg_path="",state="")})
+    cloudnet.record_coverage(review,net_checks)
+    missing=[c["kind"] for c in checks if "error" in c]
+    return dict(account=account,scope="aws-region",rows=rows,checks=checks,connections=links,review=review,
+                missing=missing)
 
 
 def azure_interface(row, vm, configurations):

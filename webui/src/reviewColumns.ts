@@ -33,6 +33,7 @@ export const catalog: Record<
       hub_family: "Hub family",
       egress: "Egress",
       n_vnets: "#VNets",
+      n_resources: "#Resources",
       prefixes: "Address space",
       n_public: "#Public endpoints",
       n_paas_public: "#PaaS public",
@@ -296,6 +297,11 @@ export const catalog: Record<
   },
 };
 export function title(k: string, p: Snapshot["provider"]) {
+  if (p !== "azure") {
+    if (k === "NSG rules") return p === "aws" ? "Security group rules" : "Firewall rules";
+    if (k === "Listeners") return "Load balancers";
+    if (k === "Endpoints") return p === "aws" ? "VPC endpoints" : "Private Service Connect";
+  }
   return k === "Risk"
     ? hierarchyLabels[p].leaves
     : k === "Networks"
@@ -317,7 +323,7 @@ export function columnsFor(
       subscription: hierarchyLabels[p].leaf,
       prefix: "Address prefix",
       workload: "Workload",
-      nsg: "NSG",
+      nsg: p === "aws" ? "Security group" : p === "gcp" ? "Firewall" : "NSG",
       rt: "Route table",
       nat: "NAT",
       egress: "Egress",
@@ -332,6 +338,7 @@ export function columnsFor(
       cols[k] = text
         .replace(/Subscription/g, hierarchyLabels[p].leaf)
         .replace(/VNet/g, networks[p].singular)
+        .replace(/NSG/g, p === "aws" ? "Security group" : "Firewall")
         .replace("Management group", hierarchyLabels[p].group);
   }
   if (!catalog[tab])
