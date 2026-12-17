@@ -52,6 +52,26 @@ class AssessmentTests(unittest.TestCase):
         self.assertNotIn("/subscriptions/other",json.dumps([rows,review]))
         self.assertNotIn("external",json.dumps([rows,review]))
 
+    def test_linked_subscriptions_use_only_cached_account_metadata(self):
+        from nm import facts
+        from uuid import UUID
+        sub, remote, target = (str(UUID(int=i)) for i in (1,2,3))
+        path = "/subscriptions/"+remote+"/resourceGroups/g"
+        data = {"vnets":[dict(peerings=[dict(properties=dict(remoteVirtualNetwork=dict(id=path)))])],
+                "pes":[dict(target=path+"/store")]}
+        with providers.azure_session(sub) as client, patch.object(providers, "run") as call:
+            call.return_value = [dict(id=remote,tenant=target),dict(id=sub,tenant=target)]
+            assessment._tenant_lookup(client, [sub], data, lambda _:None)
+            assessment._tenant_lookup(client, [sub], data, lambda _:None)
+            self.assertEqual(call.call_count,1)
+            self.assertEqual(call.call_args.args[1][:3],["account","list","--all"])
+            self.assertEqual(client.known_tenants,{remote:target})
+        self.assertEqual(facts.hostname("https://shop.blob.example.org:443/path?private=omit"),"shop.blob.example.org")
+        self.assertEqual(facts.hostname("https://user:password@shop.example.org/"),"")
+        item={}
+        facts.exposure(item,{"entry":"https://shop.example.org/a?sig=omit"})
+        self.assertEqual(item,{"entry":"shop.example.org"})
+
     def test_network_scope_fails_closed(self):
         with patch.object(providers,"graph_rows",return_value=[dict(id="/subscriptions/other/bad",
                                                                  subscriptionId="other")]):

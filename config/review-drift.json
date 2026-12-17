@@ -1,0 +1,103 @@
+{
+  "Peerings": {
+    "keys": [
+      "resourceId",
+      "remoteId"
+    ],
+    "fields": [
+      "state",
+      "category",
+      "flags",
+      "use_remote_gw",
+      "gw_transit",
+      "fwd"
+    ],
+    "label": "VNet peering",
+    "added": "New peering recorded. Check its connection state.",
+    "removed": "Peering no longer recorded."
+  },
+  "Hubs": {
+    "keys": [
+      "hubId"
+    ],
+    "fields": [
+      "spokes",
+      "prefixes",
+      "gateway",
+      "state"
+    ],
+    "label": "hub",
+    "added": "New hub network.",
+    "removed": "Hub network no longer seen."
+  },
+  "Gateways": {
+    "keys": [
+      "resourceId",
+      "name",
+      "category"
+    ],
+    "fields": [
+      "gateway",
+      "sku",
+      "role"
+    ],
+    "label": "gateway",
+    "added": "New gateway.",
+    "removed": "Gateway no longer recorded."
+  },
+  "NSG rules": {
+    "keys": [
+      "resourceId",
+      "name",
+      "rule",
+      "direction"
+    ],
+    "fields": [
+      "access",
+      "source",
+      "destination",
+      "ports",
+      "priority",
+      "protocol",
+      "flag",
+      "count"
+    ],
+    "label": "NSG rule",
+    "added": "New NSG rule.",
+    "removed": "NSG rule no longer recorded."
+  },
+  "Public exposure": {
+    "keys": [
+      "resourceId",
+      "name",
+      "mechanism",
+      "resource"
+    ],
+    "fields": [
+      "rating",
+      "protection",
+      "ports",
+      "entry",
+      "count"
+    ],
+    "label": "internet exposure",
+    "added": "New configured internet exposure.",
+    "removed": "Exposure no longer recorded. Check coverage."
+  },
+  "Findings": {
+    "keys": [
+      "code",
+      "resourceId",
+      "resource",
+      "name",
+      "fid"
+    ],
+    "fields": [
+      "rating",
+      "count"
+    ],
+    "label": "finding",
+    "added": "This finding appears in the newer snapshot.",
+    "removed": "This finding is absent from the newer snapshot. Check coverage and resource status."
+  }
+}

@@ -218,6 +218,22 @@ class Session:
     def graph(self, request):
         return self._request(GRAPH, self.sid, json.dumps(request))
 
+    def linked_tenants(self, subscriptions):
+        """One local account-list read. Never contact a linked subscription outside the scope."""
+        try:
+            cached = self.api.run("azure", ["account", "list", "--all", "--query",
+                "[].{id:id,tenant:tenantId}", "-o", "json"])
+        except self.api.ReadError:
+            return {}
+        guid = re.compile(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")
+        result = {}
+        for item in cached if isinstance(cached, list) else ():
+            if isinstance(item, dict):
+                key, tenant = str(item.get("id")).lower(), str(item.get("tenant")).lower()
+                if key in subscriptions and guid.fullmatch(key) and guid.fullmatch(tenant):
+                    result[key] = tenant
+        return result
+
     def get(self, path, subscription):
         # The assessment reader has already checked membership in the selected scope.
         if not re.fullmatch(r"/subscriptions/[^/?]+/[^?#]+\?api-version=[\w.-]+", path, re.I) or (

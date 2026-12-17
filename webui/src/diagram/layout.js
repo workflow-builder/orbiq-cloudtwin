@@ -6,6 +6,9 @@ export const SIZE = {
   hub: [230, 92], cluster: [270, 66], envg: [200, 50], app: [250, 50], sub: [280, 52], vnet: [270, 34], entry: [250, 30],
   internet: [160, 64], onprem: [160, 58], nva: [170, 34], external: [250, 34], siblings: [250, 40], unchanged: [210, 30],
 };
+// Fixed column positions (same as netmap) so columns never shift when a branch opens. A column only moves
+// right when a wider card in the previous column would otherwise overlap it.
+export const COLX = [0, 290, 610, 950, 1220, 1540, 1900, 2250];
 export const COLNAMES = ["Internet · on-prem", "Hubs", "Spoke groups", "Environments", "Subscriptions · app groups", "Subscriptions · VNets", "VNets · exposed services", "Outside scope · unreadable"];
 const COL = { internet: 0, onprem: 0, hub: 1, nva: 1, cluster: 2, siblings: 2, envg: 3, unchanged: 4, app: 4, sub: 5, vnet: 6, entry: 6 };
 export const colOf = (kind) => COL[kind] ?? 7;
@@ -14,22 +17,33 @@ export const colOf = (kind) => COL[kind] ?? 7;
 export const colOfNode = (n) => n.col ?? (n.data.kind === "sub" && n.data.faded ? 7 : colOf(n.data.kind));
 export function assignCols(nodes) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  for (const n of nodes) {
-    const up = byId.get(n.data.up);
-    n.col = n.data.column ?? (up && !n.data.faded ? colOfNode(up) + 1 : colOfNode(n));
-  }
+  const col = (n, depth = 0) => {
+    if (n.col != null) return n.col;
+    const d = n.data;
+    // Network and inventory views place their own columns.
+    if (d.column != null) return (n.col = d.column);
+    let c = d.kind === "sub" && d.faded ? 7 : colOf(d.kind);
+    const up = d.up && byId.get(d.up);
+    if (up && !d.faded && depth < 8 && ["sub", "app", "vnet", "entry", "unchanged"].includes(d.kind)) {
+      const pc = col(up, depth + 1);
+      if (pc >= 2 && pc < 6) c = pc + 1;
+    }
+    return (n.col = Math.min(c, 7));
+  };
+  nodes.forEach((n) => col(n));
   return nodes;
 }
 export const sizeOf = (kind) => SIZE[kind] || [240, 34];
 const SEV = { Critical: 4, High: 3, Medium: 2, Low: 1 };
 const ENVR = ["prd", "pprd", "test", "dev", "sbx", "lab", "decom", "unknown"];
-const GAP = { cluster: 26, siblings: 18, envg: 22, unchanged: 14, app: 22, sub: 22, vnet: 14, entry: 14 };
+const GAP = { cluster: 22, siblings: 18, envg: 14, unchanged: 8, app: 10, sub: 8, vnet: 6, entry: 6 };
 const lab = (n) => String(n.data.label || "");
 const risk = (n) => (SEV[n.data.sev] || 0) * 10 + (SEV[n.data.exp] || 0);
 
 export function layoutLR(nodes, edges) {
   assignCols(nodes);
-  // Size each visible column to its widest card, including mixed-depth branches.
+  // Fixed netmap column positions; only push a column right if the widest card before it would overlap.
+  const inventory = nodes.some((n) => n.data.column != null);
   const widths = new Map();
   for (const n of nodes) {
     const c = colOfNode(n);
@@ -38,9 +52,13 @@ export function layoutLR(nodes, edges) {
   const xOf = new Map();
   let left = 0;
   for (const c of [...widths.keys()].sort((a,b) => a-b)) {
-    xOf.set(c,left);
-    left += widths.get(c) + 86;
+    const x = inventory ? left : Math.max(COLX[c] ?? left, left);
+    xOf.set(c, x);
+    left = x + widths.get(c) + (inventory ? 86 : 40);
   }
+  // Hubs and Internet keep their columns even when the first frame has none of them.
+  if (!xOf.has(0)) xOf.set(0, COLX[0]);
+  if (!xOf.has(1)) xOf.set(1, COLX[1]);
   const pos = {};
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const kids = {};
@@ -57,7 +75,7 @@ export function layoutLR(nodes, edges) {
       (b.data.kind === "app") - (a.data.kind === "app") || risk(b) - risk(a) || lab(a).localeCompare(lab(b));
   };
   Object.values(kids).forEach((l) => l.sort(order));
-  const gapOf = (n) => GAP[n.data.kind] ?? 10;
+  const gapOf = (n) => Math.max(inventory ? 14 : 0, GAP[n.data.kind] ?? 10);
   const memo = {};
   const kidsH = (n) => { const ks = kids[n.id] || []; return ks.reduce((t, k) => t + measure(k) + gapOf(k), 0) - (ks.length ? gapOf(ks[ks.length - 1]) : 0); };
   const measure = (n) => (memo[n.id] ??= Math.max(sizeOf(n.data.kind)[1], kidsH(n)));

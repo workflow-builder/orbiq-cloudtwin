@@ -26,7 +26,12 @@ def tenant(value):
 
 
 def hostname(value):
-    return value if isinstance(value, str) and re.fullmatch(r"(?:[a-zA-Z0-9_-]+\.)+[a-zA-Z0-9-]+", value) else ""
+    if not isinstance(value, str):
+        return ""
+    # PaaS endpoints are reported as URLs (https://name.blob.core.windows.net/); keep only the host, as netmap shows it.
+    m = re.fullmatch(r"(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?([^/:?#\s]+)(?::\d+)?(?:[/?#]\S*)?", value.strip())
+    host = m.group(1) if m else ""
+    return host if re.fullmatch(r"(?:[a-zA-Z0-9_-]+\.)+[a-zA-Z0-9-]+", host) else ""
 
 
 def fields(item, record, keys):
@@ -73,16 +78,17 @@ def capture(result, index, owners, review):
         fact("Subscription risk", s["name"], s, score=s["score"], rating=s["exposure_rating"],
              environment=s["env"], env_src=s.get("env_src"), family=s["hub_family"], severity=s["max_sev"],
              region=s["region"], role=s["role"], egress=s["egress"], findings=s["n_findings"])
-    # Stable primary hub order, including references whose IDs are pseudonymized.
+    # Stable primary hub order. Hub references stay pseudonymized when unreadable, but the hub is labelled
+    # with its VNet name as in netmap: the name comes from the spoke's own peering, which this read returned.
     for order, (_, h) in enumerate(sorted(result.hubs.items())):
-        item = fact("Hubs", h["name"] if h["readable"] else f"Inferred hub {order+1}", h,
+        item = fact("Hubs", h["name"] or f"Inferred hub {order+1}", h,
                     hubOrder=order, family=h["family"], region=h["location"], spokes=h["n_spokes"],
                     gateway="Gateway" if h["er"] else "", state="Readable" if h["readable"] else "Inferred")
         item["hubId"] = ref(h["id"])
         item["er"] = "Yes" if h["er"] else "No"
         if h.get("gateways"):
-            item["gateway"] = clean(", ".join(g.split("/")[-1] if h["readable"] else alias(g) for g in h["gateways"]))
-        if h["readable"] and h.get("prefixes"):
+            item["gateway"] = clean(", ".join(g.split("/")[-1] for g in h["gateways"]))
+        if h.get("prefixes"):
             item["prefixes"] = clean(", ".join(h["prefixes"]))
         if tenant(h.get("tenant")) != "unknown":
             item["tenant"] = tenant(h.get("tenant"))
@@ -114,7 +120,7 @@ def capture(result, index, owners, review):
             continue
         item = fact("Peerings", p["vnet_name"], p, category=p["cls"], state=p["state"],
                     flags=p["flags"], targetTenant=tenant(p["remote_tenant"]),
-                    targetOwner=owners.get(p["remote_sub"]), resource=p["remote_name"] if p["remote_readable"] else "Unreadable")
+                    targetOwner=owners.get(p["remote_sub"]) or p.get("remote_sub"), resource=p["remote_name"] or "Unreadable")
         item.update(resourceId=ref(p["vnet"]), remoteId=ref(p["remote_id"]))
         fields(item,p,"remote_readable sync gw_transit use_remote_gw fwd remote_prefixes")
         if clean(p.get("name")):
@@ -126,7 +132,7 @@ def capture(result, index, owners, review):
         if r:
             fields(r,p,"type_label pna detail")
             if hostname(p.get("fqdn")):
-                r["fqdn"] = clean(p["fqdn"])
+                r["fqdn"] = hostname(p["fqdn"])
             if p.get("vnet_integration"):
                 r["vnet_integration"] = ref(p["vnet_integration"].lower())
     for p in result.pips:
@@ -137,7 +143,7 @@ def capture(result, index, owners, review):
             if address(p.get("ip")):
                 r["ip"] = address(p["ip"])
             if hostname(p.get("fqdn")):
-                r["fqdn"] = clean(p["fqdn"])
+                r["fqdn"] = hostname(p["fqdn"])
     for p in result.pes:
         r = index.get(p["id"])
         if r:
@@ -176,7 +182,7 @@ def capture(result, index, owners, review):
         item = fact("Listeners", a["name"], a, protection=a["waf_mode"], listeners=a["listeners"],
              publicListeners=a["public_listeners"], hosts=a["hosts"])
         fields(item,a,"tier public state")
-        backends = ", ".join(x for x in (a.get("backends") or "").split(", ") if address(x) or hostname(x))
+        backends = ", ".join(filter(None, (address(x) or hostname(x) for x in (a.get("backends") or "").split(", "))))
         if backends:
             item["backends"] = clean(backends)
     for d in result.diag:

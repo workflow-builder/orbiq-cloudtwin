@@ -113,6 +113,14 @@ print(len(app["payload"](snap)))
     .click();
   await page.getByText(/1–100 of 1,099 records/).waitFor();
   const initial = await Promise.all(pages);
+  let prompt = "";
+  page.once("dialog", async (dialog) => {
+    prompt = dialog.message();
+    await dialog.dismiss();
+  });
+  await page.locator("#gbar").getByRole("button", { name: "Expand all", exact: true }).click();
+  assert.match(prompt, /1099 subscriptions/);
+  assert.equal(await page.locator(".nm-cluster").count(), 29);
   assert.equal(
     initial[1].nodes.filter((n) => n.data.kind === "cluster").length,
     29,

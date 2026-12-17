@@ -22,6 +22,7 @@ with ZipFile("dist/orbiq-cloudtwin.pyz", "w") as archive:
         "organization.py":"nm/organization.py",
         **{f"{m}.py":f"nm/{m}.py" for m in ("azure_http","analyze","queries","deepscan","assessment","activity","scoring","policies","networks","facts","graph","views")},
         "assets/scoring.json":"config/scoring.json",
+        "assets/review-drift.json":"config/review-drift.json",
         "assets/__init__.py": None, "assets/index.html": "web/index.html",
         "assets/app.js": "web/app.js", "assets/app.css": "web/app.css",
         "assets/favicon.svg":"web/favicon.svg", "assets/demo.json": "config/demo.json",

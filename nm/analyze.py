@@ -307,7 +307,7 @@ class Analysis:
                               "readable": readable, "prefixes": sorted(v["prefixes"] if v else hub_space[rid]),
                               "gateways": sorted(gws),
                               "location": v["location"] if v else (locs.most_common(1)[0][0] if locs else ""),
-                              "n_spokes": n, "tenant": self.tenant_of(sub_of(rid)) or self.home_tenant}
+                              "n_spokes": n, "tenant": self.tenant_of(sub_of(rid)) or "unknown"}
         fam = defaultdict(int)
         for h in self.hubs.values():
             fam[h["sub"]] += h["n_spokes"]

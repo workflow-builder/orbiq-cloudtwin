@@ -177,7 +177,9 @@ export function Explorer(
   const [hide, filter] = useState<string[]>(savedView?.hide ?? []);
   const [tree, update] = useState(savedView?.tree ?? reset);
   const [api, ready] = useState<CanvasAPI>();
-  const [legend, toggleLegend] = useState(initialLegend);
+  const [legend, toggleLegend] = useState(
+    () => window.innerWidth > 650 && initialLegend(),
+  );
   const [choice, pick] = useState<Card>();
   const [tab, changeTab] = useState(
     hash.get("tab") || (props.compareTo ? "Drift" : "Selection"),
@@ -965,7 +967,20 @@ export function Explorer(
               <button className="ct-side-open" onClick={() => sidebar(!side)}>
                 Scope
               </button>
-              <button onClick={() => update({ ...reset, all: true })}>
+              <button
+                onClick={() => {
+                  // Same guard as netmap: very large expansions freeze the page.
+                  const n = scoped.list.length;
+                  if (
+                    n > 600 &&
+                    !confirm(
+                      `Show all ${n} ${names.leaves.toLowerCase()} individually? The diagram becomes very tall. You can narrow the scope first.`,
+                    )
+                  )
+                    return;
+                  update({ ...reset, all: true });
+                }}
+              >
                 Expand all
               </button>
               <button onClick={() => update({ ...reset, all: false })}>
@@ -1100,6 +1115,14 @@ export function Explorer(
                 onReady={ready}
                 opts={{
                   networkMap: true,
+                  units: {
+                    networkName: net.singular,
+                    networkPlural: net.plural,
+                    ownerUnit:
+                      provider === "azure"
+                        ? "subs"
+                        : names.leaves.toLowerCase(),
+                  },
                   headings: [
                     "Internet · on-prem",
                     "Hubs",

@@ -148,6 +148,8 @@ Use **Network map** for server-side navigation and risk ranking. Smaller snapsho
 
 ## Review changes and scores
 
+- **Drift** also compares recorded peerings, hubs, gateways, NSG rules, exposures and findings. A closed finding means it was absent from the later snapshot. Check coverage before concluding it was fixed.
+- For linked Azure subscriptions, CloudTwin uses the CLI account cache. It leaves the tenant unknown when that cache has no match.
 - In **Drift**, select an earlier snapshot and choose **Read activity**. Azure uses Resource Graph, AWS uses CloudTrail and Google Cloud uses Admin Activity logs. Matching events show the actor, time and operation. The local lookup is temporary. **Include activity and actor identities** adds the selected comparison to an upload. Publish both snapshots to see it in ORBIQ.
 - In **Reports → Offline rescoring**, adjust the weights, production multiplier or rating thresholds. The preview updates both snapshots. **Restore captured scores** resets it. For a permanent copy, save numeric overrides such as `{"storage_blob_public": 10}` in `weights.json` and run the commands below.
 
@@ -183,7 +185,7 @@ From the repository root on macOS or Linux with OpenSSL 3, run `python3 tests/be
 
 ## Publish to ORBIQ
 
-1. Choose **Publish to ORBIQ** locally and review the full snapshot, including resource names, IDs, IP addresses, network prefixes, ports, target tenant IDs, listener hosts, gateway backends, DNS records, NSG rules, workspaces and finding evidence. Filters do not limit uploads.
+1. Choose **Publish to ORBIQ** locally and review the full snapshot, including resource names, IDs, linked subscription IDs, inferred hub names, IP addresses, network prefixes, ports, target tenant IDs, listener hosts, gateway backends, DNS records, NSG rules, workspaces and finding evidence. Filters do not limit uploads.
 2. Follow the sign-in link to **Infrastructure → CloudTwin**. Choose **Connect CLI → Generate upload code**.
 3. Paste the single-use code locally and confirm within five minutes. Refresh the hosted console to see your snapshot.
 

@@ -166,6 +166,7 @@ export const snapshotFields = z
             flags: field.optional(),
             targetTenant: field.optional(),
             targetOwner: field.optional(),
+            subscription: field.optional(),
             subnets: field.optional(),
             listeners: field.optional(),
             publicListeners: field.optional(),

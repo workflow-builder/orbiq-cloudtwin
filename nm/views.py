@@ -156,6 +156,8 @@ class Model:
                     category=r.get("category",""), mechanism=r.get("mechanism",""), rating=r["rating"] if r.get("rating") in RANK else ""))
         if not self.subs:
             self.subs[account] = self.subscription({}, account)
+        # Azure snapshots captured before 0.13 have no hub, peering or risk facts, so the hub column stays empty.
+        self.legacy = bool(self.vnets) and not (risks or self.peerings or self.hubs)
         for sub, target, tenant, flag in endpoints:
             if target in self.subs:
                 self.pe_pairs[sub,target] += 1
@@ -256,6 +258,69 @@ def drift_sql(sid, base):
     return sql, (base,sid,base,sid)
 
 
+# The hosted query uses the same identity and comparison fields.
+REVIEW_DRIFT = assessment.config("review-drift.json")
+
+
+def review_drift(conn, sid, base):
+    """Compare review records, retaining duplicates and isolating subscription owners."""
+    def load(snap):
+        out = {}
+        occurrences = Counter()
+        for section, owner, body in conn.execute(
+                "SELECT section,owner,body FROM view_rows WHERE sid=? AND section IN (%s) ORDER BY section,n"
+                % ",".join("?"*len(REVIEW_DRIFT)), (snap,*REVIEW_DRIFT)):
+            r = json.loads(body)
+            key = (section, owner, *(str(r.get(k, "")) for k in REVIEW_DRIFT[section]["keys"]))
+            occurrences[key] += 1
+            out[key, occurrences[key]] = (section, owner, r)
+        return out
+    old, new = load(base), load(sid)
+    rows, removed, added = [], [], set()
+    def emit(change, section, owner, r, fields="", before="", after=""):
+        spec = REVIEW_DRIFT[section]
+        label = spec["label"]
+        if section == "Peerings":
+            name = f"{r.get('name','')} -> {r.get('resource','')}"
+        elif section == "Findings":
+            name = f"{r.get('code','')} {r.get('name','')}: {r.get('resource','')}".strip()
+        elif section == "NSG rules" and r.get("rule"):
+            name = f"{r['name']} / {r['rule']}"
+        else:
+            name = r.get("resource") or r.get("name", "")
+        shown = {"Added":"Opened", "Removed":"Closed"}.get(change, change) if section=="Findings" else change
+        row = dict(change=shown, type=label, name=name, owner=owner, fields=fields, before=before, after=after,
+                   id=r.get("resourceId") or r.get("hubId") or "", rating=r.get("rating", ""),
+                   meaning=spec.get(change.lower(), "Recorded configuration changed."))
+        if r.get("subscription"):
+            row["subscription"] = r["subscription"]
+        rows.append(row)
+
+    for key, item in new.items():
+        section, owner, r = item
+        if key not in old:
+            emit("Added", *item)
+            if section == "Peerings" and r.get("resourceId") and r.get("remoteId"):
+                added.add(r["resourceId"]+"|"+r["remoteId"])
+            continue
+        o = old[key][2]
+        diff = [f for f in REVIEW_DRIFT[section]["fields"] if str(o.get(f, "")) != str(r.get(f, ""))]
+        if diff:
+            emit("Changed", section, owner, r, ", ".join(diff),
+                 " · ".join(f"{f} = {o.get(f, '—')}" for f in diff), " · ".join(f"{f} = {r.get(f, '—')}" for f in diff))
+    for key, item in old.items():
+        if key in new:
+            continue
+        section, owner, r = item
+        emit("Removed", *item)
+        if section == "Peerings" and r.get("resourceId") and r.get("remoteId"):
+            removed.append(dict(sub=owner, vnet=r["resourceId"], vnet_name=r["name"],
+                                remote_id=r["remoteId"], remote_name=r.get("resource","")))
+    order = {"Added":0,"Opened":0,"Changed":1,"Removed":2,"Closed":2}
+    rows.sort(key=lambda r: (order[r["change"]], r["type"], r["name"]))
+    return rows, removed, added
+
+
 def metric_rows(conn, sid, branches):
     clause,args = scope_filter(list(branches))
     sql = """SELECT section, json_extract(body,'$.rating'),json_extract(body,'$.code'),
@@ -267,7 +332,7 @@ def metric_rows(conn, sid, branches):
                         for t,r,c,s,n,v in conn.execute(sql+clause+" GROUP BY 1,2,3,4,5",(sid,*args))])
 
 
-def table(conn, sid, base, branches, req, model):
+def table(conn, sid, base, branches, req, model, review="[]"):
     name = req["table"]
     offset = req.get("offset", 0)
     term = req.get("search","").strip().lower()
@@ -286,7 +351,12 @@ def table(conn, sid, base, branches, req, model):
         return dict(rows=[{k:v for k,v in model.subs[key].items() if k!="hub_ids"} for key in ids[offset:offset+take]], total=len(ids))
     if name == "Drift" and base:
         sql, args = drift_sql(sid,base)
-        sql = "SELECT body,change,prior FROM ("+sql+") WHERE 1=1"
+        # Sort, filter and page inventory and review changes together. The compact
+        # review delta is cached per viewer, never the full pair of snapshots.
+        sql = ("SELECT body,change,prior FROM (SELECT *, 0 AS part FROM (" + sql + ") "
+               "UNION ALL SELECT json_extract(value,'$.owner'),key,value,NULL,"
+               "json_extract(value,'$.change'),1 FROM json_each(?)) WHERE 1=1")
+        args += (review,)
         if branches:
             sql += " AND owner IN (SELECT value FROM json_each(?))"
             args += (json.dumps(list(branches)),)
@@ -327,7 +397,7 @@ def table(conn, sid, base, branches, req, model):
             sql += " AND instr(lower("+col(key)+"),lower(?))>0"
             args += (value,)
     total = conn.execute("SELECT count(*) FROM ("+sql+")", args).fetchone()[0]
-    order = "rid" if name == "Drift" and base else "n"
+    order = "part,rid" if name == "Drift" and base else "n"
     if sort:
         key = col(sort)
         if sort in ("score","exposureScore","priority","count","settings","spokes","subnets","listeners","publicListeners","ipRules","privateEndpoints") or sort.startswith("n_"):
@@ -340,7 +410,7 @@ def table(conn, sid, base, branches, req, model):
     rows = []
     for body, change, prior in conn.execute(sql+" ORDER BY "+order+" LIMIT ? OFFSET ?", (*args,take,offset)):
         row = json.loads(body)
-        if change:
+        if change and "change" not in row:
             old = json.loads(prior) if prior else {}
             fields = ", ".join(k for k in sorted(row.keys() | old.keys()) if row.get(k)!=old.get(k)) if old else ""
             row = dict(change=change, fields=fields, **row)
@@ -430,7 +500,11 @@ class Views:
     def changes(self, conn, sid, base, branches):
         if self.delta_key != (sid,base):
             sql,args=drift_sql(sid,base)
-            self.delta=dict(conn.execute("SELECT owner,count(*) FROM ("+sql+") GROUP BY owner",args))
+            delta=Counter(dict(conn.execute("SELECT owner,count(*) FROM ("+sql+") GROUP BY owner",args)))
+            rows, self.peer_removed, self.peer_added = review_drift(conn, sid, base)
+            delta.update(r["owner"] for r in rows)
+            self.review = json.dumps(rows,ensure_ascii=False,separators=(",",":"))
+            self.delta=dict(delta)
             self.delta_key=(sid,base)
         return sum(n for k,n in self.delta.items() if not branches or k in branches)
 
@@ -439,21 +513,31 @@ class Views:
         base = str(uuid.UUID(req["base"])) if req.get("base") else None
         branches = set(strings(req,"branches"))
         op = req["op"]
+        # The lock only guards indexing and the shared caches (model, counts, drift). Every request has its own
+        # SQLite connection, so page, count and investigation queries run in parallel instead of queueing behind
+        # one another (rapid expand clicks and table paging used to wait for each other).
         with self.lock:
             meta = ensure(conn, sid)
             if base and (base==sid or ensure(conn,base)!=meta):
                 raise ValueError("Different source")
-            if op=="metrics":
-                return metric_rows(conn,sid,branches)
+        if op=="metrics":
+            return metric_rows(conn,sid,branches)
+        if op=="counts" and not base:
+            return dict(tabs=dict(counts(conn,sid,list(branches))))
+        if op in ("chain","blast"):
+            return investigation(conn,sid,req["resource"],op)
+        if op=="table" and req["table"]!="Risk":
+            review = "[]"
+            if base and req["table"]=="Drift":
+                with self.lock:
+                    self.changes(conn,sid,base,branches)
+                    review = self.review
+            return table(conn,sid,base,branches,req,None,review)
+        with self.lock:
             if op=="counts":
                 tabs=dict(counts(conn,sid,list(branches)))
-                if base:
-                    tabs["Drift"]=self.changes(conn,sid,base,branches)
+                tabs["Drift"]=self.changes(conn,sid,base,branches)
                 return dict(tabs=tabs)
-            if op in ("chain","blast"):
-                return investigation(conn,sid,req["resource"],op)
-            if op=="table" and req["table"]!="Risk":
-                return table(conn,sid,base,branches,req,None)
             if self.sid!=sid:
                 self.model=Model(conn,sid,meta[0])
                 self.sid=sid
@@ -473,14 +557,20 @@ class Views:
                 self.count_key=(sid,branches)
             tabs=dict(self.counts, Risk=len(scope))
             delta=None
+            changed=[]
             if base:
                 tabs["Drift"]=self.changes(conn,sid,base,branches)
-                delta=dict(subs=self.delta,base=base)
-            focus=req.get("focus")
-            if focus and (not isinstance(focus,str) or len(focus)>4096):
-                raise ValueError("Invalid focus")
-            result=graph.build(m,scope,req.get("group","mg"),strings(req,"expand"),req.get("all"),
-                strings(req,"open"),strings(req,"layers"),focus,min(3,max(1,int(req.get("hops",1)))),delta,
-                strings(req,"collapse"),strings(req,"hide"),req.get("changesOnly"))
-            types=Counter(e["type"] for k in scope for e in m.exp_by_sub[k])
-            return dict(**result,tabs=tabs,types=types,changed=list(self.delta) if base else [])
+                delta=dict(subs=self.delta,base=base,peer_added=self.peer_added,peer_removed=self.peer_removed)
+                changed=list(self.delta)
+        # graph.build only reads the model, so it runs outside the lock.
+        focus=req.get("focus")
+        if focus and (not isinstance(focus,str) or len(focus)>4096):
+            raise ValueError("Invalid focus")
+        result=graph.build(m,scope,req.get("group","mg"),strings(req,"expand"),req.get("all"),
+            strings(req,"open"),strings(req,"layers"),focus,min(3,max(1,int(req.get("hops",1)))),delta,
+            strings(req,"collapse"),strings(req,"hide"),req.get("changesOnly"))
+        types=Counter(e["type"] for k in scope for e in m.exp_by_sub[k])
+        if m.legacy and meta[1]=="azure":
+            result["notes"].insert(0, "This snapshot has no recorded hub or peering details. "
+                                      "Hubs, hub links, risk scores, egress and on-prem layers need a new read.")
+        return dict(**result,tabs=tabs,types=types,changed=changed)

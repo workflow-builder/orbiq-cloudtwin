@@ -485,6 +485,10 @@
 .ct-workspace #cy.ct-with-legend {
   margin-right: 240px;
 }
+/* Float over the network map without changing the viewport on toggle. */
+.ct-workspace .ct-map #cy.ct-with-legend {
+  margin-right: 0;
+}
 .ct-workspace .ct-restore,
 .ct-workspace #legend {
   position: absolute;

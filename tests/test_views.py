@@ -30,6 +30,24 @@ def fixture():
                              dict(kind="attachment", source="gateway", target="shop")])
 
 
+def drift_pair():
+    """Include a duplicate exposure, identical rule names in different scopes and a peering replacement."""
+    old, new = fixture(), fixture()
+    old["resources"][-1]["state"] = "Paused"
+    old["review"][2]["spokes"] = "2"
+    new["review"][0]["rating"] = "High"
+    new["review"][4].update(remoteId="hub", category="spoke-hub", state="Connected", resource="hub")
+    new["review"][4].pop("flags", None)
+    for item, access, code in [(old, "Allow", "A"), (new, "Deny", "B")]:
+        for owner in ("retail","platform"):
+            item["review"].append(dict(table="NSG rules", owner=owner, name="security", rule="same",
+                direction="Inbound", access=access if owner=="retail" else "Deny", count=1))
+        item["review"].append(dict(table="Findings",owner="retail",resourceId="shop",code=code,
+                                   name="Settings",rating="High",count=1))
+    new["review"].append(dict(table="Gateways",owner="platform",name="gw",category="vpn",count=1))
+    return old, new
+
+
 class ServerViews(unittest.TestCase):
     def setUp(self):
         self.conn = sqlite3.connect(":memory:")
@@ -112,6 +130,26 @@ class ServerViews(unittest.TestCase):
             self.query("table",table="Resources",sort="bad sort")
         with self.assertRaises(ValueError):
             self.query("table",table="Resources",take=99999)
+
+    def test_review_drift_scope_and_edges(self):
+        old, self.snap = drift_pair()
+        self.insert(old)
+        self.insert(self.snap)
+        def changes(**kw):
+            return self.query("table", base=old["id"],table="Drift",**kw)
+        full = changes()
+        self.assertEqual(full["total"],9)
+        self.assertEqual(full["rows"],[changes(offset=n,take=1)["rows"][0] for n in range(9)])
+        self.assertEqual(changes(offset=9)["rows"],[])
+        self.assertEqual(changes(where={"type":"NSG rule"})["rows"][0]["before"],"access = Allow")
+        self.assertEqual(changes(where={"type":"internet exposure"})["rows"][0]["after"],"rating = High")
+        self.assertEqual(changes(search="gateway")["total"],1)
+        self.assertEqual({r["change"] for r in changes(where={"type":"finding"})["rows"]},{"Opened","Closed"})
+        self.assertEqual(changes(branches=["retail"])["total"],7)
+        self.assertEqual(self.query("counts",branches=["retail"],base=old["id"])["tabs"]["Drift"],7)
+        result=self.query(base=old["id"],all=True)
+        self.assertEqual(result["tabs"]["Drift"],9)
+        self.assertTrue({"added","removed"} <= {e["data"]["kind"] for e in result["edges"]})
 
     def test_compare_requires_same_source(self):
         other = fixture()

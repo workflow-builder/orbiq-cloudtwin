@@ -23,9 +23,11 @@ function LayerEdge({sourceX:x,sourceY:y,targetX:a,targetY:b,style,markerStart,ma
 }
 const edgeTypes = { layer:LayerEdge };
 
-export function convert(g) {
+export function convert(g, opts = {}) {
+  const networkMap = opts.networkMap;
   const nodes = g.nodes.map((n) => {
     const d = { ...n.data, faded: flag(n.classes, "faded"), changed: flag(n.classes, "changed") };
+    if (networkMap) Object.assign(d, opts.units);
     const k = d.kind === "sub" && d.faded ? "external" : d.kind;
     const [w, h] = sizeOf(d.kind);
     return { id: d.id, type: nodeTypes[k] ? k : "external", data: d, position: { x: 0, y: 0 }, width: w, height: h,
@@ -49,15 +51,20 @@ export function convert(g) {
     const faded = flag(e.classes, "faded");
     const width = kind === "contains" ? 1.6 : kind === "public" || kind === "direct" ? 1.4 :
       Math.min(6, 1.6 + Math.log2(d.count || 1) * 0.8) + (kind === "bypass" ? 1 : 0);
-    const fromInternet = ["public","direct","egress"].includes(kind);
+    const fromInternet = kind === "public" || kind === "direct";
     const dash = flag(e.classes, "xt") || flag(e.classes, "bad") ? "8 5" : DASH[kind];
     const marker = ARROW.has(kind) ? { type: MarkerType.ArrowClosed, color, width: 16, height: 16 } : undefined;
     edges.push({
       id: d.id, source: swap ? d.target : d.source, target: swap ? d.source : d.target,
       sourceHandle: same ? "rs" : "r", targetHandle: same ? "rt" : "l",
-      type: fromInternet && Math.abs(ca-cb)>1 ? "layer" : same || a.data.kind === "hub" ? "default" : "smoothstep",
+      // Same routing as netmap: stepped lines; Internet lines turn right next to the Internet box.
+      type: !networkMap && ["public","egress","direct"].includes(kind) && Math.abs(ca-cb)>1 ? "layer" : same ? "default" : "smoothstep",
       data: { raw: d, kind, color, width, faded },
       ariaLabel: d.label || "Group membership",
+      // Peering lines carry their subscription count ("n") as in netmap.
+      label: !networkMap || kind === "contains" ? undefined : d.label || undefined,
+      labelStyle: { fontSize: 10, fill: "#334155", fontWeight: 600 },
+      labelBgStyle: { fill: "#fff", fillOpacity: 0.9 }, labelBgPadding: [3, 1], labelBgBorderRadius: 3,
       markerEnd: !swap ? marker : undefined, markerStart: swap ? marker : undefined,
       style: { stroke: color, strokeWidth: width, strokeDasharray: dash, opacity: faded ? 0.4 : fromInternet ? 0.45 : 0.9 },
       // Internet lines turn right next to the Internet box, so their vertical trunk runs in the empty gap, not through hubs
@@ -209,20 +216,49 @@ function Inner({ opts, onReady }) {
 
   const canvas = useRef(null);
   const pending = useRef(0);
-  const fitSmart = useCallback((ns, anchor, explicit=false) => {
+  const framed = useRef(false);
+  const fitSmart = useCallback((ns, anchor, explicit=false, changes=false) => {
     const list = ns || rf.getNodes();
     const el = canvas.current;
     if (!list.length || !el?.clientHeight || !el.clientWidth) return;
+    framed.current = true;
     const b = getNodesBounds(list);
-    const width = el.clientWidth - 76;
+    // The legend floats over the canvas, as in netmap. Leave room for it instead of shrinking the canvas.
+    const legendW = opts.networkMap && el.clientWidth > 650 && el.closest(".ct-with-legend") ? 240 : 0;
+    const width = el.clientWidth - 76 - legendW;
     const height = el.clientHeight - 84;
+    if (opts.networkMap) {
+      // Same framing and animation as netmap, so expanding and collapsing glide instead of jumping.
+      const node = anchor && list.find((n) => n.id === anchor.id);
+      if (node) {
+        // Bring the box the user just expanded to the top-left; its children run right and down.
+        const available = el.clientWidth - legendW;
+        const childRight = list.reduce((right, n) => n.data.up === node.id
+          ? Math.max(right, n.position.x + n.width - node.position.x) : right, node.width);
+        const z = Math.min(1, Math.max(rf.getZoom(), 0.7), Math.max(0.5, (available - 48) / childRight));
+        const left = Math.max(24, Math.min(available * 0.3, 380, available - childRight * z - 24));
+        rf.setViewport({ x: left - node.position.x * z, y: 70 - node.position.y * z, zoom: z }, { duration: 350 });
+        return;
+      }
+      if (changes) {
+        // "Open changes": frame the changed subscriptions.
+        const W = el.clientWidth - legendW, H = el.clientHeight;
+        const z = Math.max(0.35, Math.min(1, (W - 80) / (b.width + 80), (H - 120) / (b.height + 120)));
+        rf.setViewport({ x: 40 - b.x * z + Math.max(0, (W - 80 - b.width * z) / 2), y: 80 - b.y * z, zoom: z }, { duration: 400 });
+        return;
+      }
+      // Start top-left at a readable zoom (never shrink a tall tree into a tiny strip); Fit zooms out fully.
+      const W = Math.max(100, el.clientWidth - legendW - 50), H = Math.max(60, el.clientHeight - 90);
+      const zFit = Math.min(W / b.width, H / b.height);
+      const z = explicit ? Math.min(1, zFit) : zFit >= 0.6 ? Math.min(zFit, 1) : Math.max(0.4, Math.min(0.9, W / b.width));
+      rf.setViewport({ x: 24 - b.x * z, y: 70 - b.y * z, zoom: z }, { duration: 250 });
+      return;
+    }
     // Keep the whole tree in view as branches open. Virtualize very large inventories.
     const fit = Math.min(1, width / b.width, height / b.height);
-    // Keep tall directory trees readable. Fit explicitly zooms out to the entire map.
-    const minimum = opts.networkMap && !explicit && fit < 0.6 ? Math.max(0.55, Math.min(0.9, width / b.width)) : 0.001;
-    const z = Math.max(minimum, list.length > 350 && (!explicit || list.length > 3000) ? 0.18 : 0.001, fit);
+    const z = Math.max(list.length > 350 && (!explicit || list.length > 3000) ? 0.18 : 0.001, fit);
     // In a virtualized tree, keep the branch in place when opening a card far down the page.
-    if (anchor && (opts.networkMap || list.length > 350) && z > fit) {
+    if (anchor && list.length > 350 && z > fit) {
       const node = list.find(n=>n.id===anchor.id);
       if (node) {
         const view = rf.getViewport();
@@ -239,7 +275,9 @@ function Inner({ opts, onReady }) {
     });
   }, [rf, opts.networkMap]);
   useEffect(() => {
-    const observer = new ResizeObserver(() => fitSmart());
+    // Frame the map once the canvas has a size. After that, resizing (splitter, legend, window)
+    // keeps the user's pan and zoom on the network map instead of re-fitting.
+    const observer = new ResizeObserver(() => { if (!opts.networkMap || !framed.current) fitSmart(); });
     observer.observe(canvas.current);
     return () => { observer.disconnect(); cancelAnimationFrame(pending.current); };
   }, [fitSmart]);
@@ -249,7 +287,7 @@ function Inner({ opts, onReady }) {
       setData: (g, o = {}) => {
         setChangesOnly(!!o.changes);
         setChangeHubs(o.changeHubs || []);
-        const { nodes: n, edges: e } = convert(g);
+        const { nodes: n, edges: e } = convert(g, opts);
         setHover(null); setSelEdge(null);
         const keepPins = pinsRef.current.filter((p) => n.some((x) => x.id === p));  // keep the selection path across reloads
         setPins(keepPins);
@@ -258,10 +296,11 @@ function Inner({ opts, onReady }) {
         const anchor = prev && { id:prev.id, ...prev.position };
         setNodes(n); setEdges(e);
         cancelAnimationFrame(pending.current);
-        pending.current = requestAnimationFrame(() => {
+        // Two frames, as in netmap: React Flow measures the new boxes before the viewport moves.
+        pending.current = requestAnimationFrame(() => { pending.current = requestAnimationFrame(() => {
           const changed = o.fitChanges ? n.filter((x) => x.data.delta > 0 && ["sub", "vnet", "entry"].includes(x.data.kind)) : [];
-          fitSmart(changed.length ? changed : n,anchor);
-        });
+          fitSmart(changed.length ? changed : n, anchor, false, changed.length > 0);
+        }); });
         return n.length;
       },
       fit: () => fitSmart(undefined,undefined,true),

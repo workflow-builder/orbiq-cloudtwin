@@ -99,6 +99,17 @@ print(len(app["payload"](snap)))
     1,
   );
   await shot("scope");
+  const viewport = () =>
+    page
+      .locator(".react-flow__viewport")
+      .first()
+      .evaluate((el) => el.style.transform);
+  const beforeToggle = await viewport();
+  await page.locator("#legendBtn").click();
+  await page.locator("#legendBody").waitFor({ state: "hidden" });
+  assert.equal(await viewport(), beforeToggle);
+  await page.locator("#legendBtn").click();
+  await page.locator("#legendBody").waitFor();
   assert.equal(await page.locator(".nm-hub").count(), 3);
   assert.match(await page.locator("#top").innerText(), /3 hubs inferred.*yes/);
   assert.match(

@@ -334,10 +334,11 @@ export function CloudTwin({
                   <p>
                     The entire saved snapshot, including all branches, goes to
                     the account that created the code. Review names, resource
-                    IDs, network addresses, listeners, workspace names, target
-                    tenant IDs, NSG rules, DNS records, gateway backends,
-                    finding evidence and ratings before publishing. Local
-                    history and CLI credentials stay on this device.
+                    IDs, linked subscription IDs, network addresses, inferred
+                    hub names, listeners, workspace names, target tenant IDs,
+                    NSG rules, DNS records, gateway backends, finding evidence
+                    and ratings before publishing. Local history and CLI
+                    credentials stay on this device.
                   </p>
                   <a href={lab} rel="noreferrer" target="_blank">
                     Sign in at {new URL(lab!).host} and select Connect CLI ↗

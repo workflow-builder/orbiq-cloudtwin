@@ -136,7 +136,7 @@ print(json.dumps(data))
           await p
             .locator(".nm-sub")
             .filter({ hasText: leaf })
-            .getByTitle("Show or hide resources")
+            .getByTitle("Show / hide VNets and exposed services")
             .click();
           await p.locator(".nm-entry").getByText(/×1/).first().waitFor();
           await p.locator(".nm-sub").getByText(leaf, { exact: true }).click();

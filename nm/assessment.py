@@ -21,11 +21,11 @@ TYPES = {k: {"microsoft.network/"+v} for k,v in NETWORK.items()}
 TYPES.update(paas=set(queries.PAAS_TYPES), infra=set(queries.INFRA_TYPES))
 
 
-def config():
+def config(name="scoring.json"):
     if __package__ in ("nm","cli","packages.cloudtwin.cli") or (not __package__ and Path(__file__).is_file()):
-        file = Path(__file__).resolve().parents[1]/"config"/"scoring.json"
+        file = Path(__file__).resolve().parents[1]/"config"/name
     else:
-        file = importlib.resources.files((__package__+"." if __package__ else "")+"assets")/"scoring.json"
+        file = importlib.resources.files((__package__+"." if __package__ else "")+"assets")/name
     return json.loads(file.read_text(encoding="utf8"))
 
 
@@ -59,9 +59,13 @@ def project(review, index, owners, exposures, findings):
             item.update(resourceId=row["id"], resource=row["name"])
         elif record.get("name") or record.get("resource_name"):
             item["resource"] = clean(record.get("name") or record.get("resource_name"))
-        owner = owners.get(str(record.get("sub") or "").lower())
+        sub = str(record.get("sub") or "").lower()
+        owner = owners.get(sub)
         if owner:
             item["owner"] = owner
+        elif sub:
+            # e.g. APIM-managed load balancers in subscriptions outside the directory: show the ID like netmap.
+            item["subscription"] = clean(sub)
         for k,v in fields.items():
             if clean(v):
                 item[k] = clean(v)
@@ -346,6 +350,32 @@ def collect(api, client, subscriptions, rows, review, hierarchy, progress, deep,
     _review(api, client, subscriptions, rows, review, owners, progress, deep, links, index, data, issue)
 
 
+def _tenant_lookup(client, subscriptions, data, progress):
+    """Use the CLI's cached account metadata for referenced subscriptions only."""
+    lookup = getattr(client, "linked_tenants", None)
+    if not lookup:
+        return
+    visible = {str(s).lower() for s in subscriptions}
+    def sub_of(rid):
+        parts = str(rid or "").lower().split("/")
+        return parts[2] if len(parts) > 2 and parts[1] == "subscriptions" else ""
+    unknown = set()
+    for v in data.get("vnets", []):
+        for p in v.get("peerings") or []:
+            if not isinstance(p, dict):
+                continue
+            props = p.get("properties") or p
+            remote = props.get("remoteVirtualNetwork") if isinstance(props, dict) else None
+            if isinstance(remote, dict):
+                unknown.add(sub_of(remote.get("id")))
+    for pe in data.get("pes", []):
+        unknown.add(sub_of(pe.get("target")))
+    unknown.difference_update(visible, client.known_tenants, {""})
+    if unknown:
+        progress(f"Checking cached tenant metadata for {len(unknown):,} linked subscriptions")
+        client.known_tenants.update(lookup(unknown))
+
+
 def _review(api, client, subscriptions, rows, review, owners, progress, deep, links, index, data, issue):
     if deep:
         # Browser input is escaped before it reaches this point.
@@ -367,6 +397,7 @@ def _review(api, client, subscriptions, rows, review, owners, progress, deep, li
         deepscan.run(Reader(),data,flt=flt,log=progress)
         if any(r["status"]!="ok" for r in data["raw_deep"]):
             issue.add("optional settings")
+    _tenant_lookup(client, subscriptions, data, progress)
     data["tenants"] = [dict(sub=sub, tenant=tenant) for sub,tenant in client.known_tenants.items()
                        if sub not in subscriptions]
     progress("Reviewing Azure configurations locally")
@@ -379,6 +410,9 @@ def _review(api, client, subscriptions, rows, review, owners, progress, deep, li
         env=result.subs.get(analyze.sub_of(key),{}).get("env")
         if env and env!="unknown":
             row["environment"]=env
+    unresolved = sum(1 for p in result.peerings if p["remote_sub"] and p["remote_tenant"] == "unknown")
+    if unresolved:
+        review.append(dict(table="Coverage",name="Peerings with unknown remote tenant",count=unresolved))
     unknown = sum(1 for p in result.pes if p["target_sub"] and p["target_tenant"] == "unknown")
     if unknown:
         review.append(dict(table="Coverage",name="Private endpoints with unknown target tenant",count=unknown))

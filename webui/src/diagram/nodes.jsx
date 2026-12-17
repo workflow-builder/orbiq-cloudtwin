@@ -34,7 +34,7 @@ function Flags({ d }) {
   return (
     <div className="nm-flags">
       {d.delta > 0 && <span className="nm-flag delta" title="Changes since the compared snapshot (see the Drift tab)">Δ {d.delta}</span>}
-      {d.n_exp > 0 && <span className={"nm-flag exp-" + d.exp} title="Configuration exposure records">⚠ {d.n_exp}</span>}
+      {d.n_exp > 0 && <span className={"nm-flag exp-" + d.exp} title="Internet-facing items (configured exposure)">⚠ {d.n_exp} exposed</span>}
       {d.n_bypass > 0 && <span className="nm-flag bypass" title="Spoke-to-spoke peerings inside this group (bypass the hub firewall)">⇄ {d.n_bypass} bypass</span>}
       {d.egressTotals && <span className="nm-flag egress" title={d.egressTotals}>Egress</span>}
       {d.gatewayCount > 0 && <span className="nm-flag gateway" title="Gateway records">{d.gatewayCount} GW</span>}
@@ -67,7 +67,7 @@ export const ClusterNode = memo(({ data: d }) => {
       <div className="bar" style={{ background: "#4338aa" }} />
       <div className="body">
         <div className="t" title={d.label}>{d.label}</div>
-        <div className="meta"><span className="cnt">{d.count} {d.unit}</span><span>{d.n_apps} {d.unit ? "types" : "apps"}</span>{d.n_hubs > 1 && <span>{d.n_hubs} hubs</span>}</div>
+        <div className="meta"><span className="cnt">{d.count} {d.unit || d.ownerUnit || "subs"}</span><span>{d.n_apps} {d.unit ? "types" : "apps"}</span>{d.n_hubs > 1 && <span>{d.n_hubs} hubs</span>}</div>
         <div className="meta" title={d.location}>{d.location || <EnvDots envs={d.envs} />}</div>
       </div>
       <div className="side">
@@ -89,7 +89,7 @@ export const EnvNode = memo(({ data: d }) => {
       <div className="bar" style={{ background: ENV[d.env] || ENV.unknown }} />
       <div className="body">
         <div className="t"><span className="envname" style={{ color: ENV[d.env] || "#475569" }}>{String(d.label).toUpperCase()}</span></div>
-        <div className="meta"><span className="cnt">{d.count} {d.unit}</span><span>{d.n_apps} {d.unit ? "types" : "apps"}</span></div>
+        <div className="meta"><span className="cnt">{d.count} {d.unit || d.ownerUnit || "subs"}</span><span>{d.n_apps} {d.unit ? "types" : "apps"}</span></div>
       </div>
       <div className="side">
         <Sev v={d.sev} />
@@ -110,7 +110,7 @@ export const AppNode = memo(({ data: d }) => {
       <div className="bar" style={{ background: ENV[d.env] || ENV.unknown }} />
       <div className="body">
         <div className="t" title={d.info}>{d.label}</div>
-        <div className="meta"><span className="cnt">{d.count} {d.unit}</span><span>related</span></div>
+        <div className="meta"><span className="cnt">{d.count} {d.unit || d.ownerUnit || "subs"}</span><span>related</span></div>
       </div>
       <div className="side">
         <Sev v={d.sev} />
@@ -125,25 +125,28 @@ export const AppNode = memo(({ data: d }) => {
 
 export const SubNode = memo(({ data: d }) => {
   const cb = useContext(Cb);
+  // Network map cards (built by the server like netmap) carry VNet counts; inventory cards carry items.
+  const net = d.column == null && !d.faded;
   return (
     <div className={cls(d, "nm-card nm-sub")} style={border(d)}>
       <Handles />
-      <Flags d={{...d, delta:0}} />
+      {!net && <Flags d={{...d, delta:0}} />}
       <i className="dot" style={{ background: ENV[d.env] || ENV.unknown }} />
       <div className="body">
         <div className="t" title={d.label}>{d.label}</div>
         <div className="meta">
           <span>{d.location || d.env}</span>
-          {d.count > 0 && <span>{d.count} items</span>}
+          {d.count > 0 && <span>{net ? `${d.count} ${d.count > 1 ? d.networkPlural || "VNets" : d.networkName || "VNet"}` : `${d.count} items`}</span>}
           {d.n_findings > 0 && <span>{d.n_findings} findings</span>}
+          {net && d.n_exp > 0 && <span className={"exptxt exp-" + d.exp} title="Internet-facing items (configured exposure)">⚠ {d.n_exp}</span>}
           {d.delta > 0 && <span className="deltatxt" title="Changes since the compared snapshot">Δ {d.delta}</span>}
         </div>
       </div>
       <div className="side">
         <Sev v={d.sev} />
         {d.expandable !== false && !d.faded && (d.count > 0 || d.n_exp > 0) && (
-          <Btn onClick={() => cb.onToggle && cb.onToggle(d)} title="Show or hide resources">
-            {d.is_open ? "◂ Hide" : "Open ▸"}
+          <Btn onClick={() => cb.onToggle && cb.onToggle(d)} title={net ? `Show / hide ${d.networkPlural || "VNets"} and exposed services` : "Show or hide resources"}>
+            {d.is_open ? "◂ Hide" : net ? `${d.networkPlural || "VNets"} ▸` : "Open ▸"}
           </Btn>
         )}
       </div>
