@@ -9,6 +9,17 @@ const pathField = z
   .min(1)
   .max(4096)
   .regex(/^[^\x00-\x1f\x7f]+$/);
+// Family, pseudonymous identity and the ordered scalar fields in network-drift.json.
+const basis = z
+  .array(
+    z
+      .string()
+      .max(512)
+      .regex(/^[^\x00-\x1f\x7f]*$/),
+  )
+  .min(2)
+  .max(80)
+  .optional();
 const scope = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/);
 const numberWeight = z.number().int().min(0).max(1000);
 const factor = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
@@ -100,6 +111,9 @@ export const snapshotFields = z
               "Log coverage",
             ]),
             name: field,
+            basis,
+            workspaceKey: field.optional(),
+            workspaceSub: field.optional(),
             count: z.number().int().positive().max(1e12),
             category: field.optional(),
             environment: field.optional(),
@@ -155,7 +169,7 @@ export const snapshotFields = z
             source: field.optional(),
             destination: field.optional(),
             flag: field.optional(),
-            er: z.enum(["Yes","No"]).optional(),
+            er: z.enum(["Yes", "No"]).optional(),
             fid: field.optional(),
             detail: field.optional(),
             first_seen: field.optional(),
@@ -210,6 +224,11 @@ export const snapshotFields = z
             region: field,
             type: field,
             state: field,
+            basis,
+            targetId: pathField.max(1024).optional(),
+            serviceType: field.optional(),
+            hostnames: pathField.optional(),
+            missingSubnets: field.optional(),
             network: field.optional(),
             subnet: field.optional(),
             zone: field.optional(),

@@ -5,9 +5,9 @@ import re
 import uuid
 import threading
 if __package__:
-    from . import graph, analyze, assessment
+    from . import graph, analyze, assessment, details
 else:
-    import graph, analyze, assessment
+    import graph, analyze, assessment, details
 
 OWNERS = {"Subscription", "Account", "Project"}
 NETWORKS = {"virtual network", "vnet", "vpc", "vpc network", "microsoft.network/virtualnetworks",
@@ -225,265 +225,25 @@ class Model:
     def primary_hub(self, sub):
         return (self.subs.get(sub,{}).get("hub_ids") or [""])[0]
 
-def scope_filter(branches):
-    if not branches:
-        return "", ()
-    data = json.dumps(branches)
-    return (" AND (section IN ('Coverage','Hubs','Next hops','NVA next hops') "
-            "OR (kind='Endpoints' AND json_extract(body,'$.targetOwner') IN (SELECT value FROM json_each(?))) "
-            "OR (owner IN (SELECT value FROM json_each(?)) "
-            "AND (section!='Connections' OR peer IN (SELECT value FROM json_each(?)))))", (data,data,data))
+if __package__:
+    from .scope import scope_filter, counts
+else:
+    from scope import scope_filter, counts
 
+if __package__:
+    from .diff import drift_sql, review_drift, REVIEW_DRIFT, network_changes
+else:
+    from diff import drift_sql, review_drift, REVIEW_DRIFT, network_changes
 
-def counts(conn, sid, branches):
-    clause, args = scope_filter(branches)
-    out = Counter()
-    for section, kind, n in conn.execute("SELECT section,kind,count(*) FROM view_rows WHERE sid=?"+clause+
-                                         " GROUP BY section,kind", (sid, *args)):
-        out[section] += n
-        if section == "Resources" and kind not in ("Inventory","Owners","Referenced hub"):
-            out[kind] += n
-    return out
+if __package__:
+    from .tables import metric_rows, table
+else:
+    from tables import metric_rows, table
 
-
-def drift_sql(sid, base):
-    # Match the immutable IDs. Query only the requested fields, never either snapshot document.
-    sql = """SELECT a.owner,a.rid,a.body,b.body AS prior,
-             CASE WHEN b.rid IS NULL THEN 'Added' ELSE 'Changed' END AS change
-             FROM view_rows a LEFT JOIN view_rows b ON b.sid=? AND b.section='Resources' AND b.rid=a.rid
-             WHERE a.sid=? AND a.section='Resources' AND (b.rid IS NULL OR b.body!=a.body)
-             UNION ALL SELECT a.owner,a.rid,a.body,NULL,'Removed' FROM view_rows a
-             WHERE a.sid=? AND a.section='Resources' AND NOT EXISTS
-             (SELECT 1 FROM view_rows b WHERE b.sid=? AND b.section='Resources' AND b.rid=a.rid)"""
-    return sql, (base,sid,base,sid)
-
-
-# The hosted query uses the same identity and comparison fields.
-REVIEW_DRIFT = assessment.config("review-drift.json")
-
-
-def review_drift(conn, sid, base):
-    """Compare review records, retaining duplicates and isolating subscription owners."""
-    def load(snap):
-        out = {}
-        occurrences = Counter()
-        for section, owner, body in conn.execute(
-                "SELECT section,owner,body FROM view_rows WHERE sid=? AND section IN (%s) ORDER BY section,n"
-                % ",".join("?"*len(REVIEW_DRIFT)), (snap,*REVIEW_DRIFT)):
-            r = json.loads(body)
-            key = (section, owner, *(str(r.get(k, "")) for k in REVIEW_DRIFT[section]["keys"]))
-            occurrences[key] += 1
-            out[key, occurrences[key]] = (section, owner, r)
-        return out
-    old, new = load(base), load(sid)
-    rows, removed, added = [], [], set()
-    def emit(change, section, owner, r, fields="", before="", after=""):
-        spec = REVIEW_DRIFT[section]
-        label = spec["label"]
-        if section == "Peerings":
-            name = f"{r.get('name','')} -> {r.get('resource','')}"
-        elif section == "Findings":
-            name = f"{r.get('code','')} {r.get('name','')}: {r.get('resource','')}".strip()
-        elif section == "NSG rules" and r.get("rule"):
-            name = f"{r['name']} / {r['rule']}"
-        else:
-            name = r.get("resource") or r.get("name", "")
-        shown = {"Added":"Opened", "Removed":"Closed"}.get(change, change) if section=="Findings" else change
-        row = dict(change=shown, type=label, name=name, owner=owner, fields=fields, before=before, after=after,
-                   id=r.get("resourceId") or r.get("hubId") or "", rating=r.get("rating", ""),
-                   meaning=spec.get(change.lower(), "Recorded configuration changed."))
-        if r.get("subscription"):
-            row["subscription"] = r["subscription"]
-        rows.append(row)
-
-    for key, item in new.items():
-        section, owner, r = item
-        if key not in old:
-            emit("Added", *item)
-            if section == "Peerings" and r.get("resourceId") and r.get("remoteId"):
-                added.add(r["resourceId"]+"|"+r["remoteId"])
-            continue
-        o = old[key][2]
-        diff = [f for f in REVIEW_DRIFT[section]["fields"] if str(o.get(f, "")) != str(r.get(f, ""))]
-        if diff:
-            emit("Changed", section, owner, r, ", ".join(diff),
-                 " · ".join(f"{f} = {o.get(f, '—')}" for f in diff), " · ".join(f"{f} = {r.get(f, '—')}" for f in diff))
-    for key, item in old.items():
-        if key in new:
-            continue
-        section, owner, r = item
-        emit("Removed", *item)
-        if section == "Peerings" and r.get("resourceId") and r.get("remoteId"):
-            removed.append(dict(sub=owner, vnet=r["resourceId"], vnet_name=r["name"],
-                                remote_id=r["remoteId"], remote_name=r.get("resource","")))
-    order = {"Added":0,"Opened":0,"Changed":1,"Removed":2,"Closed":2}
-    rows.sort(key=lambda r: (order[r["change"]], r["type"], r["name"]))
-    return rows, removed, added
-
-
-def metric_rows(conn, sid, branches):
-    clause,args = scope_filter(list(branches))
-    sql = """SELECT section, json_extract(body,'$.rating'),json_extract(body,'$.code'),
-                    json_extract(body,'$.state'),json_extract(body,'$.settings'),
-                    CASE WHEN section='Log coverage' THEN count(DISTINCT rid)
-                         ELSE sum(json_extract(body,'$.count')) END
-             FROM view_rows WHERE sid=? AND section IN ('Findings','Public exposure','Log coverage')"""
-    return dict(groups=[dict(table=t,rating=r,code=c,state=s,settings=n,count=v)
-                        for t,r,c,s,n,v in conn.execute(sql+clause+" GROUP BY 1,2,3,4,5",(sid,*args))])
-
-
-def table(conn, sid, base, branches, req, model, review="[]"):
-    name = req["table"]
-    offset = req.get("offset", 0)
-    term = req.get("search","").strip().lower()
-    if not isinstance(name,str) or len(term)>512 or type(offset) is not int or not 0<=offset<=1000000:
-        raise ValueError("Bad page")
-    take = req.get("take",100)
-    filters = req.get("where",{})
-    sort = req.get("sort","")
-    if (type(take) is not int or not 1<=take<=500 or not isinstance(filters,dict) or len(filters)>64
-            or any(not isinstance(v,str) or len(v)>512 for v in filters.values())
-            or any(not re.fullmatch("[a-zA-Z][a-zA-Z0-9_]{0,60}",k) for k in [*filters,*([sort] if sort else [])])):
-        raise ValueError("Invalid column")
-    if name == "Risk":
-        ids = [k for k in model.risks if (not branches or k in branches) and
-               (not term or term in (model.subs[k]["name"]+" "+k).lower())]
-        return dict(rows=[{k:v for k,v in model.subs[key].items() if k!="hub_ids"} for key in ids[offset:offset+take]], total=len(ids))
-    if name == "Drift" and base:
-        sql, args = drift_sql(sid,base)
-        # Sort, filter and page inventory and review changes together. The compact
-        # review delta is cached per viewer, never the full pair of snapshots.
-        sql = ("SELECT body,change,prior FROM (SELECT *, 0 AS part FROM (" + sql + ") "
-               "UNION ALL SELECT json_extract(value,'$.owner'),key,value,NULL,"
-               "json_extract(value,'$.change'),1 FROM json_each(?)) WHERE 1=1")
-        args += (review,)
-        if branches:
-            sql += " AND owner IN (SELECT value FROM json_each(?))"
-            args += (json.dumps(list(branches)),)
-    else:
-        column = "kind" if name in ("Networks","Endpoints","Subnets","Workspaces","Managed services","Public IPs") else "section"
-        clause, scope = scope_filter(list(branches))
-        if name == "Review rows":
-            sql = "SELECT body,NULL,NULL FROM view_rows WHERE sid=? AND section NOT IN ('Resources','Connections','Activity')"+clause
-            args = (sid,*scope)
-        else:
-            sql = f"SELECT body,NULL,NULL FROM view_rows WHERE sid=? AND {column}=?"+clause
-            args = (sid,name,*scope)
-    if term:
-        sql += " AND instr(lower(body),?)>0"
-        args += (term,)
-    def col(key):
-        if name=="Drift" and base and key=="change":
-            return "change"
-        field = "json_extract(body,'$."+key+"')"
-        if key in ("subscription","management") and name!="Drift":
-            label="name" if key=="subscription" else "management"
-            return ("coalesce("+field+",(SELECT json_extract(o.body,'$."+label+"') FROM view_rows o "
-                "WHERE o.sid=view_rows.sid AND o.section='Resources' AND o.rid=view_rows.owner AND o.kind='Owners' LIMIT 1))")
-        return field
-    if req.get("important") and name=="Findings":
-        sql += " AND json_extract(body,'$.rating') IN ('Critical','High')"
-    if req.get("configured") and name=="Public exposure":
-        sql += " AND coalesce(json_extract(body,'$.mechanism'),'') NOT IN ('Infrastructure public IP','PaaS public-vnet-only')"
-    for key,value in filters.items():
-        if key in ("rating","severity","id","resourceId","networkId","hubId","owner","remoteId","egress_ip","entry") and not (key=="entry" and name=="Public exposure"):
-            if key=="networkId":
-                sql += " AND lower("+col(key)+")=lower(?)"
-                args += (value,)
-                continue
-            sql += " AND "+col(key)+"=?"
-            args += (value,)
-        else:
-            sql += " AND instr(lower("+col(key)+"),lower(?))>0"
-            args += (value,)
-    total = conn.execute("SELECT count(*) FROM ("+sql+")", args).fetchone()[0]
-    order = "part,rid" if name == "Drift" and base else "n"
-    if sort:
-        key = col(sort)
-        if sort in ("score","exposureScore","priority","count","settings","spokes","subnets","listeners","publicListeners","ipRules","privateEndpoints") or sort.startswith("n_"):
-            key = "CAST("+key+" AS REAL)"
-        elif sort in ("rating","severity"):
-            key = "CASE "+key+" WHEN 'Critical' THEN 4 WHEN 'High' THEN 3 WHEN 'Medium' THEN 2 WHEN 'Low' THEN 1 ELSE 0 END"
-        else:
-            key = "lower("+key+")"
-        order = key+(" DESC" if req.get("desc") else " ASC")+" NULLS LAST, "+order
-    rows = []
-    for body, change, prior in conn.execute(sql+" ORDER BY "+order+" LIMIT ? OFFSET ?", (*args,take,offset)):
-        row = json.loads(body)
-        if change and "change" not in row:
-            old = json.loads(prior) if prior else {}
-            fields = ", ".join(k for k in sorted(row.keys() | old.keys()) if row.get(k)!=old.get(k)) if old else ""
-            row = dict(change=change, fields=fields, **row)
-            if old:
-                row["before"] = " · ".join(f"{k} = {old.get(k,'—')}" for k in fields.split(", "))
-                row["after"] = " · ".join(f"{k} = {row.get(k,'—')}" for k in fields.split(", "))
-            row["meaning"] = {"Added":"Newly present in inventory", "Removed":"No longer in inventory",
-                              "Changed":"Recorded configuration or metadata changed"}[change]
-        rows.append(row)
-    return dict(rows=rows,total=total)
-
-
-def investigation(conn, sid, rid, op):
-    if not isinstance(rid,str) or len(rid)>1024:
-        raise ValueError("Bad resource")
-    def one(key):
-        row = conn.execute("SELECT body,owner FROM view_rows WHERE sid=? AND section='Resources' AND rid=?", (sid,key)).fetchone()
-        return (json.loads(row[0]), row[1]) if row else (None,None)
-    start, sub = one(rid)
-    if not start:
-        return dict(rows=[], total=0)
-    # Follow declared relationships only. Peerings describe a potential path, not effective access.
-    seen, frontier = {rid}, [rid]
-    out = []
-    if op=="blast":
-        # Scope membership is context. Only traverse actual connections from those networks.
-        if start.get("category") in OWNERS:
-            frontier=[]
-            for body, in conn.execute("SELECT body FROM view_rows WHERE sid=? AND owner=? AND kind='Networks' ORDER BY n LIMIT 301", (sid,sub)):
-                network=json.loads(body)
-                seen.add(network["id"])
-                frontier.append(network["id"])
-                out.append(dict(hop=0,via="Network in scope",name=network["name"],type=network["type"],
-                                owner=sub,id=network["id"],role=network.get("role",""),egress=network.get("egress","")))
-                if len(out)>=300:
-                    return dict(rows=out,total=len(out),limited=True)
-        else:
-            out.append(dict(hop=0,name=start["name"],type=start["type"],access=start.get("access",""),exposure=start.get("exposure","")))
-    if op == "chain":
-        out.append(dict(hop=0,name=start["name"],type=start["type"],settings=start.get("settings","Unknown")))
-    for depth in range(1,5):
-        if not frontier:
-            break
-        nxt = []
-        for key in frontier:
-            sql = """SELECT body FROM view_rows WHERE sid=? AND section='Connections'
-                     AND rid=? UNION ALL SELECT body FROM view_rows WHERE sid=? AND section='Connections' AND target=?"""
-            for body, in conn.execute(sql,(sid,key,sid,key)):
-                link = json.loads(body)
-                if op=="chain" and (link["kind"] not in ("dependency","attachment") or link["target"]!=key):
-                    continue
-                other = link["target"] if link["source"]==key else link["source"]
-                if other in seen:
-                    continue
-                resource, owner = one(other)
-                if op=="chain" and link["kind"]=="attachment" and resource and resource["type"].lower() not in ("microsoft.network/applicationgateways","microsoft.apimanagement/service","microsoft.network/frontdoors","microsoft.cdn/profiles"):
-                    continue
-                if resource:
-                    seen.add(other)
-                    out.append(dict(hop=depth,via=link["kind"],name=resource["name"],type=resource["type"],
-                                    owner=owner,id=other,settings=resource.get("settings","Unknown")))
-                    if len(out)>=300:
-                        return dict(rows=out,total=len(out),limited=True)
-                    nxt.append(other)
-        frontier = nxt
-    if op == "chain":
-        for body, in conn.execute("""SELECT body FROM view_rows WHERE sid=? AND owner=? AND section='Resources'
-              AND lower(json_extract(body,'$.type'))='microsoft.apimanagement/service' LIMIT 30""", (sid,sub)):
-            r=json.loads(body)
-            if r["id"] not in seen:
-                out.append(dict(hop="Candidate",name=r["name"],type=r["type"],via="Same subscription only",settings=r.get("settings","Unknown")))
-    return dict(rows=out,total=len(out))
-
+if __package__:
+    from .presets import investigation, preset
+else:
+    from presets import investigation, preset
 
 def strings(req, key):
     values = req.get(key,[])
@@ -499,14 +259,18 @@ class Views:
 
     def changes(self, conn, sid, base, branches):
         if self.delta_key != (sid,base):
-            sql,args=drift_sql(sid,base)
-            delta=Counter(dict(conn.execute("SELECT owner,count(*) FROM ("+sql+") GROUP BY owner",args)))
-            rows, self.peer_removed, self.peer_added = review_drift(conn, sid, base)
+            full=network_changes(conn,sid,base)
+            self.network=full is not None
+            delta=Counter()
+            if not full:
+                sql,args=drift_sql(sid,base)
+                delta.update(dict(conn.execute("SELECT owner,count(*) FROM ("+sql+") GROUP BY owner",args)))
+            rows, self.peer_removed, self.peer_added = full or review_drift(conn, sid, base)
             delta.update(r["owner"] for r in rows)
             self.review = json.dumps(rows,ensure_ascii=False,separators=(",",":"))
             self.delta=dict(delta)
             self.delta_key=(sid,base)
-        return sum(n for k,n in self.delta.items() if not branches or k in branches)
+        return sum(n for k,n in self.delta.items() if not k or not branches or k in branches)
 
     def query(self, conn, req):
         sid = str(uuid.UUID(req["id"]))
@@ -520,8 +284,17 @@ class Views:
             meta = ensure(conn, sid)
             if base and (base==sid or ensure(conn,base)!=meta):
                 raise ValueError("Different source")
+        if op=="preset":
+            return preset(conn,sid,req,branches)
         if op=="metrics":
             return metric_rows(conn,sid,branches)
+        if op=="counts" and req.get("selection"):
+            tabs = self.query(conn,{**req,"selection":None})["tabs"]
+            for tab in details.rule_map(req["selection"]):
+                if tab=="Drift" and not base:
+                    continue
+                tabs[tab] = self.query(conn,dict(req,op="table",table=tab,take=1))["total"]
+            return dict(tabs=tabs)
         if op=="counts" and not base:
             return dict(tabs=dict(counts(conn,sid,list(branches))))
         if op in ("chain","blast"):
@@ -531,7 +304,7 @@ class Views:
             if base and req["table"]=="Drift":
                 with self.lock:
                     self.changes(conn,sid,base,branches)
-                    review = self.review
+                    review = (self.review,self.network)
             return table(conn,sid,base,branches,req,None,review)
         with self.lock:
             if op=="counts":
@@ -561,7 +334,7 @@ class Views:
             if base:
                 tabs["Drift"]=self.changes(conn,sid,base,branches)
                 delta=dict(subs=self.delta,base=base,peer_added=self.peer_added,peer_removed=self.peer_removed)
-                changed=list(self.delta)
+                changed=[k for k in self.delta if k]
         # graph.build only reads the model, so it runs outside the lock.
         focus=req.get("focus")
         if focus and (not isinstance(focus,str) or len(focus)>4096):

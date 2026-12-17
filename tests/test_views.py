@@ -4,9 +4,9 @@ import sqlite3
 import unittest
 import uuid
 try:
-    from nm import views
+    from nm import views, reports, scope
 except ModuleNotFoundError:
-    from packages.cloudtwin.cli import views
+    from packages.cloudtwin.cli import views, reports, scope
 
 
 def fixture():
@@ -157,3 +157,76 @@ class ServerViews(unittest.TestCase):
         self.insert(other)
         with self.assertRaises(ValueError):
             self.query(base=other["id"])
+
+def network_pair():
+    snapshots=[]
+    for changed in (False,True):
+        s=fixture()
+        s["review"].extend([
+            dict(table="Coverage",name="Network comparison",count=1,basis=["profile","2" if changed else "1","deep" if changed else "standard","","microsoft.web/sites"]+([] if changed else ["microsoft.old/sites"])),
+            dict(table="Listeners",resourceId="gateway",name="gateway",public="yes",hosts="shop.example.test",count=1),
+            dict(table="Log coverage",resourceId="shop",name="shop",owner="retail",category="App",settings="1",state="ok",workspace="logs",workspaceKey="k",count=1),
+            dict(table="Log coverage",resourceId="gateway",name="gateway",owner="platform",category="Gateway",settings="0",state="ok",count=1),
+        ])
+        for i, dest in enumerate(("retail","platform","ref-extern")):
+            s["resources"].append(dict(id="ep"+str(i),name="ep"+str(i),category="Private endpoint",type="Private endpoint",region="east",state="Recorded",owner="platform",
+                targetOwner=dest,endpointScope="Same subscription" if i==1 else "Cross-subscription",networkId="v2",targetId="shop" if i==0 else "other"))
+        s["resources"][3]["basis"]=["vnets","network","a","spoke","hub","direct" if changed else "nva","1" if changed else "0"]
+        if not changed:
+            s["resources"][3]["missingSubnets"]="2"
+            s["resources"].append(dict(id="previous",name="previous",region="west",state="Recorded",type="Microsoft.Old/sites",category="Managed service",serviceType="microsoft.old/sites",basis=["paas","old","internal","","","",""]))
+        s["resources"][6]["hostnames"]="shop.example.test"
+        s["review"][4]["basis"]=["peerings","link","Connected" if changed else "Disconnected","spoke-spoke","v2","","no"]
+        snapshots.append(s)
+    return snapshots
+
+
+class Parity(unittest.TestCase):
+    def test_report_filters_and_metrics(self):
+        old,new=network_pair()
+        group=scope.resolve(new,["root"],"^v1$",["west"])
+        self.assertEqual(group,{"retail"})
+        with self.assertRaises(ValueError):
+            scope.resolve(new,["missing"])
+        with self.assertRaises(ValueError):
+            scope.resolve(new,match="never-matches")
+        current=scope.subset(new,group)
+        self.assertEqual(reports.metrics(current)["Exposure items rated Critical/High"],2)
+        self.assertEqual(reports.metrics(current)["Checked resources with diagnostic settings (%)"],100)
+        self.assertEqual(reports.metrics(new)["Checked resources with diagnostic settings (%)"],50)
+        self.assertEqual(len([r for r in current["resources"] if r.get("category")=="Private endpoint"]),1)
+        self.assertTrue(all(r.get("id")!="gateway" for r in current["resources"]))
+
+    def test_projection(self):
+        db=sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE snapshots(id TEXT PRIMARY KEY,payload TEXT)")
+        views.schema(db)
+        old,new=network_pair()
+        for snap in (old,new):
+            views.index(db,snap)
+        viewer=views.Views()
+        def read(op,**kw):
+            return viewer.query(db,dict(op=op,id=new["id"],**kw))
+        sel=dict(kind="pe",left=["retail"],right=["platform"])
+        self.assertEqual(read("counts",selection=sel)["tabs"]["Endpoints"],1)
+        self.assertEqual(read("table",table="Endpoints",selection=sel)["rows"][0]["id"],"ep0")
+        self.assertEqual(read("table",table="Endpoints",selection=dict(kind="externalPE",left=["platform"],remote="ref-extern"))["total"],1)
+        self.assertEqual(read("table",table="Endpoints",selection=dict(sel,left=[]))["total"],0)
+        self.assertEqual(read("table",table="Endpoints",selection=dict(sel,left=["retail' OR 1=1 --"]))["total"],0)
+        self.assertEqual(read("table",table="Endpoints",selection=sel,offset=1)["rows"],[])
+        self.assertEqual(read("counts")["tabs"]["Endpoints"],3)
+        self.assertEqual(read("counts",base=old["id"])["tabs"]["Drift"],7)
+        for kind in views.details.RULES:
+            read("counts",base=old["id"],selection=dict(sel,kind=kind))
+        for choice,total in [(sel,0),({"kind":"egress"},2)]:
+            params=dict(base=old["id"],selection=choice)
+            self.assertEqual(read("counts",**params)["tabs"]["Drift"],total)
+            self.assertEqual(read("table",table="Drift",**params)["total"],total)
+        rows=read("table",table="Drift",base=old["id"])["rows"]
+        self.assertEqual(sum(1 for r in rows if r.get("suspect")),2)
+        self.assertEqual({r["fields"] for r in rows},{"coverage","version","collection gap","deep scan","egress","n_subnets_no_nsg","state"})
+        for section,total in dict(paths=1,networks=3,hubs=1,bypass=1,resource=1,exposure=2,integration=0,chain=2,workspaces=1,checked=1,missing=1,focus=2).items():
+            self.assertEqual(read("preset",table=section,resource="shop")["total"],total,section)
+        self.assertEqual(read("preset",table="workspaces",branches=["platform"])["total"],0)
+        self.assertEqual(read("preset",table="search",resource="app",search="shop.example.test")["rows"][0]["id"],"shop")

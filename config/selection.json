@@ -1,0 +1,87 @@
+{
+  "pe": {
+    "Endpoints": "(@owner IN #left AND @targetOwner IN #right) OR (@owner IN #right AND @targetOwner IN #left)",
+    "Drift": "@type = 'private-endpoint' AND ((@owner IN #left AND @targetOwner IN #right) OR (@owner IN #right AND @targetOwner IN #left))"
+  },
+  "externalPE": {
+    "Endpoints": "@owner IN #left AND @targetOwner = :remote",
+    "Drift": "@type = 'private-endpoint' AND (@owner IN #left AND @targetOwner = :remote)"
+  },
+  "external": {
+    "Endpoints": "@targetOwner = :remote OR @targetId = :remote",
+    "Peerings": "@remoteId = :remote OR @targetOwner = :remote",
+    "Drift": "@targetOwner = :remote OR @remoteId=:remote"
+  },
+  "peering": {
+    "Peerings": "@owner IN #left AND @remoteId = :remote AND (:local = '' OR @resourceId = :local)",
+    "Drift": "@type IN ('peering','hub','VNet peering') AND (@remoteId = :remote OR @id = :remote)"
+  },
+  "bypass": {
+    "Peerings": "@owner IN #left AND (@targetOwner IN #right OR @remoteId = :remote) AND (@category <> 'spoke-hub' OR coalesce(@flags,'') <> '')",
+    "Drift": "@type IN ('peering','VNet peering') AND (@targetOwner IN #right OR @remoteId=:remote)"
+  },
+  "public": {
+    "Public exposure": "coalesce(@mechanism,'') NOT IN ('Infrastructure public IP','PaaS public-vnet-only')",
+    "Drift": "@type IN ('exposure','paas','public-ip','finding','internet exposure')"
+  },
+  "entry": {
+    "Public exposure": "@name = :value",
+    "Drift": "@type IN ('exposure','paas','public-ip','finding','internet exposure')"
+  },
+  "egress": {
+    "Subnets": "@egress_ip = :value",
+    "Next hops": "@name = :value",
+    "Egress": "@entry = :value",
+    "Drift": "@type IN ('vnet','subscription')"
+  },
+  "direct": {
+    "Subnets": "@egress = 'direct-internet' AND lower(@workload) IN ('yes','1','true')",
+    "Egress": "@name = 'direct-internet'",
+    "Drift": "@type IN ('vnet','subscription')"
+  },
+  "nva": {
+    "Subnets": "@egress_ip = :value",
+    "Next hops": "@name = :value",
+    "Egress": "@entry = :value",
+    "Drift": "@type IN ('vnet','subscription')"
+  },
+  "nvalink": {
+    "Next hops": "@name = :value",
+    "Drift": "@type IN ('hub','peering','VNet peering') AND (@id = :remote OR @remoteId = :remote)"
+  },
+  "sub": {
+    "Endpoints": "@owner IN #left AND @endpointScope = 'Cross-subscription'",
+    "Public exposure": "coalesce(@mechanism,'') <> 'Infrastructure public IP'"
+  },
+  "vnet": {
+    "Networks": "@id = :local",
+    "Subnets": "lower(@networkId) = lower(:local)",
+    "Endpoints": "lower(@networkId) = lower(:local)",
+    "Peerings": "@resourceId = :local",
+    "Findings": "@resourceId = :local",
+    "Drift": "@id = :local OR @remoteId = :local"
+  },
+  "hub": {
+    "Hubs": "@hubId = :remote",
+    "Next hops": "@hubId = :remote",
+    "Peerings": "@remoteId = :remote",
+    "Drift": "@type IN ('hub','peering','VNet peering') AND (@id = :remote OR @remoteId = :remote)"
+  },
+  "onprem": {
+    "Hubs": "@er = 'Yes' AND (:remote = '' OR @hubId = :remote)",
+    "Gateways": "@category IN ('virtualnetworkgateways','connections','expressroutecircuits','localnetworkgateways') AND (:remote = '' OR @hubId = :remote)",
+    "Drift": "@type = 'gateway'"
+  },
+  "internet": {
+    "Public exposure": "coalesce(@mechanism,'') <> 'Infrastructure public IP'",
+    "Drift": "@type IN ('exposure','paas','public-ip','finding','internet exposure')"
+  },
+  "added": {
+    "Peerings": "@owner IN #left AND (@targetOwner IN #right OR @remoteId = :remote) AND (:local='' OR @resourceId=:local)",
+    "Drift": "@type IN ('peering','VNet peering') AND @change='Added' AND (@targetOwner IN #right OR @remoteId=:remote)"
+  },
+  "removed": {
+    "Peerings": "@owner IN #left AND (@targetOwner IN #right OR @remoteId = :remote) AND (:local='' OR @resourceId=:local)",
+    "Drift": "@type IN ('peering','VNet peering') AND @change='Removed' AND (@targetOwner IN #right OR @remoteId=:remote)"
+  }
+}

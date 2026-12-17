@@ -1296,3 +1296,9 @@
 .ct-workspace .ct-kpis::backdrop{background:#17173666}
 .ct-workspace .ct-kpis pre{white-space:pre-wrap}
 @container (max-width:850px){.ct-workspace #app.ct-map .ct-side-open{display:block}.ct-workspace #app.ct-map #side{top:0}.ct-workspace #app.ct-map{position:relative}}
+
+.ct-workspace .ct-map #tablePane .ct-flat-table { display:contents }
+.ct-workspace .ct-map #tablePane .ct-investigation { flex:1 1 auto;min-height:0;overflow:auto;padding:8px 12px }
+.ct-investigation .ct-section p { font-size:12px;margin:6px 0 }
+.ct-investigation .ct-preview-grid td { max-width:360px;overflow-wrap:anywhere;white-space:normal }
+.ct-investigation h4 { margin:10px 0 }

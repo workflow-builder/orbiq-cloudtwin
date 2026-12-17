@@ -300,10 +300,62 @@ export function Explorer(
     const ids = new Set(activeIds);
     return ids.size ? scoped.list.filter((s) => ids.has(s.sub)) : scoped.list;
   }, [scoped, JSON.stringify(activeIds)]);
+  // Preserve both endpoints. A union of subscriptions alone loses the
+  // relationship represented by an aggregated line.
+  const selection = React.useMemo(() => {
+    if (!selected || released) return;
+    const d = selected;
+    const left = members(edgeA ?? d) ?? [];
+    const right = members(edgeB) ?? [];
+    const ext = String(edgeB?.id ?? d.id);
+    const network = [d, edgeA, edgeB].find((x) => x?.kind === "vnet");
+    const hub = [d, edgeA, edgeB].find((x) => x?.kind === "hub");
+    const entry = [d, edgeA, edgeB].find((x) => x?.kind === "entry");
+    const nva = [d, edgeA, edgeB].find((x) => x?.kind === "nva");
+    const local = String((d.source ? edgeA : network)?.vnet ?? "");
+    const remote = String(
+      hub?.hub ??
+        (ext.startsWith("ext:")
+          ? ext.replace(/^ext:(sub:)?/, "")
+          : (edgeB?.vnet ?? "")),
+    );
+    const value = entry
+      ? entry.id.slice(("pub:" + entry.sub + ":").length)
+      : (nva?.id.slice(4) ?? "");
+    const kind = entry
+      ? "entry"
+      : d.kind === "pe" && ext.startsWith("ext:sub:")
+        ? "externalPE"
+        : d.kind;
+    if (
+      ![
+        "added",
+        "removed",
+        "externalPE",
+        "pe",
+        "external",
+        "peering",
+        "bypass",
+        "entry",
+        "public",
+        "egress",
+        "direct",
+        "nva",
+        "nvalink",
+        "sub",
+        "vnet",
+        "hub",
+        "onprem",
+        "internet",
+      ].includes(kind)
+    )
+      return;
+    return { kind, left, right, local, remote, value };
+  }, [selected, released, edgeA, edgeB, scoped, group]);
   const scopedCounts = useView<{ tabs: Record<string, number> }>(
     browse,
-    !released && picked
-      ? { op: "counts", ...common, branches: activeIds }
+    !released && (picked || selection)
+      ? { op: "counts", ...common, branches: activeIds, selection }
       : null,
   );
   const tableBody = {
@@ -311,6 +363,7 @@ export function Explorer(
     branches: activeIds,
     op: query,
     table: tab,
+    selection,
     search,
     resource,
     where,
@@ -490,7 +543,7 @@ export function Explorer(
   }
   const totals = data?.tabs ?? {};
   const counts =
-    !released && picked
+    !released && (picked || selection)
       ? ({ ...scopedCounts.data?.tabs, Risk: subset.length } as Record<
           string,
           number
@@ -529,6 +582,42 @@ export function Explorer(
   ].filter((k) => Object.hasOwn(cols, k));
   const keys = arranged.filter((k) => !blind[tab]?.includes(k));
   const total = pageData?.total ?? 0;
+  const presetNames: PresetName[] =
+    provider !== "azure"
+      ? []
+      : query === "blast"
+        ? [
+            "resource",
+            "paths",
+            "integration",
+            "exposure",
+            "networks",
+            "bypass",
+            "hubs",
+          ]
+        : query === "chain"
+          ? ["resource", "chain"]
+          : tab === "Log coverage"
+            ? ["checked", "workspaces", "missing"]
+            : [];
+  async function focusInvestigation() {
+    await run(async (c) => {
+      const members = new Set<string>();
+      const tableName = query === "chain" ? "chain" : "focus";
+      for (let offset = 0; ; ) {
+        const data = await browse<Result>(
+          { op: "preset", id, resource, table: tableName, take: 500, offset },
+          c.signal,
+        );
+        for (const row of data.rows)
+          if (row.owner && owners.has(String(row.owner)))
+            members.add(String(row.owner));
+        offset += data.rows.length;
+        if (offset >= data.total || !data.rows.length) break;
+      }
+      if (members.size) setScope({ ...emptyView, branches: [...members] });
+    });
+  }
   const partial = partialReview(snap) || inventoryGaps(snap).length > 0;
   const inferred =
     dir &&
@@ -576,12 +665,12 @@ export function Explorer(
           : text;
       const res = await browse<Result>(
         {
-          op: "table",
+          op: "preset",
           id,
           branches,
-          table: "Resources",
+          table: "search",
+          resource: app ? "app" : "",
           search: name,
-          where: app ? { type: "microsoft.web/sites" } : {},
         },
         c.signal,
       );
@@ -611,35 +700,6 @@ export function Explorer(
     d.source
       ? [edgeA?.label, d.kind, edgeB?.label].filter(Boolean).join(" → ")
       : d.label || d.kind;
-  function sectionFilters(t: string): Record<string, string> {
-    const d = [selected, edgeA, edgeB].find(
-      (x) =>
-        x?.kind === "entry" ||
-        x?.kind === "vnet" ||
-        x?.kind === "hub" ||
-        x?.kind === "nva",
-    );
-    if (d?.kind === "entry" && t === "Public exposure")
-      return { name: d.id.slice(("pub:" + d.sub + ":").length) };
-    if (d?.vnet) {
-      if (t === "Networks") return { id: d.vnet };
-      if (t === "Subnets" || t === "Endpoints") return { networkId: d.vnet };
-      if (t === "Peerings" || t === "Findings") return { resourceId: d.vnet };
-    }
-    if (d?.kind === "hub" && ["Next hops", "Hubs"].includes(t))
-      return { hubId: String(d.hub) };
-    if (d?.kind === "hub" && t === "Peerings")
-      return { remoteId: String(d.hub) };
-    if (d?.kind === "nva") {
-      if (t === "Next hops") return { name: d.id.slice(4) };
-      if (t === "Subnets") return { egress_ip: d.id.slice(4) };
-      if (t === "Egress") return { entry: d.id.slice(4) };
-    }
-    if (selected?.kind === "direct" && t === "Egress")
-      return { name: "direct-internet" };
-    if (selected?.kind === "onprem" && t === "Hubs") return { er: "Yes" };
-    return {};
-  }
   const [hiddenSections, sectionsOff] = useState<string[]>([]);
   function setSections(value: boolean) {
     pane.current
@@ -1215,7 +1275,7 @@ export function Explorer(
                 ) : (
                   <>
                     <div id="tbar">
-                      {selected && picked && !released && (
+                      {selected && (picked || selection) && !released && (
                         <button
                           className="chip"
                           title="Clear table selection"
@@ -1225,9 +1285,18 @@ export function Explorer(
                             page(0);
                           }}
                         >
-                          Tabs filtered to: {nameOf(selected)} ({picked.length}{" "}
-                          {names.leaf.toLowerCase()}
-                          {picked.length === 1 ? "" : "s"}) ✕
+                          Tabs filtered to: {nameOf(selected)}{" "}
+                          {picked
+                            ? "(" +
+                              picked.length +
+                              " " +
+                              (picked.length === 1
+                                ? names.leaf
+                                : names.leaves
+                              ).toLowerCase() +
+                              ")"
+                            : ""}{" "}
+                          ✕
                         </button>
                       )}
                       {tab !== "Selection" && (
@@ -1628,9 +1697,9 @@ export function Explorer(
                                   body={{
                                     ...common,
                                     branches: activeIds,
-                                    where: sectionFilters(t),
+                                    selection,
                                   }}
-                                  open={() => table(t, "", sectionFilters(t))}
+                                  open={() => table(t)}
                                   reveal={reveal}
                                 />
                               ))}
@@ -1638,7 +1707,46 @@ export function Explorer(
                         )}
                       </div>
                     ) : (
-                      <>
+                      <div
+                        className={
+                          presetNames.length
+                            ? "ct-investigation"
+                            : "ct-flat-table"
+                        }
+                      >
+                        {presetNames.length > 0 && (
+                          <>
+                            {query !== "table" && (
+                              <div className="row ct-actions">
+                                <button onClick={focusInvestigation}>
+                                  Show linked subscriptions on map
+                                </button>
+                              </div>
+                            )}
+                            {presetNames.map((kind) => (
+                              <PresetSection
+                                key={JSON.stringify([
+                                  id,
+                                  kind,
+                                  resource,
+                                  activeIds,
+                                ])}
+                                kind={kind}
+                                browse={browse}
+                                id={id}
+                                resource={resource}
+                                branches={activeIds}
+                                owners={owners}
+                                detailed={detailed}
+                              />
+                            ))}
+                            <h4>
+                              {query === "table"
+                                ? "Diagnostic records"
+                                : "Recorded links"}
+                            </h4>
+                          </>
+                        )}
                         {tab === "Drift" && before && (
                           <ActivityTools
                             snap={snap}
@@ -1787,7 +1895,7 @@ export function Explorer(
                             </p>
                           )}
                         </div>
-                      </>
+                      </div>
                     )}
                   </>
                 )}
@@ -1857,16 +1965,18 @@ function detailSections(d: Card, base: boolean) {
     onprem: ["Gateways", "Hubs"],
     nva: ["Next hops", "Subnets", "Egress"],
     nvalink: ["Next hops"],
-    direct: ["Egress"],
-    egress: ["Egress", "Next hops"],
+    direct: ["Subnets", "Egress"],
+    egress: ["Subnets", "Egress", "Next hops"],
     pe: ["Endpoints"],
     peering: ["Peerings", "Risk"],
     bypass: ["Peerings", "Risk"],
+    added: ["Peerings"],
+    removed: ["Peerings"],
     external: ["Peerings", "Endpoints"],
   };
   return [
-    ...(byKind[d.kind] ?? ["Risk", "Findings", "Public exposure", "Networks"]),
     ...(base ? ["Drift"] : []),
+    ...(byKind[d.kind] ?? ["Risk", "Findings", "Public exposure", "Networks"]),
   ];
 }
 function SubscriptionProps({ s }: { s: Subscription }) {
@@ -2037,7 +2147,10 @@ function DetailSection({
       onToggle={(e) => show(e.currentTarget.open)}
     >
       <summary>
-        {title(t, provider)} {important && "· Critical / High "}
+        {t === "Drift"
+          ? "What changed since the comparison snapshot"
+          : title(t, provider)}{" "}
+        {important && "· Critical / High "}
         {data && "(" + format(data.total) + ")"}
       </summary>
       {expanded && (
@@ -2083,6 +2196,178 @@ function DetailSection({
           )}
         </>
       )}
+    </details>
+  );
+}
+
+const presetLabels = {
+  resource: "Resource and network access",
+  paths: "Private paths into the resource",
+  integration: "Outbound VNet integration",
+  exposure: "Configured internet exposure",
+  networks: "Networks directly linked",
+  bypass: "Direct peerings outside the hub",
+  hubs: "Reach through hubs",
+  chain: "Front chain and client IP",
+  checked: "Diagnostic coverage",
+  workspaces: "Workspace destinations",
+  missing: "Resources without diagnostic settings",
+};
+type PresetName = keyof typeof presetLabels;
+function PresetSection({
+  kind,
+  browse,
+  id,
+  resource,
+  branches,
+  owners,
+  detailed,
+}: {
+  kind: PresetName;
+  browse: Browse;
+  id: string;
+  resource: string;
+  branches: string[];
+  owners: Map<string, Subscription>;
+  detailed?: boolean;
+}) {
+  const [offset, page] = useState(0);
+  const [show, expand] = useState(true);
+  const size = 25;
+  const { data, error, retry } = useView<Result>(
+    browse,
+    show
+      ? {
+          op: "preset",
+          table: kind,
+          id,
+          resource,
+          branches,
+          offset,
+          take: size,
+        }
+      : null,
+  );
+  const rows = (data?.rows ?? []).map((row) => {
+    const values: Row = {};
+    for (const [key, value] of Object.entries(row)) {
+      if (key === "id") continue;
+      if (key === "owner")
+        values.Subscription =
+          owners.get(String(value))?.name ?? String(value ?? "");
+      else if (key === "Remote sub" || key === "Workspace subscription")
+        values[key] = owners.get(String(value))?.name ?? value;
+      else values[key] = value;
+    }
+    if (kind === "chain") {
+      const tag = String(row.Hop);
+      const type =
+        tag === "API Management"
+          ? "apimanagement"
+          : tag === "Application Gateway"
+            ? "applicationgateway"
+            : tag === "App Service"
+              ? "web/sites"
+              : "frontdoor";
+      values["Client IP"] = guidance({ type });
+      if (!row.Diagnostics)
+        values.Diagnostics = detailed
+          ? "Not checked"
+          : "Additional settings not recorded";
+      else if (row.Diagnostics === "ok" && String(row.Settings) === "0")
+        values.Diagnostics = "No diagnostic settings";
+    }
+    return values;
+  });
+  const keys = [...new Set(rows.flatMap((r) => Object.keys(r)))].filter((k) =>
+    rows.some((r) => r[k] != null && r[k] !== ""),
+  );
+  return (
+    <details
+      className="ct-section"
+      open={show}
+      onToggle={(e) => expand(e.currentTarget.open)}
+    >
+      <summary>
+        {presetLabels[kind]} {data && "(" + format(data.total) + ")"}
+      </summary>
+      {show &&
+        (error ? (
+          <button onClick={retry}>Retry</button>
+        ) : !data ? (
+          <p>Loading…</p>
+        ) : (
+          <>
+            {kind === "chain" && (
+              <div className="ct-map-note">
+                External proxies such as Akamai are outside this inventory.
+                Check edge logs and trusted forwarded headers to verify the
+                original client.
+                {offset === 0 &&
+                  !rows.some((r) => r.Hop === "Application Gateway") &&
+                  " No matching application gateway is recorded on this page."}
+                {rows.some(
+                  (r) =>
+                    r.Hop === "App Service" &&
+                    r["Public access"] === "public-all",
+                ) &&
+                  " This app allows public access. Check app logs for direct requests."}
+              </div>
+            )}
+            {kind === "hubs" && (
+              <p>
+                Low confidence. Routing and firewall rules determine whether
+                other spokes are reachable.
+              </p>
+            )}
+            {kind === "networks" && (
+              <p>
+                Networks in the resource and private endpoint subscriptions.
+                Membership alone does not establish access.
+              </p>
+            )}
+            {!data.total ? (
+              <p>No matching records in this snapshot.</p>
+            ) : (
+              <div className="ct-preview-grid">
+                <table>
+                  <thead>
+                    <tr>
+                      {keys.map((k) => (
+                        <th key={k}>{k}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((row, i) => (
+                      <tr key={i}>
+                        {keys.map((k) => (
+                          <td key={k}>
+                            <Cell v={row[k]} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {data.total > size && (
+              <div className="row">
+                <button disabled={!offset} onClick={() => page(offset - size)}>
+                  Previous
+                </button>
+                {offset + 1}–{offset + rows.length} of {format(data.total)}
+                <button
+                  disabled={offset + size >= data.total}
+                  onClick={() => page(offset + size)}
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </>
+        ))}
     </details>
   );
 }

@@ -76,6 +76,8 @@ def rescore(snapshot, settings):
             score = round(base * (settings["multiplier"] if row.get("environment")=="prd" else 1))
             weighted += 1
         row.update(score=str(score), rating=rating(score))
+        if row.get("basis", [""])[0]=="exposure":
+            row["basis"][3]=row["rating"]
         key = row.get("resourceId")
         scores[key] = max(scores.get(key,0),score)
     if not total:

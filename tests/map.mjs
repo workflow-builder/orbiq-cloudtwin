@@ -199,6 +199,16 @@ print(len(app["payload"](snap)))
     .getByText("web-3", { exact: true })
     .first()
     .waitFor();
+  const sections = page.locator(".ct-investigation summary");
+  await sections
+    .filter({ hasText: /Front chain and client IP \(1\)/ })
+    .waitFor();
+  const blast = page.getByLabel("Blast radius from a resource");
+  await blast.fill("web-3");
+  await blast.press("Enter");
+  await sections
+    .filter({ hasText: /Private paths into the resource \(0\)/ })
+    .waitFor();
   await page.reload();
   await page.locator(".nm-hub").first().waitFor();
   const back = page.getByRole("button", { name: "Connector", exact: true });

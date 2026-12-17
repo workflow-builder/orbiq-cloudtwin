@@ -1,0 +1,134 @@
+{
+  "subs": {
+    "label": "subscription",
+    "keys": [
+      "sub"
+    ],
+    "fields": [
+      "mg",
+      "env",
+      "role",
+      "egress",
+      "state"
+    ]
+  },
+  "hubs": {
+    "label": "hub",
+    "keys": [
+      "id"
+    ],
+    "fields": [
+      "n_spokes",
+      "prefixes",
+      "gateways",
+      "readable"
+    ]
+  },
+  "vnets": {
+    "label": "vnet",
+    "keys": [
+      "id"
+    ],
+    "fields": [
+      "prefixes",
+      "role",
+      "hub",
+      "egress",
+      "n_subnets_no_nsg"
+    ]
+  },
+  "peerings": {
+    "label": "peering",
+    "keys": [
+      "id"
+    ],
+    "fields": [
+      "state",
+      "cls",
+      "remote_id",
+      "flags",
+      "use_remote_gw"
+    ]
+  },
+  "pips": {
+    "label": "public-ip",
+    "keys": [
+      "id"
+    ],
+    "fields": [
+      "ip",
+      "attached_kind",
+      "attached_id"
+    ]
+  },
+  "exposure": {
+    "label": "exposure",
+    "keys": [
+      "key"
+    ],
+    "fields": [
+      "mechanism",
+      "rating",
+      "protection",
+      "ports"
+    ]
+  },
+  "paas": {
+    "label": "paas",
+    "keys": [
+      "id"
+    ],
+    "fields": [
+      "public_access",
+      "pna",
+      "default_action",
+      "ip_rules",
+      "blob_public"
+    ]
+  },
+  "nsg_rules": {
+    "label": "nsg-rule",
+    "keys": [
+      "nsg",
+      "rule"
+    ],
+    "fields": [
+      "access",
+      "source",
+      "ports",
+      "priority",
+      "direction",
+      "flag"
+    ]
+  },
+  "gateways": {
+    "label": "gateway",
+    "keys": [
+      "id"
+    ],
+    "fields": [
+      "kind",
+      "vnet",
+      "detail"
+    ]
+  },
+  "pes": {
+    "label": "private-endpoint",
+    "keys": [
+      "id"
+    ],
+    "fields": [
+      "target",
+      "status"
+    ]
+  },
+  "findings": {
+    "label": "finding",
+    "keys": [
+      "fid"
+    ],
+    "fields": [
+      "severity"
+    ]
+  }
+}

@@ -34,56 +34,12 @@ def read_summary(path):
     return stamp.astimezone(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00","Z"), rows
 
 
-def workbook(snapshot):
-    try:
-        from openpyxl import Workbook
-        from openpyxl.styles import Font, PatternFill
-    except ImportError:
-        raise ValueError("Excel export requires openpyxl in the connector's Python environment.") from None
-    doc = Workbook()
-    sheet = doc.active
-    sheet.title = "CloudTwin"
-    sheet.freeze_panes = "A2"
-    fields = ["name","type","region","state","id"]
-    fields.extend(sorted({k for row in snapshot["resources"] for k in row} - set(fields)))
-    sheet.append([key.title() for key in fields])
-    for cell in sheet[1]:
-        cell.fill = PatternFill("solid",fgColor="5846DF")
-        cell.font = Font(color="FFFFFF",bold=True)
-        sheet.column_dimensions[cell.column_letter].width = 34
-    for i, row in enumerate(snapshot["resources"],2):
-        sheet.append([row.get(key,"") for key in fields])
-        for col in range(1,len(fields)+1):
-            sheet.cell(i,col).data_type = "s"
-    sheet.auto_filter.ref = sheet.dimensions
-    summary = doc.create_sheet("Snapshot")
-    for key in ("provider","account","scope","capturedAt","id"):
-        summary.append([key,snapshot[key]])
-    summary.column_dimensions["B"].width = 48
-    for key, title, headings in [
-        ("connections","Connections",["source","target","kind"]),
-        ("review","Review",["table","owner","name","count","category","environment","rating","confidence","code","score","policy","resource","resourceId","mechanism","protection","recommendation"]),
-    ]:
-        if key not in snapshot:
-            continue
-        extra = doc.create_sheet(title)
-        extra.freeze_panes = "A2"
-        extra.append([h.title() for h in headings])
-        for i, item in enumerate(snapshot[key],2):
-            extra.append([item.get(h,"") for h in headings])
-            for col in range(1,len(headings)+1):
-                cell = extra.cell(i,col)
-                if isinstance(cell.value,str):
-                    cell.data_type = "s"
-        extra.auto_filter.ref = extra.dimensions
-    path = Path("cloudtwin-"+snapshot["id"]+".xlsx")
-    with path.open("xb") as output:
-        doc.save(output)
-    return path
+if __package__:
+    from .export_xlsx import workbook
+else:
+    from export_xlsx import workbook
 
-
-# Project selected inventory columns only. Never serialize raw tables, addresses,
-# rule bodies, findings evidence, endpoints, tags or provider credentials.
+# Only allowlisted attributes from the selected snapshot. Never serialize raw tables.
 INVENTORY = {
     "subs": ("Subscription", "sub", "state"),
     "vnets": ("Virtual network", "id", "state"),
@@ -120,12 +76,12 @@ def restore_factors(conn, tables, exposures):
     try:
         for key in assessment.queries.DATASETS:
             if "raw_"+key in tables:
-                records = conn.execute(f'SELECT data FROM "raw_{key}" LIMIT 100001')
+                records = conn.execute(f'SELECT data FROM "raw_{key}" LIMIT 250001')
                 data[key] = [json.loads(row[0]) for row in records]
-                if len(data[key])>100000:
+                if len(data[key])>250000:
                     return
         if "raw_deep" in tables:
-            data["raw_deep"]=[dict(r) for r in conn.execute("SELECT * FROM raw_deep LIMIT 100001")]
+            data["raw_deep"]=[dict(r) for r in conn.execute("SELECT * FROM raw_deep LIMIT 250001")]
         found={}
         for e in assessment.evaluate(data).exposure:
             # The reference multiplier distinguishes production from all other environments.
@@ -175,9 +131,9 @@ def read_inventory(path, *, with_review=False):
                        "n_settings","n_pe","n_vnets","n_subnets","sku","tier","public_access","blob_public","type","default_action","ip_rules")
             allowed += {"pes": ("cross_sub",), "gateways": ("kind",)}.get(table, ())
             fields = ", ".join(f'"{k}"' for k in dict.fromkeys(allowed) if k in columns)
-            for raw in conn.execute(f'SELECT {fields} FROM "{table}" LIMIT 100001'):
-                if len(rows) >= 100000:
-                    raise ValueError("More than 100000 inventory rows. No partial snapshot was saved.")
+            for raw in conn.execute(f'SELECT {fields} FROM "{table}" LIMIT 250001'):
+                if len(rows) >= 250000:
+                    raise ValueError("More than 250000 inventory rows. No partial snapshot was saved.")
                 r = {k:str(v).strip() for k,v in dict(raw).items() if v is not None and str(v).strip()}
                 if any(len(v)>256 or any(ord(c)<32 or ord(c)==127 for c in v)
                        for k,v in r.items() if k!="id"):
@@ -242,7 +198,7 @@ def read_inventory(path, *, with_review=False):
                         if isinstance(keys,list) and len(keys)==len(parts):
                             for idx,key in enumerate(reversed(keys),1):
                                 ancestry[str(key).lower()]=" / ".join(parts[:idx])
-                for key, label, full in conn.execute("SELECT id,name,path FROM mgs LIMIT 100001"):
+                for key, label, full in conn.execute("SELECT id,name,path FROM mgs LIMIT 250001"):
                     if not key or not label:
                         continue
                     rows.append(dict(id=digest("mgs",str(key)),name=clean(label),type="Management group",
@@ -257,7 +213,9 @@ def read_inventory(path, *, with_review=False):
                         row = dict(id=digest("vnets",str(nid)), name=clean(name),type="Hub",
                                    state="Referenced only", region="Unreported", category="Hub")
                         rows.append(row)
+                        # A reference and its analysis row must resolve to the same hub.
                         networks[str(nid).lower()] = row
+                        index[str(nid).lower()] = row
                     if row:
                         row["role"] = "hub"
                         if family:
@@ -286,7 +244,7 @@ def read_inventory(path, *, with_review=False):
             def select_fields(table, keys):
                 cols=fields_for(table)
                 sql=", ".join('"'+k+'"' for k in keys if k in cols)
-                return [dict(r) for r in conn.execute(f'SELECT {sql} FROM "{table}" LIMIT 100001')]
+                return [dict(r) for r in conn.execute(f'SELECT {sql} FROM "{table}" LIMIT 250001')]
             owners={key:digest("subs",key) for key in subscriptions}
             def related(table, keys):
                 return select_fields(table,keys) if "id" in fields_for(table) else []
@@ -339,7 +297,7 @@ def read_inventory(path, *, with_review=False):
                 if row.get("category")=="Virtual network":
                     row.update(network=row["name"],networkId=row["id"])
             if "raw_subnets" in tables and "data" in fields_for("raw_subnets"):
-                for record, in conn.execute("SELECT data FROM raw_subnets LIMIT 100001"):
+                for record, in conn.execute("SELECT data FROM raw_subnets LIMIT 250001"):
                     subnet=json.loads(record)
                     parent=index.get(str(subnet.get("vnetId") or "").lower())
                     sid=str(subnet.get("id") or "").lower()
@@ -351,7 +309,7 @@ def read_inventory(path, *, with_review=False):
                     rows.append(item)
                     index[sid]=item
             if "raw_pes" in tables and "data" in fields_for("raw_pes"):
-                for record, in conn.execute("SELECT data FROM raw_pes LIMIT 100001"):
+                for record, in conn.execute("SELECT data FROM raw_pes LIMIT 250001"):
                     pe=json.loads(record)
                     item=index.get(str(pe.get("id") or "").lower())
                     subnet=index.get(str(pe.get("subnet") or "").lower())
@@ -360,7 +318,7 @@ def read_inventory(path, *, with_review=False):
             assessment.relationships(index,related("paas",("id","type","hostnames","fqdn")),
                 related("appgws",("id","hosts","backends")),related("pes",("id","target")),links)
             if {"id","name","type","sub","mechanism"} <= fields_for("exposure"):
-                exposures=select_fields("exposure",("id","name","type","sub","category","env","rating","score","confidence","code","mechanism","protection"))
+                exposures=select_fields("exposure",("id","key","name","type","sub","category","env","rating","score","confidence","code","mechanism","protection","entry","ports","detail"))
                 for e in exposures:
                     rid=str(e["id"]).lower()
                     if not rid or rid in index:
@@ -382,7 +340,7 @@ def read_inventory(path, *, with_review=False):
                 detailed.add("exposure")
                 review.append(dict(table="Coverage",name="Azure configuration review",category="Imported review",count=1))
             if {"resource","resource_name","code","sub"} <= fields_for("findings"):
-                findings=select_fields("findings",("resource","resource_name","code","severity","confidence","env","sub","fid","first_seen","new"))
+                findings=select_fields("findings",("resource","resource_name","code","severity","confidence","env","sub","fid","first_seen","new","evidence"))
                 # NSGs can have a finding without being in a standalone inventory table.
                 for f in findings:
                     rid=str(f["resource"] or "").lower()
@@ -402,9 +360,12 @@ def read_inventory(path, *, with_review=False):
                     index[rid]=row
                 assessment.project(review,index,owners,[],findings)
                 detailed.add("findings")
-            if len(review)>100000:
+            if len(review)>250000:
                 raise ValueError("Too many review records.")
-            # Keep audit totals without transferring rule contents, hostnames, addresses or evidence.
+            prior=set(index)
+            detailed.update(assessment.facts.enrich_import(conn,index,owners,review,fields_for,select_fields))
+            rows.extend(item for key,item in index.items() if key not in prior)
+            # Grouped fallback for older schemas.
             for table, title, dims in [
                 ("findings","Findings",("sub","severity","code")),
                 ("exposure","Public exposure",("sub","type","category","env","rating","confidence","code")),
@@ -449,9 +410,9 @@ def read_inventory(path, *, with_review=False):
                     if sub:
                         item["owner"] = digest("subs", sub)
                     review.append(item)
-                    if len(review)>100000:
+                    if len(review)>250000:
                         raise ValueError("Too many audit groups. No partial snapshot was saved.")
-    if len(rows) > 100000:
+    if len(rows) > 250000:
         raise ValueError("Too many inventory records.")
     if not rows or len({r["id"] for r in rows}) != len(rows):
         raise ValueError("Empty or ambiguous inventory. No snapshot was saved.")
@@ -491,7 +452,7 @@ def compare_rows(old, new):
             for k in sorted(set(row) | set(previous)):
                 # An inherited field change belongs on the subscription once.
                 owner = row.get("owner")
-                if k == "owner" or (k in inherited and owner and owner == previous.get("owner")
+                if k in ("owner","basis") or (k in inherited and owner and owner == previous.get("owner")
                         and owner in earlier and owner in later
                         and earlier[owner].get(k) == previous.get(k)
                         and later[owner].get(k) == row.get(k)):
@@ -511,31 +472,86 @@ def compare_rows(old, new):
             yield names[a], "Declared "+kind, "" if added else names[b], names[b] if added else "", a
 
 
-def write_diff(old, new):
+def write_diff(old, new, network=None):
     import csv
     def safe(value):
+        value = str(value)
         return "'"+value if value.lstrip().startswith(("=", "+", "-", "@")) else value
     output = Path("exports")
     output.mkdir(exist_ok=True,mode=0o700)
     path = output / ("CloudTwin_"+old["id"]+"_"+new["id"]+".csv")
-    changes = list(compare_rows(old,new))
+    if network is None:
+        header = ["Resource","Field","Before","After","ID"]
+        changes = list(compare_rows(old,new))
+    else:
+        header = ["Resource","Type","Change","Field","Before","After","Meaning","ID"]
+        keys = ("name","type","change","fields","before","after","meaning","id")
+        changes = [[row.get(key,"") for key in keys] for row in network]
     with path.open("x",encoding="utf-8",newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["Resource","Field","Before","After","ID"])
+        writer.writerow(header)
         writer.writerows([safe(value) for value in row] for row in changes)
     return len(changes),path
 
 
-def kpi(snapshot, baseline=None):
-    def counts(s):
-        rows=s["resources"]
-        return (len(rows),len({r["type"] for r in rows}),
-                len({r["region"] for r in rows if r["region"]!="Unreported"}),
-                sum(r["state"]=="Unreported" for r in rows))
+NETWORK_METRICS = (
+    'Critical findings',
+    'High findings',
+    'Exposure items rated Critical/High',
+    'PaaS open to all networks (EXP-004)',
+    'NSGs with management ports open to Internet (EXP-001)',
+    'VMs with a public IP (EXP-003)',
+    'VNets with workload subnets egressing directly (NET-006)',
+    'Hub-bypass peerings (NET-001)',
+    'Cross-tenant links (NET-003 + high EXP-008)',
+    'Gateways in spokes (NET-005)',
+    'Orphaned public IPs (EXP-007)',
+    'VNets with workload subnets lacking an NSG (NET-008)',
+    'Public App Gateways not in WAF Prevention (EXP-006)',
+)
+
+def metrics(snapshot):
+    rows = snapshot["resources"]
+    totals = {"Records":len(rows), "Resource types":len({r["type"] for r in rows}),
+              "Reported regions":len({r["region"] for r in rows if r["region"]!="Unreported"}),
+              "Unreported state":sum(r["state"]=="Unreported" for r in rows)}
+    review = snapshot.get("review",[])
+    if not any(r["table"] in ("Public exposure","Subscription risk","Findings","Log coverage") for r in review):
+        return totals
+    codes = ("EXP-004","EXP-001","EXP-003","NET-006","NET-001","NET-003","NET-005","EXP-007","NET-008","EXP-006")
+    counts = [0]*len(NETWORK_METRICS)
+    checked = {}
+    for i,r in enumerate(review):
+        rating, count = r.get("rating"), r.get("count",1)
+        if r["table"]=="Log coverage" and r.get("state")=="ok":
+            checked[r.get("resourceId") or i] = int(r.get("settings") or 0)>0
+        if r["table"]=="Public exposure" and rating in ("Critical","High"):
+            counts[2]+=count
+        if r["table"]!="Findings":
+            continue
+        if rating in ("Critical","High"):
+            counts[0 if rating=="Critical" else 1]+=count
+        code = r.get("code")
+        if code=="EXP-008" and rating=="High":
+            code="NET-003"
+        if code in codes:
+            counts[3+codes.index(code)]+=count
+    totals.update(zip(NETWORK_METRICS,counts))
+    if checked:
+        totals["Checked resources with diagnostic settings (%)"]=round(100*sum(checked.values())/len(checked),1)
+    return totals
+
+
+def kpi_rows(snapshot, baseline=None):
     if baseline and any(baseline[k]!=snapshot[k] for k in ("account","provider","scope")):
         raise ValueError("Choose a baseline from the same source.")
-    values = counts(snapshot)
-    previous = counts(baseline) if baseline else ["—"]*4
+    previous = metrics(baseline) if baseline else {}
+    for title,now in metrics(snapshot).items():
+        then = previous.get(title)
+        yield title,now,then if then is not None else "—",round(now-then,1) if then is not None else "—"
+
+
+def kpi(snapshot, baseline=None):
     print("| Metric | Current | Baseline | Change |\n| --- | ---: | ---: | ---: |")
-    for title,now,then in zip(("Records","Resource types","Reported regions","Unreported state"),values,previous):
-        print("|",title,"|",now,"|",then,"|",now-then if baseline else "—","|")
+    for title,now,then,delta in kpi_rows(snapshot,baseline):
+        print("|",title,"|",now,"|",then,"|",delta,"|")

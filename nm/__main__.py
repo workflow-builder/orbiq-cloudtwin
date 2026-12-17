@@ -23,16 +23,19 @@ import threading
 import uuid
 import webbrowser
 from contextlib import closing
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+if __package__:
+    from .server import Handler as ConsoleHandler, serve
+else:
+    from server import Handler as ConsoleHandler, serve
 from urllib.parse import urlsplit, parse_qs
 
 if __package__:
-    from . import organization, assessment, providers, activity, scoring, policies, networks, views
+    from . import organization, assessment, providers, activity, scoring, policies, networks, views, scope as report_scope
     from .library import library, edit
     from .providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from .reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
 else:
-    import organization, assessment, providers, activity, scoring, policies, networks, views
+    import organization, assessment, providers, activity, scoring, policies, networks, views, scope as report_scope
     from library import library, edit
     from providers import azure_basic_inventory, azure_inventory, inventory, sign_in, TOOLS, check, sessions, project_inventory, ReadError
     from reports import read_summary, read_profile, read_inventory, workbook, write_diff, kpi
@@ -43,41 +46,18 @@ LAB = SITE + "/lab?view=cloud&twin=1"
 LIMIT = 2_000_000
 
 
+if __package__:
+    from .store import connect
+else:
+    from store import connect
+
 def db():
-    HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
-    conn = sqlite3.connect(HOME / "history.sqlite")
-    conn.execute("CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY, captured TEXT, payload TEXT)")
-    conn.execute("CREATE INDEX IF NOT EXISTS snapshot_dates ON snapshots(captured)")
-    conn.execute("CREATE TABLE IF NOT EXISTS catalog (id TEXT PRIMARY KEY, summary BLOB NOT NULL)")
-    conn.execute("""CREATE TRIGGER IF NOT EXISTS forget_summary AFTER DELETE ON snapshots
-                    BEGIN DELETE FROM catalog WHERE id = OLD.id; END""")
-    conn.execute("CREATE TABLE IF NOT EXISTS labels (id TEXT PRIMARY KEY, label TEXT)")
-    conn.execute("CREATE TABLE IF NOT EXISTS saved_views (source TEXT PRIMARY KEY, views TEXT)")
-    views.schema(conn)
-    return conn
+    return connect(HOME)
 
-
-def finding_history(conn, snap):
-    """Carry first-seen dates only across captures of the same source."""
-    findings = [r for r in snap.get("review", ()) if r.get("fid") and r["table"]=="Findings"]
-    if not findings:
-        return
-    previous = conn.execute("""SELECT m.sid FROM view_meta m JOIN snapshots s ON s.id=m.sid
-            WHERE m.account=? AND m.provider=? AND m.scope=? AND s.captured<?
-            AND EXISTS(SELECT 1 FROM view_rows r WHERE r.sid=m.sid AND r.section='Subscription risk')
-            ORDER BY s.captured DESC,s.rowid DESC LIMIT 1""",
-            (snap["account"],snap["provider"],snap["scope"],snap["capturedAt"])).fetchone()
-    prior = {}
-    if previous:
-        prior = dict(conn.execute("""SELECT json_extract(body,'$.fid'),json_extract(body,'$.first_seen')
-             FROM view_rows WHERE sid=? AND section='Findings' AND json_extract(body,'$.fid') IS NOT NULL""",previous))
-    for item in findings:
-        if item.get("first_seen"):
-            continue
-        item["first_seen"] = prior.get(item["fid"]) or snap["capturedAt"]
-        if prior:
-            item["new"] = "No" if item["fid"] in prior else "Yes"
-
+if __package__:
+    from .history import finding_history
+else:
+    from history import finding_history
 
 def save(provider, account, scope, rows, captured=None, missing=None, checks=None, connections=None, review=None, label="", collection=None, settings=None, activity_data=None):
     stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -537,21 +517,7 @@ def console(port=0, browser=True, demo=False):
     if not all(asset(name).is_file() for name in ("app.js", "app.css", "index.html")):
         raise ValueError("Build the console first with npm ci && npm run build.")
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *_):
-            pass
-
-        def send(self, data, mime="application/json", status=200):
-            self.send_response(status)
-            self.send_header("Content-Type", mime)
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
-            self.end_headers()
-            self.wfile.write(data)
-
+    class Handler(ConsoleHandler):
         def authorized(self):
             return self.headers.get("Host") == host and hmac.compare_digest(
                 self.headers.get("X-CloudTwin", "").encode(), token.encode())
@@ -699,19 +665,11 @@ def console(port=0, browser=True, demo=False):
             except (ValueError, KeyError, TypeError, StopIteration, sqlite3.Error, OSError, http.client.HTTPException):
                 self.send(b'{"error":"Upload failed. Check connection, size and code."}', status=400)
 
-    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
-        host = f"127.0.0.1:{server.server_port}"
-        origin = "http://" + host
-        url = origin + "/#" + token
-        print("Private console URL (do not share):",url,flush=True)
-        print("ORBIQ CloudTwin is running locally. Keep this terminal open. Ctrl+C stops the console.",flush=True)
-        if browser:
-            if not webbrowser.open(url):
-                print("Open the private address above in your browser.",flush=True)
-        try:
-            server.serve_forever()
-        finally:
-            print("CloudTwin stopped. Localhost is offline.",flush=True)
+    host = origin = ""
+    def bound(address, url):
+        nonlocal host, origin
+        host, origin = address, url
+    serve(Handler, port, browser, token, bound)
 
 
 def prune(days, confirmed):
@@ -770,8 +728,14 @@ def main():
     diff.add_argument("old")
     diff.add_argument("new")
     stats=commands.add_parser("kpi",help="Print a Markdown KPI table")
-    stats.add_argument("id")
-    stats.add_argument("--compare")
+    excel=commands.add_parser("excel",help="Write a scoped Excel workbook")
+    for report in (stats,excel):
+        report.add_argument("id",nargs="?",help="Saved snapshot ID (default latest)")
+        report.add_argument("--compare",help="Earlier snapshot ID")
+        report.add_argument("--mg",action="append",help="Management group display name, including descendants")
+        report.add_argument("--match",help="Regular expression on subscription or network name")
+        report.add_argument("--region",action="append")
+        report.add_argument("--env",action="append",help="Recorded environment")
     cleanup=commands.add_parser("prune",help="Preview removal of old unlabelled snapshots")
     cleanup.add_argument("--days",type=int,default=90)
     cleanup.add_argument("--yes",action="store_true")
@@ -806,7 +770,7 @@ def main():
     link = commands.add_parser("connections", help="Copy a snapshot with your declared resource links")
     link.add_argument("id")
     link.add_argument("file", type=Path)
-    for cmd in ("publish", "export", "excel"):
+    for cmd in ("publish", "export"):
         commands.add_parser(cmd).add_argument("id")
     args = parser.parse_args()
     if getattr(args, "network", False) and getattr(args, "provider", "azure") != "azure":
@@ -822,7 +786,7 @@ def main():
             print("Checking local CLI settings…", flush=True)
             sessions()
         else:
-            print("ORBIQ CloudTwin 0.15.0 · Local console", flush=True)
+            print("ORBIQ CloudTwin 0.16.0 · Local console", flush=True)
             console(args.port, not args.no_browser)
         return
     if args.cmd == "prune":
@@ -837,13 +801,34 @@ def main():
     elif args.cmd=="activity":
         snaps={s["id"]:s for s in history()}
         print(json.dumps(activity.lookup(snaps[args.old],snaps[args.new],args.profile,args.region,args.project),indent=2))
-    elif args.cmd in ("diff","kpi"):
-        snaps={s["id"]:s for s in history()}
-        if args.cmd=="diff":
-            n,path=write_diff(snaps[args.old],snaps[args.new])
-            print(n,"changes.",path)
-        else:
-            kpi(snaps[args.id],snaps[args.compare] if args.compare else None)
+    elif args.cmd in ("diff","kpi","excel"):
+        with closing(db()) as conn:
+            if args.cmd=="diff":
+                if args.old==args.new or views.ensure(conn,args.old)!=views.ensure(conn,args.new):
+                    raise ValueError("Select two snapshots from the same source.")
+                network=views.network_changes(conn,args.new,args.old)
+                if network is not None:
+                    n,path=write_diff({"id":args.old},{"id":args.new},network[0])
+                else:
+                    n,path=write_diff(stored(conn,args.old),stored(conn,args.new))
+                print(n,"changes.",path)
+            else:
+                sid=args.id or next(conn.execute("SELECT id FROM snapshots ORDER BY captured DESC,rowid DESC LIMIT 1"))[0]
+                snap=stored(conn,sid)
+                selected=report_scope.resolve(snap,args.mg,args.match,args.region,args.env)
+                current=report_scope.subset(snap,selected)
+                prior=report_scope.subset(stored(conn,args.compare),selected) if args.compare else None
+                if args.cmd=="kpi":
+                    kpi(current,prior)
+                else:
+                    drift=None
+                    if prior:
+                        if sid==args.compare or views.ensure(conn,sid)!=views.ensure(conn,args.compare):
+                            raise ValueError("Select two snapshots from the same source.")
+                        network=views.network_changes(conn,sid,args.compare)
+                        if network is not None:
+                            drift=[r for r in network[0] if not selected or not r.get("owner") or r["owner"] in selected]
+                    print(workbook(current,prior,drift))
     elif args.cmd == "connect":
         sign_in(args.provider, args.profile)
     elif args.cmd=="aws-region":
@@ -901,8 +886,6 @@ def main():
             copy = save(snap["provider"], snap["account"], snap["scope"], snap["resources"],
                         snap["capturedAt"], snap.get("missing"), snap.get("checks"), links, snap.get("review"), collection=snap.get("collection"),settings=snap.get("scoring"))
             print("Saved linked snapshot:", copy["id"])
-        elif args.cmd == "excel":
-            print(workbook(snap))
         elif args.cmd == "export":
             path = Path("cloudtwin-" + snap["id"] + ".json")
             with path.open("xb") as f:

@@ -338,7 +338,9 @@ export function columnsFor(
     for (const key of rows.flatMap((r) => Object.keys(r)))
       if (
         !Object.hasOwn(cols, key) &&
-        !["table", "factors", "fixedBase"].includes(key)
+        !["table", "factors", "fixedBase", "basis", "workspaceKey"].includes(
+          key,
+        )
       )
         cols[key] = key
           .replace(/([A-Z])/g, " $1")

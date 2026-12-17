@@ -82,7 +82,7 @@ Use **← Connector** to choose a cloud from scratch. **New snapshot** starts wi
 
 In the saved map, **Scope** filters subscription and VNet names. Save a scope or use **More filters** to narrow the list. Click a box, line or subscription to open **Selection**. The chip above the tables clears the selection filter. Right-click a box for its neighbourhood.
 
-**KPIs** and **Export Excel** use the sidebar scope. **Snapshot bundle** downloads the whole saved snapshot, including hidden branches. Older captures can lack hub references or detailed columns. Choose **New snapshot** to refresh them.
+**KPIs** and **Export Excel** use the sidebar scope. **Snapshot bundle** downloads the whole saved snapshot, including hidden branches, as CloudTwin JSON and a KPI report. Raw provider responses stay out of the bundle. Older captures can lack hub references or detailed columns. Choose **New snapshot** to refresh them.
 
 Local Azure inventory supports up to 250,000 records including the directory and subnets. Large snapshots publish in batches. The local and hosted maps share the same controls.
 
@@ -165,7 +165,7 @@ Use **Network map** for server-side navigation and risk ranking. Smaller snapsho
 
 ## Review changes and scores
 
-- **Drift** also compares recorded peerings, hubs, gateways, NSG rules, exposures and findings. A closed finding means it was absent from the later snapshot. Check coverage before concluding it was fixed.
+- **Drift** compares subscriptions, hubs, VNets, peerings, public IPs, exposures, managed services, NSG rules, gateways, private endpoints and findings. For field-level comparisons, use two Azure network snapshots captured or imported with v0.16.0 or later. Older snapshots keep their inventory and review comparisons. A closed finding means it was absent from the later snapshot. Check coverage before concluding it was fixed.
 - For linked Azure subscriptions, CloudTwin uses the CLI account cache. It leaves the tenant unknown when that cache has no match.
 - In **Drift**, select an earlier snapshot and choose **Read activity**. Azure uses Resource Graph, AWS uses CloudTrail and Google Cloud uses Admin Activity logs. Matching events show the actor, time and operation. The local lookup is temporary. **Include activity and actor identities** adds the selected comparison to an upload. Publish both snapshots to see it in ORBIQ.
 - In **Reports → Offline rescoring**, adjust the weights, production multiplier or rating thresholds. The preview updates both snapshots. **Restore captured scores** resets it. For a permanent copy, save numeric overrides such as `{"storage_blob_public": 10}` in `weights.json` and run the commands below.
@@ -177,6 +177,8 @@ python3 orbiq-cloudtwin.pyz analyze SNAPSHOT_ID --scoring weights.json
 
 AWS Config settings are optional. Google Cloud project reads include reported access settings. Missing policies and inherited controls leave effective access unknown.
 
+For a terminal report, run `python3 orbiq-cloudtwin.pyz kpi` or `python3 orbiq-cloudtwin.pyz excel` beside the download. Both use the latest saved snapshot by default. Add a snapshot ID and optionally `--compare OLD_ID`, `--mg "Group name"`, `--match REGEX`, `--region REGION` or `--env ENV`. Terminal Excel export needs `openpyxl`. The console exports Excel without it.
+
 ## Import an existing NetMap snapshot
 
 Run these commands beside the downloaded file. Replace the path and use one series name per scope.
@@ -186,7 +188,7 @@ python3 orbiq-cloudtwin.pyz import-inventory ./snapshot.sqlite production
 python3 orbiq-cloudtwin.pyz
 ```
 
-Open **View saved snapshots**. Reimport older snapshots to recover the new exposure columns. Publish the new copy to see it in ORBIQ.
+Open **View saved snapshots**. Reimport both snapshots under the same series name to compare the new fields. Publish the new copy to see it in ORBIQ.
 
 For custom links, run `python3 orbiq-cloudtwin.pyz connections SNAPSHOT_ID links.json`. This creates a copy with the supplied link list. Include existing links you want to keep. A dependency runs from consumer to provider.
 
