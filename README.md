@@ -51,29 +51,6 @@ The build creates the same portable file in `dist/`. Only the build needs Node.j
 
 </details>
 
-## Try the demo
-
-Run this in your download folder to explore fictional data without signing in to a cloud account.
-
-```sh
-python3 orbiq-cloudtwin.pyz demo
-```
-
-On Windows, use `py -3 orbiq-cloudtwin.pyz demo`. Press **Ctrl+C** to stop. Run without `demo` to connect your own cloud.
-
-<details>
-<summary><strong>Investigate a storage account or trace a database dependency</strong></summary>
-
-Choose **Microsoft Azure** under **Cloud source**. The built-in demo includes the storage account. The subnet finding appears only in the walkthrough above.
-
-**What changed since the last snapshot?** Open **Public exposure**. Set **Rating** and **Confidence** to **High**. Find `stretailarchive` and compare the count with the baseline.
-
-**What depends on the orders database?** Enter `sqldb-orders` under **Blast radius** and click **Go**. The demo lists `app-checkout` as a direct dependent. Choose **Show on map** to see both subscriptions.
-
-![Azure demo showing app-checkout in one subscription depending on sqldb-orders in another](docs/cloudtwin-demo.gif)
-
-</details>
-
 ## Use your own cloud
 
 Sign in to **one** provider with its CLI. Choose an account with read access.
@@ -221,28 +198,28 @@ AWS Config settings are optional. Google Cloud project reads include reported ac
 
 For a terminal report, run `python3 orbiq-cloudtwin.pyz kpi` or `python3 orbiq-cloudtwin.pyz excel` beside the download. Both use the latest saved snapshot by default. Add a snapshot ID and optionally `--compare OLD_ID`, `--mg "Group name"`, `--match REGEX`, `--region REGION` or `--env ENV`. Terminal Excel export needs `openpyxl`. The console exports Excel without it.
 
-## Import an existing NetMap snapshot
+## Try the demo
 
-Run these commands beside the downloaded file. Replace the path and use one series name per scope.
+Run this in your download folder to explore fictional data without signing in to a cloud account.
 
 ```sh
-python3 orbiq-cloudtwin.pyz import-inventory ./snapshot.sqlite production
-python3 orbiq-cloudtwin.pyz
+python3 orbiq-cloudtwin.pyz demo
 ```
 
-Open **View saved snapshots**. Reimport both snapshots under the same series name to compare the new fields. Publish the new copy to see it in ORBIQ.
+On Windows, use `py -3 orbiq-cloudtwin.pyz demo`. Press **Ctrl+C** to stop. Run without `demo` to connect your own cloud.
 
-For custom links, run `python3 orbiq-cloudtwin.pyz connections SNAPSHOT_ID links.json`. This creates a copy with the supplied link list. Include existing links you want to keep. A dependency runs from consumer to provider.
+<details>
+<summary><strong>Investigate a storage account or trace a database dependency</strong></summary>
 
-```json
-[{"source":"consumer-id","target":"provider-id","kind":"dependency"}]
-```
+Choose **Microsoft Azure** under **Cloud source**. The built-in demo includes the storage account. The subnet finding appears only in the walkthrough above.
 
-The legend shows the full diagram key. Select **Visible only** to match the current diagram.
+**What changed since the last snapshot?** Open **Public exposure**. Set **Rating** and **Confidence** to **High**. Find `stretailarchive` and compare the count with the baseline.
 
-## Test a large Azure read
+**What depends on the orders database?** Enter `sqldb-orders` under **Blast radius** and click **Go**. The demo lists `app-checkout` as a direct dependent. Choose **Show on map** to see both subscriptions.
 
-From the repository root on macOS or Linux with OpenSSL 3, run `python3 tests/benchmark_azure.py`. It compares CLI and HTTPS reads of 248,000 fictional resources across 620 active subscriptions and one inactive subscription on localhost, including the SQLite save. Add `--paced` to test HTTPS with a simulated quota of 15 requests per five seconds. Neither test uses your Azure account.
+![Azure demo showing app-checkout in one subscription depending on sqldb-orders in another](docs/cloudtwin-demo.gif)
+
+</details>
 
 ## Publish to ORBIQ
 
