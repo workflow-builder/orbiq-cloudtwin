@@ -1,6 +1,19 @@
 # ORBIQ CloudTwin
 
-Explore Azure, AWS and Google Cloud inventory in a local browser. Compare snapshots, inspect declared connections and export reports. An ORBIQ account is only needed to publish.
+[![Latest release](https://img.shields.io/github/v/release/workflow-builder/orbiq-cloudtwin)](https://github.com/workflow-builder/orbiq-cloudtwin/releases/latest)
+[![Release asset downloads including checksums](https://img.shields.io/github/downloads/workflow-builder/orbiq-cloudtwin/total?label=asset%20downloads)](https://github.com/workflow-builder/orbiq-cloudtwin/releases)
+[![GitHub stars](https://img.shields.io/github/stars/workflow-builder/orbiq-cloudtwin?style=flat)](https://github.com/workflow-builder/orbiq-cloudtwin/stargazers)
+[![MIT license](https://img.shields.io/badge/license-MIT-4252bb)](LICENSE)
+
+CloudTwin maps Azure, AWS and Google Cloud resources from read-only snapshots. Investigate public exposure, trace dependencies and compare changes locally without an ORBIQ account.
+
+[![Download CloudTwin](https://img.shields.io/badge/Download-.pyz-5244ca?style=for-the-badge)](https://github.com/workflow-builder/orbiq-cloudtwin/releases/latest/download/orbiq-cloudtwin.pyz)
+[![Try the demo](https://img.shields.io/badge/Try_the_demo-08786a?style=for-the-badge)](#try-the-demo)
+[![Star on GitHub](https://img.shields.io/badge/Star_on_GitHub-252940?style=for-the-badge)](https://github.com/workflow-builder/orbiq-cloudtwin#start-of-content)
+
+**What’s exposed in `retail-prod`?** In this fictional Azure subscription, `stretailarchive` allows all networks but blocks anonymous blob access. CloudTwin also flags `snet-checkout` as a subnet without a network security group (NSG).
+
+![CloudTwin walkthrough of retail-prod showing the network and blob access settings for stretailarchive and the NET-008 finding for snet-checkout](docs/azure-investigation.gif)
 
 ## Download and run
 
@@ -17,10 +30,12 @@ CloudTwin opens your latest local snapshot without calling a cloud CLI. Use **Sn
 
 Keep the terminal open. If the browser doesn't open, use the private localhost URL printed in the terminal. Press **Ctrl+C** to stop.
 
-- To explore fictional data, run `python3 orbiq-cloudtwin.pyz demo`. Stop the demo and run without `demo` to connect your cloud.
-- The `serve` and `console` commands use the same startup behavior.
+The `serve` and `console` commands use the same startup behavior.
 
-## Build from source
+Snapshots stay on your computer unless you choose to [publish to ORBIQ](#publish-to-orbiq). Publishing sends the full snapshot, even when the view is filtered.
+
+<details>
+<summary><strong>Build from source</strong></summary>
 
 Install Git, Python 3.10+ and Node.js 20+ with npm. The build downloads and verifies the pinned urllib3 wheel from PyPI once. Run these commands from your projects folder.
 
@@ -33,6 +48,31 @@ python3 dist/orbiq-cloudtwin.pyz
 ```
 
 The build creates the same portable file in `dist/`. Only the build needs Node.js. You can also run `python3 cloudtwin.py` from the repository root after building.
+
+</details>
+
+## Try the demo
+
+Run this in your download folder to explore fictional data without signing in to a cloud account.
+
+```sh
+python3 orbiq-cloudtwin.pyz demo
+```
+
+On Windows, use `py -3 orbiq-cloudtwin.pyz demo`. Press **Ctrl+C** to stop. Run without `demo` to connect your own cloud.
+
+<details>
+<summary><strong>Investigate a storage account or trace a database dependency</strong></summary>
+
+Choose **Microsoft Azure** under **Cloud source**. The built-in demo includes the storage account. The subnet finding appears only in the walkthrough above.
+
+**What changed since the last snapshot?** Open **Public exposure**. Set **Rating** and **Confidence** to **High**. Find `stretailarchive` and compare the count with the baseline.
+
+**What depends on the orders database?** Enter `sqldb-orders` under **Blast radius** and click **Go**. The demo lists `app-checkout` as a direct dependent. Choose **Show on map** to see both subscriptions.
+
+![Azure demo showing app-checkout in one subscription depending on sqldb-orders in another](docs/cloudtwin-demo.gif)
+
+</details>
 
 ## Use your own cloud
 
