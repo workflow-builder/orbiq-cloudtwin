@@ -86,6 +86,12 @@ def preset(conn, sid, req, branches):
     sql=sql.replace(":scope","branch IN (SELECT value FROM json_each(:branches))" if branches else "1=1")
     args=dict(sid=sid,branches=json.dumps(list(branches)),rid=rid,take=take,offset=offset,
               term="%"+term.lower()+"%",query=term if key=="walkItems" else term.lower())
+    if key=="lookup":
+        words=term.lower().split()
+        if len(words)>16:
+            raise ValueError("Too many search terms")
+        args.update({"word"+str(i):word for i,word in enumerate(words)})
+        sql=sql.replace(":matches"," AND ".join("instr(haystack,:word"+str(i)+")>0" for i in range(len(words))) or "1=1")
     prefix="WITH r AS NOT MATERIALIZED (SELECT owner AS branch,rid,n,section,kind,target,body FROM view_rows WHERE sid=:sid), result AS ("+sql+") "
     cursor=conn.execute(prefix+"SELECT *,count(*) OVER() AS total FROM result LIMIT :take OFFSET :offset",args)
     cols=[d[0] for d in cursor.description][:-1]

@@ -23,6 +23,7 @@ import {
 export function Hierarchy({
   replay,
   walk,
+  finder,
   openResource,
   resourcesMenu,
   provider,
@@ -45,6 +46,7 @@ export function Hierarchy({
 }: {
   replay?: { added: Set<string>; gone: Set<string>; partial: boolean };
   walk?: ActiveWalk;
+  finder?: React.ReactNode;
   openResource?: (id: string) => void;
   resourcesMenu: React.ReactNode;
   provider: Snapshot["provider"];
@@ -230,6 +232,7 @@ export function Hierarchy({
         walk.toolbar
       ) : (
         <div id="gbar">
+          {finder}
           <button
             title={
               owners.length
@@ -317,7 +320,7 @@ export function Hierarchy({
         </div>
       )}
       <div id="cy" className={legend && !walk ? "ct-with-legend" : undefined}>
-        {rows.length ? (
+        {rows.length || walk ? (
           <Diagram
             onReady={ready}
             opts={{

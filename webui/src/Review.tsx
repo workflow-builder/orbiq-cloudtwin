@@ -1,3 +1,5 @@
+import { SyncBar, type LiveView } from "./LiveSync";
+import { Finder } from "./Finder";
 import { useWalk, type WalkStart } from "./ResourceWalk";
 import { ToolbarMenu, ResourcesMenu } from "./ToolbarMenu";
 import { Overview } from "./Overview";
@@ -72,6 +74,8 @@ import type { Scoring, Activity } from "./model";
 import { Timeline, type Replay } from "./Timeline";
 export type Props = {
   replay: Replay;
+  live?: LiveView;
+  liveButton?: React.ReactNode;
   browse?: Browse;
   changeScope?: React.ReactNode;
   sketch: () => void;
@@ -1048,9 +1052,6 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
     if (tab === "Investigation" || tab === "Selection") setTab("Resources");
     changesOnly(false);
   }, [snap.id, props.replay.active]);
-  React.useEffect(() => {
-    if (walk || drawer) props.replay.pause();
-  }, [walk?.step, drawer]);
   const auditTabs = [
     ...new Set([
       ...(snap.review ?? [])
@@ -1215,17 +1216,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
         </button>
         {controls}
       </div>
-      <div
-        id="app"
-        onPointerDownCapture={(e) => {
-          if (
-            props.replay.playing &&
-            !(e.target as Element).closest(".ct-time")
-          )
-            props.replay.pause();
-        }}
-        className={side ? "side-open" : ""}
-      >
+      <div id="app" className={side ? "side-open" : ""}>
         <aside id="side">
           <section>
             <h3>Scope {demo && <small>· Demo</small>}</h3>
@@ -1608,9 +1599,22 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
                 : (walk ? Math.max(height, 70) : height) + "%",
             }}
           >
+            <SyncBar
+              live={props.live}
+              snap={snap}
+              hold={!!(walk || drawer || choice || result || neighbours)}
+            />
             <Hierarchy
               key={key}
               walk={walk}
+              finder={
+                <Finder
+                  liveButton={props.liveButton}
+                  key={snap.id}
+                  snap={snap}
+                  start={startWalk}
+                />
+              }
               openResource={(id) => startWalk({ resourceId: id })}
               rows={mapRows}
               replay={replayFrame}

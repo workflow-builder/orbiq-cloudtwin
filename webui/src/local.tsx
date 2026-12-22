@@ -173,13 +173,15 @@ function ConnectorHeader({
 
 function Start({
   begin,
+  liveSetup,
   data,
   open,
   prior,
   returnTo,
   update,
 }: {
-  begin: (read: ReadJob) => void;
+  begin: (read: ReadJob, plan?: Schedule) => void;
+  liveSetup: boolean;
   data: Data;
   open: (id: string) => void;
   prior?: Snapshot;
@@ -215,6 +217,7 @@ function Start({
           ].includes(prior.scope)
         ? "group"
         : "subscription";
+  const [interval, schedule] = useState(liveSetup ? 300 : 0);
   const [mode, setMode] = useState(savedMode);
   const wide = mode !== "group";
   const [readCoverage, setCoverage] = useState(
@@ -269,7 +272,10 @@ function Start({
     };
     try {
       if (kind === "read") {
-        begin(await request<ReadJob>("/read", params));
+        begin(
+          await request<ReadJob>("/read", params),
+          interval ? { params, interval } : undefined,
+        );
       } else update(await request<Providers>("/" + kind, params));
     } catch (problem) {
       setError(
@@ -345,9 +351,8 @@ function Start({
           <small>{prior ? "NEW SNAPSHOT" : "LOCAL CONNECTOR"}</small>
           <h2>Choose a cloud</h2>
           <p>
-            Check the account and scope. Inventory is read once when you choose
-            <strong> Allow read-only access</strong>. Nothing is published
-            automatically.
+            Check the account, scope and read frequency before approving.
+            Nothing is published automatically.
           </p>
           <form
             key={selected + JSON.stringify(session)}
@@ -657,6 +662,29 @@ function Start({
                       · names, IDs, locations, resource types, status and
                       reported network access settings.
                     </p>
+                    <label>
+                      Read frequency
+                      <select
+                        aria-label="Read frequency"
+                        value={interval}
+                        disabled={!!working}
+                        onChange={(e) => schedule(Number(e.target.value))}
+                      >
+                        <option value={0}>One snapshot</option>
+                        <option value={60}>Live sync · Every minute</option>
+                        <option value={300}>Live sync · Every 5 minutes</option>
+                        <option value={900}>
+                          Live sync · Every 15 minutes
+                        </option>
+                      </select>
+                    </label>
+                    {!!interval && (
+                      <p>
+                        Repeats this read while this tab stays open. Changes are
+                        saved locally. Provider API usage and charges may apply.
+                        Stop at any time on the diagram.
+                      </p>
+                    )}
                     <button
                       type="button"
                       className="ct-primary"
@@ -669,7 +697,9 @@ function Start({
                     >
                       {working === "read"
                         ? "Starting read…"
-                        : "Allow read-only access"}{" "}
+                        : interval
+                          ? "Start live sync"
+                          : "Allow read-only access"}{" "}
                       <ArrowRight />
                     </button>
                   </>
@@ -924,7 +954,18 @@ async function loadHistory(
   return data;
 }
 
+type Schedule = { params: Record<string, unknown>; interval: number };
+type Sync = Schedule & {
+  job: string;
+  latest?: Snapshot;
+  checked?: number;
+  due?: number;
+  error?: string;
+  unchanged?: boolean;
+};
 function Local() {
+  const [liveSetup, configure] = useState(false);
+  const [sync, setSync] = useState<Sync>();
   const demoHelp = React.useRef<HTMLDialogElement>(null);
   const [job, setJob] = useState<ReadJob | null>(null);
   const [data, setData] = useState<Data>(),
@@ -1022,6 +1063,38 @@ function Local() {
         checking.current = false;
       });
   }, [needsProviders]);
+  // The schedule belongs to this tab. Never persist CLI parameters or opt in
+  // on reload. Start the next interval only after a successful commit.
+  useEffect(() => {
+    if (offline || !sync?.due || !sync.latest) return;
+    const previous = sync.latest.id;
+    const timer = window.setTimeout(
+      () => {
+        const pending = { ...sync, job: "starting", due: undefined };
+        setSync(pending);
+        request<ReadJob>("/read", { ...sync.params, previous })
+          .then((read) => {
+            setSync((current) =>
+              current === pending ? { ...pending, job: read.id } : current,
+            );
+          })
+          .catch(() =>
+            setSync((current) =>
+              current === pending
+                ? {
+                    ...pending,
+                    job: "",
+                    error:
+                      "Read unavailable. Check the connector and restart sync.",
+                  }
+                : current,
+            ),
+          );
+      },
+      Math.max(0, sync.due - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [sync, offline]);
   // One small authenticated status request at a time. Load inventory only after commit.
   useEffect(() => {
     if (!data || offline) return;
@@ -1032,31 +1105,60 @@ function Local() {
       try {
         const { read } = await request<{ read: ReadJob | null }>("/alive");
         if (cancelled) return;
-        if (read && read.id !== sessionStorage.getItem(dismissedKey)) {
-          if (
-            read.state === "ready" &&
-            !data!.history.some((s) => s.id === read.snapshot)
-          ) {
-            const next = await loadHistory(0, read.snapshot);
-            if (cancelled) return;
-            const fresh = next.history.find((s) => s.id === read.snapshot);
-            if (!fresh) throw Error("Saved snapshot unavailable");
-            const history = [fresh, ...data!.history];
-            setData({
-              ...data!,
-              history,
-              library: next.library,
-              cursor: data!.cursor == null ? null : data!.cursor + 1,
-            });
-            show(read, history);
+        if (
+          read &&
+          sync?.job !== "starting" &&
+          read.id !== sessionStorage.getItem(dismissedKey)
+        ) {
+          const scheduled = sync?.job === read.id ? sync : undefined;
+          // A different tab can start a manual job. Never adopt it as part of this schedule.
+          if (sync && !scheduled) setSync(undefined);
+          if (read.state === "ready") {
+            let history = data!.history;
+            let fresh = history.find((s) => s.id === read.snapshot);
+            if (!fresh) {
+              const next = await loadHistory(0, read.snapshot);
+              if (cancelled) return;
+              fresh = next.history.find((s) => s.id === read.snapshot);
+              if (!fresh) throw Error("Saved snapshot unavailable");
+              history = [fresh, ...history];
+              setData({
+                ...data!,
+                history,
+                library: next.library,
+                cursor: data!.cursor == null ? null : data!.cursor + 1,
+              });
+            }
+            if (scheduled) {
+              if (!scheduled.latest) {
+                select(fresh.id);
+                baseline(undefined);
+              }
+              dismiss(read);
+              const checked = Date.now();
+              setSync({
+                ...scheduled,
+                job: "",
+                latest: fresh,
+                checked,
+                due: checked + scheduled.interval * 1000,
+                unchanged: fresh.id === scheduled.latest?.id,
+              });
+            } else if (job?.id !== read.id || job.state !== "ready")
+              show(read, history);
+          } else if (read.state === "failed" && scheduled?.latest) {
+            dismiss(read);
+            setSync({ ...scheduled, job: "", error: read.error });
           } else if (
-            read.id !== job?.id ||
-            read.state !== job.state ||
-            read.available !== job.available ||
-            (read.state === "running" &&
-              job.state === "running" &&
-              read.progress !== job.progress)
+            !scheduled?.latest &&
+            (read.id !== job?.id ||
+              read.state !== job.state ||
+              read.available !== job.available ||
+              (read.state === "running" &&
+                job.state === "running" &&
+                read.progress !== job.progress))
           ) {
+            if (read.state === "failed") setSync(undefined);
             show(read, data!.history);
           }
         }
@@ -1071,15 +1173,18 @@ function Local() {
       if (!cancelled)
         timer = window.setTimeout(
           poll,
-          failures || job?.state === "running" ? 850 : 3000,
+          failures || sync?.job || job?.state === "running" ? 850 : 3000,
         );
     }
-    timer = window.setTimeout(poll, job?.state === "running" ? 500 : 3000);
+    timer = window.setTimeout(
+      poll,
+      sync?.job || job?.state === "running" ? 500 : 3000,
+    );
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [data, job, offline]);
+  }, [data, job, offline, sync]);
   // Updating the progress text should not recalculate a large open map.
   const workspace = React.useMemo(
     () =>
@@ -1089,6 +1194,20 @@ function Local() {
             job?.state === "running" && job.available ? (
               <LiveMap key={job.id} job={job} />
             ) : undefined
+          }
+          live={
+            sync?.latest
+              ? {
+                  target: sync.latest,
+                  checked: sync.checked,
+                  interval: sync.interval,
+                  checking: !!sync.job,
+                  error: sync.error,
+                  unchanged: sync.unchanged,
+                  stop: () => setSync(undefined),
+                  now: () => setSync({ ...sync, due: Date.now() }),
+                }
+              : undefined
           }
           readState={job?.state}
           readProvider={job?.provider}
@@ -1114,8 +1233,10 @@ function Local() {
             if (data.demo) return demoHelp.current?.showModal();
             if (job?.state === "running") return;
             dismiss(job);
+            setSync(undefined);
+            configure(intent === "live");
             keep(s);
-            setPrefill(intent === "snapshot");
+            setPrefill(intent !== "connector");
             // Remember the selected map for View saved snapshots and a tab refresh.
             if (s) sessionStorage.setItem(resumeKey, s.id);
             setId("");
@@ -1139,7 +1260,7 @@ function Local() {
           }}
         />
       ),
-    [data, id, compareTo, job?.state, job?.id, !!job?.available],
+    [data, id, compareTo, job?.state, job?.id, !!job?.available, sync],
   );
   if (offline)
     return (
@@ -1188,7 +1309,9 @@ function Local() {
       {data.providers.azure && (setup || (job && job.state !== "ready")) && (
         <div hidden={!setup}>
           <Start
-            begin={(read) => {
+            liveSetup={liveSetup}
+            begin={(read, plan) => {
+              setSync(plan ? { ...plan, job: read.id } : undefined);
               if (prior) select(prior.id);
               show(read, data.history);
             }}

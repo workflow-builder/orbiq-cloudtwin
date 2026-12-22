@@ -64,6 +64,16 @@ class ServerViews(unittest.TestCase):
     def query(self, op="graph", **kwargs):
         return self.viewer.query(self.conn, dict(op=op, id=self.snap["id"], **kwargs))
 
+    def test_snapshot_lookup(self):
+        def lookup(text, group="", **options):
+            return self.query("preset",table="lookup",search=text,resource=group,**options)
+        self.assertEqual(lookup("Critical SHOP","Review")["total"],2)
+        self.assertEqual(lookup("Critical SHOP","Review",offset=1,take=1)["rows"][0]["linked"],"shop")
+        self.assertEqual(lookup("v1 peering","Connections")["total"],1)
+        self.assertEqual(lookup("%_")["total"],0)
+        self.assertEqual(lookup("192.0.2.1")["rows"][0]["section"],"Egress")
+        self.assertEqual(lookup("shop","Resources",branches=["platform"])["total"],0)
+
     def test_walk_uses_exact_ids_and_recorded_directions(self):
         for key, neighbor, direction in [("shop","gateway","incoming"),("gateway","shop","outgoing"),("v1","v2","outgoing")]:
             rows = self.query("preset",table="walk",resource=key)["rows"]

@@ -59,7 +59,7 @@ if __package__:
 else:
     from history import finding_history
 
-def save(provider, account, scope, rows, captured=None, missing=None, checks=None, connections=None, review=None, label="", collection=None, settings=None, activity_data=None):
+def save(provider, account, scope, rows, captured=None, missing=None, checks=None, connections=None, review=None, label="", collection=None, settings=None, activity_data=None, previous=None):
     stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     snap = dict(version=1, id=str(uuid.uuid4()), capturedAt=captured or stamp, provider=provider,
                 account=account, scope=scope, resources=rows)
@@ -94,6 +94,22 @@ def save(provider, account, scope, rows, captured=None, missing=None, checks=Non
     if missing is not None:
         snap["missing"] = missing
     with closing(db()) as conn, conn:
+        if previous:
+            # A profile or default tenant can change between scheduled reads.
+            old = stored(conn, previous)
+            if any(old[k] != snap[k] for k in ("provider", "account", "scope")):
+                raise ReadError("Cloud source changed. Check the selected account and restart live sync.")
+            # Avoid filling local history with identical captures. Ignore only
+            # capture identity and the metadata added by finding_history.
+            def comparable(doc):
+                result = {k:v for k,v in doc.items() if k not in ("id","capturedAt","activity")}
+                if "review" in result:
+                    result["review"] = [{k:v for k,v in row.items() if k not in ("first_seen","new")}
+                                        if row.get("fid") and row["table"]=="Findings" else row
+                                        for row in result["review"]]
+                return result
+            if comparable(old) == comparable(snap):
+                return old
         finding_history(conn, snap)
         raw = payload(snap)
         conn.execute("INSERT INTO snapshots VALUES(?,?,?)", (snap["id"], snap["capturedAt"], raw.decode()))
@@ -178,7 +194,7 @@ def history_page(conn, offset, selected, budget=2_000_000):
     return docs, next_offset
 
 
-def read_organization(provider,account,profile="default",aggregator="",label="",progress=print,deep=False,preview=None,network=False):
+def read_organization(provider,account,profile="default",aggregator="",label="",progress=print,deep=False,preview=None,network=False,previous=None):
     if provider=="azure":
         result=organization.azure(account,progress,deep,preview,network)
     elif provider=="aws":
@@ -190,20 +206,20 @@ def read_organization(provider,account,profile="default",aggregator="",label="",
     if provider=="azure":
         result["collection"]=dict(version="2026-12-16.1",detailed=bool(deep))
     progress("Saving the organization snapshot to SQLite")
-    return save(provider,label=label,**result)
+    return save(provider,label=label,previous=previous,**result)
 
 
-def read_scope(provider, account, scope, profile, label="", subscription_wide=False, basic=False,deep=False,progress=print,preview=None,network=False):
+def read_scope(provider, account, scope, profile, label="", subscription_wide=False, basic=False,deep=False,progress=print,preview=None,network=False,previous=None):
     if not isinstance(label,str) or len(label)>60:
         raise ValueError("Invalid snapshot label.")
     progress("Reading cloud inventory")
     if provider == "azure" and basic:
         sid, rows = azure_basic_inventory(account)
-        return save("azure", sid, "azure-resource-list", rows, label=label,
+        return save("azure", sid, "azure-resource-list", rows, label=label,previous=previous,
                     checks=[dict(kind="Subscription resources",count=len(rows))])
     if provider == "azure" and subscription_wide:
         sid, rows, links, review = azure_inventory(account,deep,progress,preview,network)
-        return save("azure", sid, "azure-subscription-network" if network else "azure-subscription", rows, label=label, connections=links, review=review,
+        return save("azure", sid, "azure-subscription-network" if network else "azure-subscription", rows, label=label,previous=previous, connections=links, review=review,
                     checks=[dict(kind="Subscription resources", count=len(rows))],collection=dict(version="2026-12-16.1",detailed=bool(deep)))
     if provider == "gcp" and scope == "project-wide":
         rows, checks, links = project_inventory(account,with_links=True,progress=progress)
@@ -213,17 +229,17 @@ def read_scope(provider, account, scope, profile, label="", subscription_wide=Fa
         if len(missing)==len(checks):
             raise ReadError("No services could be read. " + " · ".join(
                 item["kind"] + " — " + item["error"] for item in checks))
-        return save(provider,account,scope,rows,missing=missing,checks=checks,label=label,connections=links,review=policies.review(rows))
+        return save(provider,account,scope,rows,missing=missing,checks=checks,label=label,previous=previous,connections=links,review=policies.review(rows))
     account, rows = inventory(provider,account,scope,profile)
     kind = {"azure":"Resource group members","aws":"Stack resources","gcp":"Compute instance"}[provider]
     if provider=="azure":
         review,links=[],[]
         with providers.azure_session(account, progress) as client:
             assessment.collect(providers,client,{account:account},rows,review,False,progress,deep,{},links,group=scope)
-        return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label,
+        return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label,previous=previous,
                     connections=links,review=review,collection=dict(version="2026-12-16.1",detailed=bool(deep)))
     review = policies.review(rows) if provider=="gcp" else policies.stack(providers,account,scope,profile,rows) if deep else None
-    return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label, review=review)
+    return save(provider,account,scope,rows,checks=[dict(kind=kind,count=len(rows))],label=label,previous=previous, review=review)
 
 
 def payload(snap):
@@ -458,6 +474,9 @@ def console(port=0, browser=True, demo=False):
         failure = "Check CLI sign-in, scope and read permissions. No data was published."
         result = dict(state="failed", error=failure)
         try:
+            previous = req.get("previous")
+            if previous:
+                previous = str(uuid.UUID(previous))
             account = req["account"].strip()
             inventory = req.get("inventory")
             label = req.get("label", "")
@@ -467,13 +486,13 @@ def console(port=0, browser=True, demo=False):
             network = provider == "azure" and req.get("coverage") == "network"
             print("Reading approved metadata via", TOOLS[provider], flush=True)
             if inventory == "regional" and provider == "aws":
-                snap = save("aws", label=label, **networks.region_inventory(providers, account, profile, progress))
+                snap = save("aws", label=label, previous=previous, **networks.region_inventory(providers, account, profile, progress))
             elif inventory == "organization":
                 snap = read_organization(provider, account, profile, req.get("aggregator", "").strip(),
-                                         label, progress, deep, preview, network)
+                                         label, progress, deep, preview, network, previous)
             else:
                 snap = read_scope(provider, account, req["scope"].strip(), profile, label,
-                                  inventory == "subscription", inventory == "basic", deep, progress, preview, network)
+                                  inventory == "subscription", inventory == "basic", deep, progress, preview, network, previous)
             result = dict(state="ready", snapshot=snap["id"], count=len(snap["resources"]), note=saved_status(snap))
         except ReadError as exc:
             result["error"] = str(exc)
@@ -786,7 +805,7 @@ def main():
             print("Checking local CLI settings…", flush=True)
             sessions()
         else:
-            print("ORBIQ CloudTwin 0.18.0 · Local console", flush=True)
+            print("ORBIQ CloudTwin 0.19.0 · Local console", flush=True)
             console(args.port, not args.no_browser)
         return
     if args.cmd == "prune":

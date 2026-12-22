@@ -1,3 +1,5 @@
+import { SyncBar } from "./LiveSync";
+import { Finder } from "./Finder";
 import { Timeline } from "./Timeline";
 import { useWalk, type WalkStart } from "./ResourceWalk";
 import React, { useState, useEffect, useRef } from "react";
@@ -325,9 +327,6 @@ export function Explorer(
     api?.clear();
     if (query !== "table" || (!base && tab === "Drift")) changeTab("Selection");
   }, [id, props.replay.active]);
-  React.useEffect(() => {
-    if (walk || job || exporting) props.replay.pause();
-  }, [walk?.step, job, exporting]);
   const selected =
     (choice && data?.nodes.find((n) => n.data.id === choice.id)?.data) ||
     choice;
@@ -935,17 +934,7 @@ export function Explorer(
           <pre>{report}</pre>
         </dialog>
       )}
-      <div
-        id="app"
-        onPointerDownCapture={(e) => {
-          if (
-            props.replay.playing &&
-            !(e.target as Element).closest(".ct-time")
-          )
-            props.replay.pause();
-        }}
-        className={"ct-map " + (side ? "side-open" : "")}
-      >
+      <div id="app" className={"ct-map " + (side ? "side-open" : "")}>
         <aside id="side">
           <MapScope
             snap={snap}
@@ -1132,10 +1121,22 @@ export function Explorer(
                 : (walk ? Math.max(height, 70) : height) + "%",
             }}
           >
+            <SyncBar
+              live={props.live}
+              snap={snap}
+              hold={!!(walk || choice || resource || job || exporting)}
+            />
             {walk ? (
               walk.toolbar
             ) : (
               <div id="gbar">
+                <Finder
+                  liveButton={props.liveButton}
+                  key={snap.id}
+                  snap={snap}
+                  browse={browse}
+                  start={startWalk}
+                />
                 <button className="ct-side-open" onClick={() => sidebar(!side)}>
                   Scope
                 </button>

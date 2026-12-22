@@ -1,12 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Play,
-  Pause,
-  History,
-  X,
-} from "lucide-react";
+import React, { useState } from "react";
+import { ChevronLeft, ChevronRight, History, X } from "lucide-react";
 import {
   incompleteMap,
   inventoryGaps,
@@ -23,11 +16,6 @@ const stamp = (s: Snapshot) =>
     minute: "2-digit",
     second: "2-digit",
   });
-const short = (s: Snapshot) =>
-  new Date(s.capturedAt).toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-  });
 export const partial = (s?: Snapshot) =>
   !!s &&
   (inventoryGaps(s).length > 0 ||
@@ -41,10 +29,9 @@ export function useTimeline(
   snap: Snapshot | undefined,
   series: Snapshot[],
   choose: (id: string) => void,
+  live = false,
 ) {
   const [anchor, anchorAt] = useState("");
-  const [playing, play] = useState(false);
-  const [speed, setSpeed] = useState(1);
   const active = !!anchor && series.some((s) => s.id === anchor);
   const frames = series.slice().reverse();
   const at = snap ? frames.indexOf(snap) : -1;
@@ -56,30 +43,24 @@ export function useTimeline(
       (!!before &&
         (snap.collection?.version !== before.collection?.version ||
           snap.collection?.detailed !== before.collection?.detailed)));
-  function seek(i: number, run = false) {
+  function seek(i: number) {
     const frame = frames[i];
     if (!snap || !frame) return;
     if (!active) anchorAt(snap.id);
-    play(run && i < frames.length - 1);
     if (frame.id !== snap.id) choose(frame.id);
   }
   function stop() {
-    play(false);
     anchorAt("");
   }
   return {
     anchor: active ? anchor : "",
-    active,
+    active: active || live,
     frames,
     at,
     before,
     gap,
-    playing: active && playing,
-    speed,
-    setSpeed,
     seek,
     stop,
-    pause: () => play(false),
     restore: () => {
       stop();
       if (active) choose(anchor);
@@ -107,32 +88,10 @@ export function Timeline({
   loadMore?: () => void;
   labels: Record<string, string>;
 }) {
-  const { frames, at, active, playing, speed, seek, before, gap } = replay;
+  const { frames, at, active, seek, before, gap } = replay;
   const last = frames.length - 1;
   const now = frames[at];
   const [hover, setHover] = useState<number>();
-  const next = useRef(replay);
-  next.current = replay;
-  useEffect(() => {
-    if (!playing) return;
-    if (error || at >= last) {
-      next.current.pause();
-      return;
-    }
-    if (!ready) return;
-    const handle = setTimeout(
-      () => next.current.seek(at + 1, true),
-      2600 / speed,
-    );
-    return () => clearTimeout(handle);
-  }, [playing, ready, error, now?.id, at, last, speed]);
-  useEffect(() => {
-    const pause = () => {
-      if (document.hidden) next.current.pause();
-    };
-    document.addEventListener("visibilitychange", pause);
-    return () => document.removeEventListener("visibilitychange", pause);
-  }, []);
   if (!now || last < 0 || (!last && !loadMore)) return null;
   const name = (s: Snapshot) =>
     [labels[s.id], stamp(s)].filter(Boolean).join(" · ");
@@ -141,24 +100,6 @@ export function Timeline({
   return (
     <section className="ct-time" aria-label="Snapshot timeline">
       <div className="ct-time-keys">
-        <button
-          className="primary"
-          disabled={!last}
-          aria-label={playing ? "Pause replay" : "Play replay"}
-          title={
-            playing
-              ? "Pause replay"
-              : at === last
-                ? "Replay from the first loaded capture"
-                : "Play from this capture"
-          }
-          onClick={() =>
-            playing ? replay.pause() : seek(at === last ? 0 : at, true)
-          }
-        >
-          {playing ? <Pause size={14} /> : <Play size={14} />}{" "}
-          {playing ? "Pause" : "Play"}
-        </button>
         <button
           disabled={at <= 0}
           aria-label="Previous capture"
@@ -173,17 +114,6 @@ export function Timeline({
         >
           <ChevronRight size={16} />
         </button>
-        <select
-          aria-label="Playback speed"
-          value={speed}
-          onChange={(e) => replay.setSpeed(Number(e.target.value))}
-        >
-          {[0.5, 1, 2, 4].map((v) => (
-            <option key={v} value={v}>
-              {v}×
-            </option>
-          ))}
-        </select>
       </div>
       <div className="ct-time-track">
         <div className="ct-time-caption">
@@ -191,16 +121,7 @@ export function Timeline({
           <span>
             {at + 1} / {frames.length}
           </span>
-          {loadMore && (
-            <button
-              onClick={() => {
-                replay.pause();
-                loadMore();
-              }}
-            >
-              Load earlier
-            </button>
-          )}
+          {loadMore && <button onClick={loadMore}>Load earlier</button>}
           {active && before && ready && !gap && preview && (
             <span className="ct-time-preview" title={preview}>
               {preview}
@@ -251,14 +172,10 @@ export function Timeline({
             step={1}
             value={at}
             disabled={!last}
-            aria-label="Replay capture"
+            aria-label="Snapshot position"
             aria-valuetext={name(now)}
             onChange={(e) => seek(Number(e.target.value))}
           />
-        </div>
-        <div className="ct-time-dates">
-          <span>{short(frames[0])}</span>
-          <span>{short(frames[last])}</span>
         </div>
       </div>
       <div className="ct-time-state" aria-live="polite">
@@ -266,10 +183,7 @@ export function Timeline({
           <>
             <button
               disabled={!ready || !before || error}
-              onClick={() => {
-                replay.pause();
-                inspect();
-              }}
+              onClick={inspect}
               title={
                 before
                   ? "Compare with " + name(before)
@@ -277,7 +191,7 @@ export function Timeline({
               }
             >
               {error
-                ? "Replay paused"
+                ? "Map unavailable"
                 : !ready
                   ? "Loading map…"
                   : before
@@ -310,10 +224,10 @@ export function Timeline({
         >
           Latest
         </button>
-        {active && (
+        {replay.anchor && (
           <button
-            aria-label="Exit replay"
-            title="Restore the snapshot from before replay"
+            aria-label="Return to original snapshot"
+            title="Restore the original snapshot"
             onClick={replay.restore}
           >
             <X size={15} />

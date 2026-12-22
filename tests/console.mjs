@@ -142,29 +142,44 @@ try {
       .waitFor();
     await page.keyboard.press("Escape");
     await card.waitFor();
-    const slider = page.getByLabel("Replay capture", { exact: true });
+    const scopeFilter = page.getByLabel("Filter resources");
+    await scopeFilter.fill("nonexistent-resource-demo");
+    await click("Search");
+    await page.getByLabel("Record type").selectOption("Resources");
+    await page.getByLabel("Search snapshot records").fill(sample);
+    await page
+      .locator(".ct-hit button")
+      .filter({ hasText: sample })
+      .first()
+      .click();
+    await page
+      .locator(".nm-current strong")
+      .filter({ hasText: sample })
+      .waitFor();
+    await page.getByRole("button", { name: "Return to map" }).click();
+    assert.equal(await scopeFilter.inputValue(), "nonexistent-resource-demo");
+    await scopeFilter.fill("");
+    await card.waitFor();
+    const slider = page.getByLabel("Snapshot position", { exact: true });
     const flow = await page.locator("#cy .react-flow").elementHandle();
     assert.equal(await slider.inputValue(), "1");
-    await click("Play replay");
-    await click("Pause replay");
-    assert.equal(await slider.inputValue(), "0");
-    await page.getByLabel("Playback speed").selectOption("4");
-    await click("Play replay");
-    await page.waitForFunction(
-      () =>
-        document.querySelector('[aria-label="Replay capture"]')?.value === "1",
+    assert.equal(
+      await page.getByRole("button", { name: /Play replay/ }).count(),
+      0,
     );
+    await click("Previous capture");
+    assert.equal(await slider.inputValue(), "0");
+    await click("Next capture");
+    assert.equal(await slider.inputValue(), "1");
     await page.locator("#cy .react-flow__node[data-phase]").first().waitFor();
     assert(await flow.evaluate((el) => el.isConnected));
     if (process.env.CT_TIME_SCREENSHOT && file === "aws")
-      await page
-        .locator("#graphPane")
-        .screenshot({
-          path: process.env.CT_TIME_SCREENSHOT,
-          animations: "disabled",
-        });
+      await page.locator("#graphPane").screenshot({
+        path: process.env.CT_TIME_SCREENSHOT,
+        animations: "disabled",
+      });
     await slider.press("ArrowLeft");
-    await click("Exit replay");
+    await click("Return to original snapshot");
     assert.equal(await slider.inputValue(), "1");
     if (file === "azure") {
       const toggle = (label) =>

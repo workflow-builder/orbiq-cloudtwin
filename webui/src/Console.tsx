@@ -1,3 +1,4 @@
+import { useUploads, type Feed } from "./LiveSync";
 import { ArrowLeft, Plus } from "lucide-react";
 import { CloudTwinBrand } from "./CloudMark";
 import type { Attachment, Lookup } from "./Analysis";
@@ -20,6 +21,8 @@ type Props = {
   browse?: Browse;
   exportSnapshot?: (id: string, ticket?: string) => Promise<Blob>;
   initialId?: string;
+  live?: Feed;
+  checkUploads?: () => Promise<void>;
   preview?: React.ReactNode;
   readState?: "running" | "ready" | "failed";
   readProvider?: Snapshot["provider"];
@@ -29,7 +32,7 @@ type Props = {
   compareTo?: string;
   connect?: (
     snapshot: Snapshot | undefined,
-    intent: "connector" | "snapshot",
+    intent: "connector" | "snapshot" | "live",
   ) => void;
   demo?: boolean;
   history: Snapshot[];
@@ -46,6 +49,8 @@ export function CloudTwin({
   browse,
   exportSnapshot,
   initialId,
+  live: localFeed,
+  checkUploads,
   preview,
   readState,
   readProvider,
@@ -65,6 +70,9 @@ export function CloudTwin({
   edit,
   loadMore,
 }: Props) {
+  // Keep the same diagram through automatic frame changes and stopping a feed.
+  // Only an explicit switch of snapshot or source should reset its local state.
+  const [revision, resetMap] = useState(0);
   const [watch, watchRead] = useState(false);
   React.useEffect(() => {
     if (!preview) watchRead(false);
@@ -96,10 +104,10 @@ export function CloudTwin({
   const series = history
     .filter((s) => source(s) === source(snap))
     .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt));
-  const replay = useTimeline(snap, series, choose);
-  React.useEffect(() => {
-    if (sketch || dialog || watch) replay.pause();
-  }, [sketch, dialog, watch]);
+  const uploads = useUploads(history, checkUploads);
+  const feed = localFeed ?? uploads.feed;
+  const following = !!feed && !!snap && source(snap) === source(feed.target);
+  const replay = useTimeline(snap, series, choose, following);
   React.useEffect(() => {
     if (!selected || snap?.id === selected) return;
     if (loadMore) {
@@ -125,6 +133,7 @@ export function CloudTwin({
   React.useEffect(() => {
     if (initialId && initialId !== selected) {
       replay.stop();
+      resetMap((v) => v + 1);
       choose(initialId);
     }
   }, [initialId]);
@@ -178,6 +187,30 @@ export function CloudTwin({
     status("");
     open(true);
   }
+  const liveButton =
+    !demo &&
+    !feed &&
+    snap &&
+    (connect ? (
+      <button
+        disabled={reading}
+        className="ct-live-start"
+        title="Choose a read interval for this cloud source"
+        onClick={() => connect(snap, "live")}
+      >
+        Live sync
+      </button>
+    ) : (
+      checkUploads && (
+        <button
+          className="ct-live-start"
+          title="Check for published snapshots every 30 seconds"
+          onClick={() => uploads.start(snap)}
+        >
+          Follow uploads
+        </button>
+      )
+    ));
   const newSnapshot = !demo && (connect || issue) && (
     <button
       className="ct-new-snapshot"
@@ -244,10 +277,29 @@ export function CloudTwin({
         </>
       ) : snap ? (
         <Review
-          key={replay.anchor || snap.id}
+          key={source(snap) + revision}
+          live={
+            feed
+              ? {
+                  ...feed,
+                  paused:
+                    !!replay.anchor ||
+                    dialog ||
+                    sketch ||
+                    watch ||
+                    busy ||
+                    !following,
+                  apply: () => {
+                    replay.stop();
+                    choose(feed.target.id);
+                  },
+                }
+              : undefined
+          }
           replay={replay}
           browse={browse}
           newSnapshot={newSnapshot}
+          liveButton={liveButton}
           sketch={() => draw(true)}
           lookup={lookup}
           attach={attach}
@@ -273,6 +325,8 @@ export function CloudTwin({
             demo,
           }}
           select={(id) => {
+            feed?.stop();
+            resetMap((v) => v + 1);
             replay.stop();
             choose(id);
           }}
