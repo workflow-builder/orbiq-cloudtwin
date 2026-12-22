@@ -1,3 +1,5 @@
+import { Timeline } from "./Timeline";
+import { useWalk, type WalkStart } from "./ResourceWalk";
 import React, { useState, useEffect, useRef } from "react";
 import { CloudTwinBrand } from "./CloudMark";
 import {
@@ -135,6 +137,18 @@ function restore(id: string) {
   return h.get("ct") === id ? h : new URLSearchParams();
 }
 
+function walkTarget(tab: string, r: Row): WalkStart | undefined {
+  if (tab === "Resources" && r.id) return { resourceId: String(r.id) };
+  if (tab !== "Findings" || !r.resourceId) return;
+  return {
+    resourceId: String(r.resourceId),
+    name: String(r.name),
+    code: String(r.code || ""),
+    rating: String(r.rating || ""),
+    evidence: String(r.evidence || ""),
+  };
+}
+
 export function Explorer(
   props: Props & {
     browse: Browse;
@@ -188,10 +202,11 @@ export function Explorer(
     [search, find] = useState(""),
     [resource, inspect] = useState("");
   const older = series.slice(series.indexOf(snap) + 1);
-  const [base, compare] = useState(
+  const [manualBase, compare] = useState(
     older.find((s) => s.id === (props.compareTo || hash.get("compare")))?.id ??
       "",
   );
+  const base = props.replay.active ? older[0]?.id || "" : manualBase;
   const [changesOnly, changes] = useState(!!base);
   const [view, scope] = useState<View>(
     savedView?.view ?? { ...emptyView, branches: savedView?.branches ?? [] },
@@ -216,6 +231,20 @@ export function Explorer(
     () => new Map(dir?.subscriptions.map((s) => [s.sub, s])),
     [dir],
   );
+  const {
+    active: walk,
+    start: startWalk,
+    owner: enterOwner,
+  } = useWalk(snap, (key) => owners.get(key)?.name, browse);
+  function enter(d: Card) {
+    if (d.kind === "sub" && d.sub) enterOwner(d.sub, d.label);
+    else if (d.kind === "vnet" && d.vnet && d.sub)
+      enterOwner(d.sub, owners.get(d.sub)?.name || d.sub, {
+        id: String(d.networkId || d.vnet),
+        label: d.label,
+      });
+    else if (!d.is_open) flip(d);
+  }
   const scoped = React.useMemo(
     () =>
       resolve(
@@ -255,13 +284,50 @@ export function Explorer(
           changesOnly,
         },
   );
+  const compareMap =
+    props.replay.active && !!before && !props.replay.gap && !changesOnly;
+  const priorGraph = useView<Graph>(
+    browse,
+    dir && compareMap
+      ? {
+          ...common,
+          id: before!.id,
+          base: "",
+          op: "graph",
+          ...tree,
+          group,
+          layers: active,
+          hide,
+          changesOnly: false,
+        }
+      : null,
+  );
   const data = graph.data;
+  const drawing = !!data && (!compareMap || !!priorGraph.data);
+  const frameError = !!directory.error || !!graph.error || !!priorGraph.error;
   const query =
     tab === "Blast radius"
       ? "blast"
       : tab === "Front chain"
         ? "chain"
         : "table";
+  const wasReplaying = React.useRef(false);
+  React.useLayoutEffect(() => {
+    const reset = props.replay.active || wasReplaying.current;
+    wasReplaying.current = props.replay.active;
+    if (!reset) return;
+    pick(undefined);
+    release(false);
+    page(0);
+    matches([]);
+    inspect("");
+    changes(false);
+    api?.clear();
+    if (query !== "table" || (!base && tab === "Drift")) changeTab("Selection");
+  }, [id, props.replay.active]);
+  React.useEffect(() => {
+    if (walk || job || exporting) props.replay.pause();
+  }, [walk?.step, job, exporting]);
   const selected =
     (choice && data?.nodes.find((n) => n.data.id === choice.id)?.data) ||
     choice;
@@ -419,8 +485,14 @@ export function Explorer(
   }, [tab]);
   const anchor = useRef<string>();
   useEffect(() => {
-    if (api && data) {
-      api.setData(data, { anchor: anchor.current, changes: changesOnly });
+    if (api && data && drawing) {
+      api.setData(data, {
+        anchor: anchor.current,
+        changes: changesOnly,
+        replay: props.replay.active
+          ? { previous: priorGraph.data, partial: props.replay.gap }
+          : undefined,
+      });
       anchor.current = undefined;
       const target = pending.current;
       if (target && data.nodes.some((n) => n.data.id === target)) {
@@ -431,7 +503,14 @@ export function Explorer(
         return () => cancelAnimationFrame(first);
       }
     }
-  }, [api, data]);
+  }, [
+    api,
+    data,
+    drawing,
+    priorGraph.data,
+    props.replay.active,
+    props.replay.gap,
+  ]);
   useEffect(() => {
     const state = new URLSearchParams({
       ct: id,
@@ -480,6 +559,7 @@ export function Explorer(
     pending.current = undefined;
   }
   function setScope(next: View) {
+    walk?.close();
     scope(next);
     clear();
     inspect("");
@@ -578,6 +658,19 @@ export function Explorer(
         : rowValues(r, owners),
   );
   const cols = columnsFor(tab, rows, provider);
+  // Only omit an empty column when the entire result fits here. Keep active
+  // filters and sorts accessible even when no matching values remain.
+  if (
+    rows.length &&
+    rows.length === pageData?.total &&
+    !offset &&
+    !search &&
+    !Object.keys(where).length
+  ) {
+    for (const k of Object.keys(cols))
+      if (order.sort !== k && !rows.some((r) => String(r[k] ?? "").trim()))
+        delete cols[k];
+  }
   const arranged = [
     ...new Set([...(moved[tab] ?? []), ...Object.keys(cols)]),
   ].filter((k) => Object.hasOwn(cols, k));
@@ -732,6 +825,7 @@ export function Explorer(
           Compare with{" "}
           <select
             aria-label="Baseline"
+            disabled={props.replay.active}
             value={base}
             onChange={(e) => {
               compare(e.target.value);
@@ -841,7 +935,17 @@ export function Explorer(
           <pre>{report}</pre>
         </dialog>
       )}
-      <div id="app" className={"ct-map " + (side ? "side-open" : "")}>
+      <div
+        id="app"
+        onPointerDownCapture={(e) => {
+          if (
+            props.replay.playing &&
+            !(e.target as Element).closest(".ct-time")
+          )
+            props.replay.pause();
+        }}
+        className={"ct-map " + (side ? "side-open" : "")}
+      >
         <aside id="side">
           <MapScope
             snap={snap}
@@ -1022,120 +1126,130 @@ export function Explorer(
         <div id="main">
           <div
             id="graphPane"
-            style={{ height: folded ? "calc(100% - 40px)" : height + "%" }}
+            style={{
+              height: folded
+                ? "calc(100% - 40px)"
+                : (walk ? Math.max(height, 70) : height) + "%",
+            }}
           >
-            <div id="gbar">
-              <button className="ct-side-open" onClick={() => sidebar(!side)}>
-                Scope
-              </button>
-              <button
-                onClick={() => {
-                  // Same guard as netmap: very large expansions freeze the page.
-                  const n = scoped.list.length;
-                  if (
-                    n > 600 &&
-                    !confirm(
-                      `Show all ${n} ${names.leaves.toLowerCase()} individually? The diagram becomes very tall. You can narrow the scope first.`,
-                    )
-                  )
-                    return;
-                  update({ ...reset, all: true });
-                }}
-              >
-                Expand all
-              </button>
-              <button onClick={() => update({ ...reset, all: false })}>
-                Collapse all
-              </button>
-              <button onClick={() => api?.fit()}>Fit</button>
-              <button
-                onClick={() => {
-                  update(reset);
-                  filter([]);
-                  clear();
-                  changes(false);
-                }}
-              >
-                Reset
-              </button>
-              {base && (
-                <>
-                  <button
-                    aria-pressed={changesOnly}
-                    onClick={() => changes(!changesOnly)}
-                  >
-                    Changes only
-                  </button>
-                  <button
-                    onClick={() => {
-                      const changed = new Set(data?.changed);
-                      changes(true);
-                      update({
-                        ...reset,
-                        all: false,
-                        expand: [
-                          ...new Set(
-                            scoped.list
-                              .filter((s) => changed.has(s.sub))
-                              .flatMap((s) => path(s, group).filter(Boolean)),
-                          ),
-                        ],
-                      });
-                    }}
-                  >
-                    Open changes
-                  </button>
-                </>
-              )}
-              <ResourcesMenu
-                counts={new Map(Object.entries(data?.types ?? {}))}
-                hidden={hide}
-                change={filter}
-              />
-              {tree.focus && (
-                <>
-                  <button onClick={() => update(reset)}>Exit focus</button>
-                  <select
-                    aria-label="Focus depth"
-                    value={tree.hops}
-                    onChange={(e) => update({ ...tree, hops: +e.target.value })}
-                  >
-                    {[1, 2, 3].map((h) => (
-                      <option key={h} value={h}>
-                        {h} hop{h > 1 ? "s" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </>
-              )}
-              <span className="muted">
-                {data
-                  ? format(totals.Resources ?? 0) +
-                    " resources · " +
-                    format(totals.Connections ?? 0) +
-                    " links"
-                  : graph.error
-                    ? ""
-                    : "Opening saved map…"}
-              </span>
-              <span className="spacer" />
-              {["png", "svg"].map((fmt) => (
+            {walk ? (
+              walk.toolbar
+            ) : (
+              <div id="gbar">
+                <button className="ct-side-open" onClick={() => sidebar(!side)}>
+                  Scope
+                </button>
                 <button
-                  key={fmt}
-                  disabled={!data || exporting}
-                  onClick={async () => {
-                    wait(true);
-                    try {
-                      await image(fmt);
-                    } finally {
-                      wait(false);
-                    }
+                  onClick={() => {
+                    // Same guard as netmap: very large expansions freeze the page.
+                    const n = scoped.list.length;
+                    if (
+                      n > 600 &&
+                      !confirm(
+                        `Show all ${n} ${names.leaves.toLowerCase()} individually? The diagram becomes very tall. You can narrow the scope first.`,
+                      )
+                    )
+                      return;
+                    update({ ...reset, all: true });
                   }}
                 >
-                  {fmt.toUpperCase()}
+                  Expand all
                 </button>
-              ))}
-            </div>
+                <button onClick={() => update({ ...reset, all: false })}>
+                  Collapse all
+                </button>
+                <button onClick={() => api?.fit()}>Fit</button>
+                <button
+                  onClick={() => {
+                    update(reset);
+                    filter([]);
+                    clear();
+                    changes(false);
+                  }}
+                >
+                  Reset
+                </button>
+                {base && (
+                  <>
+                    <button
+                      aria-pressed={changesOnly}
+                      onClick={() => changes(!changesOnly)}
+                    >
+                      Changes only
+                    </button>
+                    <button
+                      onClick={() => {
+                        const changed = new Set(data?.changed);
+                        changes(true);
+                        update({
+                          ...reset,
+                          all: false,
+                          expand: [
+                            ...new Set(
+                              scoped.list
+                                .filter((s) => changed.has(s.sub))
+                                .flatMap((s) => path(s, group).filter(Boolean)),
+                            ),
+                          ],
+                        });
+                      }}
+                    >
+                      Open changes
+                    </button>
+                  </>
+                )}
+                <ResourcesMenu
+                  counts={new Map(Object.entries(data?.types ?? {}))}
+                  hidden={hide}
+                  change={filter}
+                />
+                {tree.focus && (
+                  <>
+                    <button onClick={() => update(reset)}>Exit focus</button>
+                    <select
+                      aria-label="Focus depth"
+                      value={tree.hops}
+                      onChange={(e) =>
+                        update({ ...tree, hops: +e.target.value })
+                      }
+                    >
+                      {[1, 2, 3].map((h) => (
+                        <option key={h} value={h}>
+                          {h} hop{h > 1 ? "s" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+                <span className="muted">
+                  {data
+                    ? format(totals.Resources ?? 0) +
+                      " resources · " +
+                      format(totals.Connections ?? 0) +
+                      " links"
+                    : graph.error
+                      ? ""
+                      : "Opening saved map…"}
+                </span>
+                <span className="spacer" />
+                {["png", "svg"].map((fmt) => (
+                  <button
+                    key={fmt}
+                    disabled={!data || exporting}
+                    onClick={async () => {
+                      wait(true);
+                      try {
+                        await image(fmt);
+                      } finally {
+                        wait(false);
+                      }
+                    }}
+                  >
+                    {fmt.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            )}
             {job && (
               <div role="status" className="ct-map-note">
                 {job}{" "}
@@ -1152,6 +1266,12 @@ export function Explorer(
               <div className="ct-map-note">
                 {format(dir.unresolved)} spoke networks have no saved hub
                 reference. A new network snapshot can refresh these links.
+              </div>
+            )}
+            {priorGraph.error && (
+              <div role="alert">
+                Earlier map unavailable.{" "}
+                <button onClick={priorGraph.retry}>Retry</button>
               </div>
             )}
             {graph.error && (
@@ -1171,11 +1291,22 @@ export function Explorer(
                 <button onClick={() => warn("")}>Dismiss</button>
               </div>
             )}
-            <div id="cy" className={legend ? "ct-with-legend" : undefined}>
+            {props.replay.active && !drawing && (
+              <div className="ct-time-loading" role="status">
+                {frameError ? "Map unavailable" : "Loading capture…"}
+              </div>
+            )}
+            <div
+              id="cy"
+              className={legend && !walk ? "ct-with-legend" : undefined}
+            >
               <Diagram
                 onReady={ready}
                 opts={{
                   networkMap: true,
+                  walk,
+                  onDrill: enter,
+                  boundary: snap.account,
                   units: {
                     networkName: net.singular,
                     networkPlural: net.plural,
@@ -1199,7 +1330,8 @@ export function Explorer(
                   onDeselect: clear,
                   onToggle: flip,
                   onExpand: flip,
-                  onNodeDoubleClick: flip,
+                  onNodeDoubleClick: (d: Card) =>
+                    d.kind === "sub" || d.kind === "vnet" ? enter(d) : flip(d),
                   onNodeContext: (d: Card) =>
                     ["cluster", "envg", "app", "hub", "sub", "vnet"].includes(
                       d.kind,
@@ -1208,20 +1340,41 @@ export function Explorer(
                       : selectCard(d),
                 }}
               />
+              {data && !walk && (
+                <Legend
+                  data={data}
+                  group={groups[group]}
+                  open={legend}
+                  change={toggleLegend}
+                  provider={provider}
+                />
+              )}
             </div>
-            {data && (
-              <Legend
-                data={data}
-                group={groups[group]}
-                open={legend}
-                change={toggleLegend}
-                provider={provider}
+            {!walk && (
+              <Timeline
+                replay={props.replay}
+                labels={library.labels}
+                loadMore={props.loadMore}
+                ready={drawing && !!api}
+                error={frameError}
+                preview={
+                  data?.nodes.find((n) => n.data.kind === "sub" && n.data.delta)
+                    ?.data.label ??
+                  data?.nodes.find((n) => n.data.delta)?.data.label
+                }
+                summary={
+                  (totals.Drift ?? 0).toLocaleString() +
+                  (totals.Drift === 1 ? " drift record" : " drift records")
+                }
+                inspect={() => table("Drift")}
               />
             )}
             <div className="ct-hint">
-              Click a box or line to select it · Click again to deselect ·
-              Expand ▸ opens a level · Hover highlights links · Right-click for
-              neighbourhood
+              {walk
+                ? "Select a card to continue · Zoom out to go back · Recorded relationships only"
+                : "Zoom into a group to open it · Double-click a " +
+                  names.leaf.toLowerCase() +
+                  " to explore its resources"}
             </div>
           </div>
           <div
@@ -1723,6 +1876,7 @@ export function Explorer(
                                     selection,
                                   }}
                                   open={() => table(t)}
+                                  walk={startWalk}
                                   reveal={reveal}
                                 />
                               ))}
@@ -1861,8 +2015,11 @@ export function Explorer(
                             </thead>
                             <tbody>
                               {rows.map((r, i) => {
+                                const target = walkTarget(tab, r);
                                 const rid = String(
-                                  r.id || r.resourceId || r.sub || "",
+                                  tab === "Findings"
+                                    ? r.resourceId || ""
+                                    : r.id || r.resourceId || r.sub || "",
                                 );
                                 const owner = owners.get(
                                   String(r.owner || r.sub || r.id),
@@ -1870,8 +2027,14 @@ export function Explorer(
                                 return (
                                   <tr
                                     key={i}
-                                    className={owner ? "ct-reveal" : ""}
+                                    className={
+                                      target || (owner && tab !== "Findings")
+                                        ? "ct-reveal"
+                                        : ""
+                                    }
                                     onClick={() => {
+                                      if (target) return startWalk(target);
+                                      if (tab === "Findings") return;
                                       if (owner) reveal(owner);
                                       else if (r.hubId) {
                                         const d = endpoint("hub:" + r.hubId);
@@ -1883,9 +2046,27 @@ export function Explorer(
                                     }}
                                   >
                                     {keys.map((k) => (
-                                      <Cell key={k} v={r[k]} />
+                                      <Cell
+                                        key={k}
+                                        v={r[k]}
+                                        action={
+                                          k === "name" && target
+                                            ? () => startWalk(target)
+                                            : undefined
+                                        }
+                                      />
                                     ))}
                                     <td onClick={(e) => e.stopPropagation()}>
+                                      {target && (
+                                        <button
+                                          onClick={() => startWalk(target)}
+                                        >
+                                          Walk connections
+                                        </button>
+                                      )}
+                                      {tab === "Findings" &&
+                                        !target &&
+                                        "No resource ID"}
                                       {rid && (
                                         <button
                                           onClick={() =>
@@ -1958,8 +2139,22 @@ function ColumnFilter({
     <input {...props} type="search" placeholder="Filter…" maxLength={512} />
   );
 }
-function Cell({ v }: { v: Row[string] }) {
-  const text = String(v ?? "");
+function Cell({ v, action }: { v: Row[string]; action?: () => void }) {
+  const text = Array.isArray(v) ? v.join(", ") : String(v ?? "").trim();
+  if (action)
+    return (
+      <td>
+        <button
+          className="ct-walk-open"
+          onClick={(e) => {
+            e.stopPropagation();
+            action();
+          }}
+        >
+          {text}
+        </button>
+      </td>
+    );
   return (
     <td title={text || "Not recorded or not applicable"}>
       {["Critical", "High", "Medium", "Low"].includes(text) ? (
@@ -2122,6 +2317,7 @@ function DetailSection({
   subset,
   body,
   open,
+  walk,
   reveal,
 }: {
   initial: boolean;
@@ -2134,6 +2330,7 @@ function DetailSection({
   subset: Subscription[];
   body: Record<string, unknown>;
   open: () => void;
+  walk: (start: WalkStart) => void;
   reveal: (s: Subscription) => void;
 }) {
   const [expanded, show] = useState(initial);
@@ -2164,7 +2361,9 @@ function DetailSection({
       : result.data;
   const rows = (data?.rows ?? []).map((r) => rowValues(r, owners));
   const cols = columnsFor(t, rows, provider),
-    keys = Object.keys(cols);
+    keys = Object.keys(cols).filter((k) =>
+      rows.some((r) => String(r[k] ?? "").trim()),
+    );
   return (
     <details
       className="ct-section"
@@ -2200,15 +2399,36 @@ function DetailSection({
                     </thead>
                     <tbody>
                       {rows.map((r, i) => {
+                        const target = walkTarget(t, r);
                         const owner = owners.get(String(r.owner || r.sub));
                         return (
                           <tr
                             key={i}
-                            onClick={() => owner && reveal(owner)}
-                            className={owner ? "ct-reveal" : ""}
+                            onClick={() =>
+                              target
+                                ? walk(target)
+                                : t !== "Findings" && owner && reveal(owner)
+                            }
+                            className={
+                              target || (owner && t !== "Findings")
+                                ? "ct-reveal"
+                                : ""
+                            }
                           >
                             {keys.map((k) => (
-                              <Cell key={k} v={r[k]} />
+                              <Cell
+                                key={k}
+                                v={
+                                  t === "Findings" && !target && k === "name"
+                                    ? r[k] + " · No resource ID"
+                                    : r[k]
+                                }
+                                action={
+                                  k === "name" && target
+                                    ? () => walk(target)
+                                    : undefined
+                                }
+                              />
                             ))}
                           </tr>
                         );

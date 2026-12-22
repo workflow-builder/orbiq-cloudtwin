@@ -1,3 +1,4 @@
+import type { ActiveWalk } from "./ResourceWalk";
 import React, { useMemo, useState, useEffect, useRef } from "react";
 import Diagram, {
   type CanvasAPI,
@@ -20,6 +21,9 @@ import {
 } from "./model";
 
 export function Hierarchy({
+  replay,
+  walk,
+  openResource,
   resourcesMenu,
   provider,
   rows,
@@ -39,6 +43,9 @@ export function Hierarchy({
   setChanges,
   reset,
 }: {
+  replay?: { added: Set<string>; gone: Set<string>; partial: boolean };
+  walk?: ActiveWalk;
+  openResource?: (id: string) => void;
   resourcesMenu: React.ReactNode;
   provider: Snapshot["provider"];
   overlay: Overlay;
@@ -172,9 +179,9 @@ export function Hierarchy({
   }
   useEffect(() => {
     if (!api) return;
-    api.setData(data, { changes: changesOnly, ...next.current });
+    api.setData(data, { changes: changesOnly, replay, ...next.current });
     next.current = {};
-  }, [data, changesOnly, api]);
+  }, [data, changesOnly, api, replay]);
   useEffect(() => {
     if (!focus || !api) return;
     const path = base.paths.get(focus.id) ?? [];
@@ -219,98 +226,120 @@ export function Hierarchy({
   }
   return (
     <>
-      <div id="gbar">
-        <button
-          title={
-            owners.length
-              ? "Show every " +
-                hierarchyLabels[provider].leaf.toLowerCase() +
-                ". Open individual cards to see resources."
-              : "Show every resource"
-          }
-          onClick={() => {
-            clear();
-            fold(new Set(owners));
-          }}
-        >
-          Expand all
-        </button>
-        <button
-          onClick={() => {
-            clear();
-            fold(new Set(base.branches));
-          }}
-        >
-          Collapse all
-        </button>
-        <button onClick={() => api?.fit()}>Fit</button>
-        <button
-          onClick={() => {
-            clear();
-            fold(initialFolds());
-            reset();
-          }}
-        >
-          Reset
-        </button>
-        {resourcesMenu}
-        {compare && (
-          <>
-            <button
-              aria-pressed={changesOnly}
-              onClick={() => {
-                clear();
-                setChanges(!changesOnly);
-              }}
-            >
-              Changes only
-            </button>
-            <button
-              onClick={() => {
-                clear();
-                next.current = { fitChanges: true };
-                setChanges(true);
-                fold(
-                  new Set(
-                    base.nodes
-                      .filter((n) => !n.data.delta || n.data.range)
-                      .map((n) => n.data.id),
-                  ),
-                );
-              }}
-            >
-              Open changes
-            </button>
-          </>
-        )}
-        <span className="muted">
-          {rows.length} resources · {connections.length} links
-          {owners.length > 0 &&
-            data.nodes.some(
-              (n) =>
-                n.data.kind === "sub" && !n.data.is_open && n.data.expandable,
-            ) &&
-            " · Open a card for resources"}
-        </span>
-        <span className="spacer" />
-        {["png", "svg"].map((f) => (
-          <button key={f} disabled={!rows.length} onClick={() => save(f)}>
-            {f.toUpperCase()}
+      {walk ? (
+        walk.toolbar
+      ) : (
+        <div id="gbar">
+          <button
+            title={
+              owners.length
+                ? "Show every " +
+                  hierarchyLabels[provider].leaf.toLowerCase() +
+                  ". Open individual cards to see resources."
+                : "Show every resource"
+            }
+            onClick={() => {
+              clear();
+              fold(new Set(owners));
+            }}
+          >
+            Expand all
           </button>
-        ))}
-      </div>
-      <div id="cy" className={legend ? "ct-with-legend" : undefined}>
+          <button
+            onClick={() => {
+              clear();
+              fold(new Set(base.branches));
+            }}
+          >
+            Collapse all
+          </button>
+          <button onClick={() => api?.fit()}>Fit</button>
+          <button
+            onClick={() => {
+              clear();
+              fold(initialFolds());
+              reset();
+            }}
+          >
+            Reset
+          </button>
+          {resourcesMenu}
+          {compare && (
+            <>
+              <button
+                aria-pressed={changesOnly}
+                onClick={() => {
+                  clear();
+                  setChanges(!changesOnly);
+                }}
+              >
+                Changes only
+              </button>
+              <button
+                onClick={() => {
+                  clear();
+                  next.current = { fitChanges: true };
+                  setChanges(true);
+                  fold(
+                    new Set(
+                      base.nodes
+                        .filter((n) => !n.data.delta || n.data.range)
+                        .map((n) => n.data.id),
+                    ),
+                  );
+                }}
+              >
+                Open changes
+              </button>
+            </>
+          )}
+          <span className="muted">
+            {rows.length - (replay?.gone.size ?? 0)} resources ·{" "}
+            {
+              connections.filter(
+                (c) => !("delta" in c) || c.delta !== "removed",
+              ).length
+            }{" "}
+            links
+            {owners.length > 0 &&
+              data.nodes.some(
+                (n) =>
+                  n.data.kind === "sub" && !n.data.is_open && n.data.expandable,
+              ) &&
+              " · Open a card for resources"}
+          </span>
+          <span className="spacer" />
+          {["png", "svg"].map((f) => (
+            <button key={f} disabled={!rows.length} onClick={() => save(f)}>
+              {f.toUpperCase()}
+            </button>
+          ))}
+        </div>
+      )}
+      <div id="cy" className={legend && !walk ? "ct-with-legend" : undefined}>
         {rows.length ? (
           <Diagram
             onReady={ready}
             opts={{
               headings: data.headings,
+              boundary: openResource ? "Inventory" : undefined,
+              walk,
+              onDrill: (item: Item & { is_open?: boolean }) => {
+                if (data.branches.includes(item.id)) {
+                  if (!item.is_open) flip(item);
+                } else if (item.members?.length === 1)
+                  openResource?.(item.members[0].id);
+              },
               onExpand: flip,
               onToggle: flip,
               onNodeClick: select,
               onEdgeClick: select,
               onDeselect: () => select(),
-              onNodeDoubleClick: flip,
+              onNodeDoubleClick: (item: Item) =>
+                data.branches.includes(item.id)
+                  ? flip(item)
+                  : item.members?.length === 1 &&
+                    openResource?.(item.members[0].id),
               onNodeContext: investigate,
             }}
           />
@@ -318,13 +347,15 @@ export function Hierarchy({
           <p>No matching records. Change the scope or check Coverage.</p>
         )}
       </div>
-      <Legend
-        data={data}
-        group={group}
-        provider={provider}
-        open={legend}
-        change={toggle}
-      />
+      {!walk && (
+        <Legend
+          data={data}
+          group={group}
+          provider={provider}
+          open={legend}
+          change={toggle}
+        />
+      )}
       {error && <span role="alert">{error}</span>}
     </>
   );

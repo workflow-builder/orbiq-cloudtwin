@@ -2,6 +2,7 @@ import { ArrowLeft, Plus } from "lucide-react";
 import { CloudTwinBrand } from "./CloudMark";
 import type { Attachment, Lookup } from "./Analysis";
 import { download } from "./reports";
+import { useTimeline } from "./Timeline";
 import { Review } from "./Review";
 import { NetworkSketch } from "./NetworkSketch";
 import React, { useState } from "react";
@@ -92,7 +93,13 @@ export function CloudTwin({
     seen.add(id);
     return true;
   });
-  const series = history.filter((s) => source(s) === source(snap));
+  const series = history
+    .filter((s) => source(s) === source(snap))
+    .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt));
+  const replay = useTimeline(snap, series, choose);
+  React.useEffect(() => {
+    if (sketch || dialog || watch) replay.pause();
+  }, [sketch, dialog, watch]);
   React.useEffect(() => {
     if (!selected || snap?.id === selected) return;
     if (loadMore) {
@@ -116,7 +123,10 @@ export function CloudTwin({
     open(false);
   }
   React.useEffect(() => {
-    if (initialId && initialId !== selected) choose(initialId);
+    if (initialId && initialId !== selected) {
+      replay.stop();
+      choose(initialId);
+    }
   }, [initialId]);
   async function submit() {
     setBusy(true);
@@ -234,7 +244,8 @@ export function CloudTwin({
         </>
       ) : snap ? (
         <Review
-          key={snap.id}
+          key={replay.anchor || snap.id}
+          replay={replay}
           browse={browse}
           newSnapshot={newSnapshot}
           sketch={() => draw(true)}
@@ -261,7 +272,10 @@ export function CloudTwin({
             controls,
             demo,
           }}
-          select={choose}
+          select={(id) => {
+            replay.stop();
+            choose(id);
+          }}
         />
       ) : (
         <>

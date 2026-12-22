@@ -199,7 +199,7 @@ def build(m, scope=None, group="mg", expand=None, expand_all=None, open_subs=Non
         if n and "hub:" + hid in nodes:
             sid = "sib:" + hid
             nodes[sid] = node(sid, f"{n} other spokes", "siblings", count=n, faded=True, members=members,
-                              info=f"Other spokes of {m.hubs[hid]['name']}: reachable only through the hub NVA (rules not visible)", hub=hid, up="hub:" + hid)
+                              info=f"Other spokes of {m.hubs[hid]['name']}: shared hub membership (traffic unverified)", hub=hid, up="hub:" + hid)
             add_edge(sid, "hub:" + hid, "peering", cls="faded")
 
     # ---------- spoke groups -> environments -> application groups -> subscriptions -> vnets
@@ -236,7 +236,7 @@ def build(m, scope=None, group="mg", expand=None, expand_all=None, open_subs=Non
                 nodes[vid] = node(vid, v["name"], "vnet", env=sv["env"], role=v["role"], prefixes=v["prefixes"], egress=v["egress"],
                                   info=f"{v['prefixes']} · {v['role']} · egress {v['egress']} · "
                                        f"{v['n_subnets']} subnets ({v['n_subnets_no_nsg']} workload w/o NSG)",
-                                  sub=s, vnet=v["id"], hub=v["hub"], up=nid)
+                                  sub=s, vnet=v["id"], networkId=v.get("networkId") or v["id"], hub=v["hub"], up=nid)
                 add_edge(nid, vid, "contains")
 
     def subs_under(up, members):
@@ -392,7 +392,7 @@ def build(m, scope=None, group="mg", expand=None, expand_all=None, open_subs=Non
             if m.hubs[hid]["er"]:
                 add_edge("hub:" + hid, "onprem", "onprem", info=m.hubs[hid]["gateways"])
         for g in m.gateways:
-            if g["kind"] == "virtualnetworkgateways" and g["in_spoke"] and g["sub"] in scope:
+            if g["kind"] in ("virtualnetworkgateways", "VPN gateway", "VPN connection", "Direct Connect", "Cloud VPN", "Interconnect attachment") and g["in_spoke"] and g["sub"] in scope:
                 add_edge(sub_rep(g["sub"]), "onprem", "onprem", cls="bad", label="spoke GW", info=f"{g['name']} ({g['detail']})")
 
     for e in edges.values():

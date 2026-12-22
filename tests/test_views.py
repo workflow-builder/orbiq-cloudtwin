@@ -64,6 +64,40 @@ class ServerViews(unittest.TestCase):
     def query(self, op="graph", **kwargs):
         return self.viewer.query(self.conn, dict(op=op, id=self.snap["id"], **kwargs))
 
+    def test_walk_uses_exact_ids_and_recorded_directions(self):
+        for key, neighbor, direction in [("shop","gateway","incoming"),("gateway","shop","outgoing"),("v1","v2","outgoing")]:
+            rows = self.query("preset",table="walk",resource=key)["rows"]
+            self.assertEqual([(r["id"],r["side"]) for r in rows],[(key,"self"),(neighbor,direction)])
+        self.assertEqual(self.query("preset",table="walk",resource="absent")["total"],0)
+        self.assertEqual(self.query("preset",table="walk",resource="retail")["total"],1)
+
+    def test_walk_boundaries_use_owner_and_exact_placement(self):
+        for provider in ("aws","azure","gcp"):
+            snap=fixture()
+            snap["provider"]=provider
+            shop=snap["resources"][-1]
+            shop.update(networkId="n",network="Shared",subnet="Apps")
+            snap["resources"].extend([dict(shop,id="elsewhere",owner="platform"),dict(shop,id="lower",subnet="apps"),
+                dict(shop,id="second",networkId="s"),dict(shop,id="unplaced",networkId="",subnet="")])
+            self.insert(snap)
+            def read(table,network="",subnet="",**kw):
+                return self.viewer.query(self.conn,dict(id=snap["id"],op="preset",table=table,branches=["retail"],
+                    resource=network,search=subnet,**kw))["rows"]
+            self.assertEqual([r["id"] for r in read("walkNetworks")],["","n","s","v1"])
+            self.assertEqual([r["id"] for r in read("walkSubnets","n")],["Apps","apps"])
+            self.assertEqual([r["id"] for r in read("walkItems","n","Apps")],["shop"])
+            self.assertEqual([r["id"] for r in read("walkItems")],["unplaced"])
+            self.assertEqual(read("walkItems","n","Apps",offset=1),[])
+
+    def test_spoke_gateway_layers(self):
+        for kind in ("virtualnetworkgateways","VPN gateway","Cloud VPN","Interconnect attachment","Cloud Router"):
+            snap = fixture()
+            snap["review"].append(dict(table="Gateways", owner="retail", name="gw", category=kind, role="spoke", count=1))
+            self.insert(snap)
+            graph = self.viewer.query(self.conn, dict(id=snap["id"],op="graph",layers=["onprem"],all=True))
+            edges = [e for e in graph["edges"] if e["data"].get("label")=="spoke GW"]
+            self.assertEqual(len(edges),int(kind!="Cloud Router"),kind)
+
     def test_visible_projection(self):
         layers = ["public", "egress", "pe", "onprem"]
         result = self.query(layers=layers, all=False)

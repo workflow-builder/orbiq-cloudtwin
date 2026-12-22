@@ -1,4 +1,5 @@
 import React from "react";
+import { Boxes, Database, Folder, HardDrive, Network, Route, Server, Globe, Cloud } from "lucide-react";
 import { createContext, memo, useContext } from "react";
 import { Handle, Position } from "@xyflow/react";
 
@@ -88,7 +89,7 @@ export const EnvNode = memo(({ data: d }) => {
       <Handles />
       <div className="bar" style={{ background: ENV[d.env] || ENV.unknown }} />
       <div className="body">
-        <div className="t"><span className="envname" style={{ color: ENV[d.env] || "#475569" }}>{String(d.label).toUpperCase()}</span></div>
+        <div className="t"><span className="envname" style={{ color: d.env==="unknown" ? "#526178" : ENV[d.env] || "#475569" }}>{String(d.label).toUpperCase()}</span></div>
         <div className="meta"><span className="cnt">{d.count} {d.unit || d.ownerUnit || "subs"}</span><span>{d.n_apps} {d.unit ? "types" : "apps"}</span></div>
       </div>
       <div className="side">
@@ -137,27 +138,46 @@ export const SubNode = memo(({ data: d }) => {
         <div className="meta">
           <span>{d.location || d.env}</span>
           {d.count > 0 && <span>{net ? `${d.count} ${d.count > 1 ? d.networkPlural || "VNets" : d.networkName || "VNet"}` : `${d.count} items`}</span>}
-          {d.n_findings > 0 && <span>{d.n_findings} findings</span>}
+          {d.n_findings > 0 && <span>{d.n_findings} {d.n_findings===1?"finding":"findings"}</span>}
           {net && d.n_exp > 0 && <span className={"exptxt exp-" + d.exp} title="Internet-facing items (configured exposure)">⚠ {d.n_exp}</span>}
           {d.delta > 0 && <span className="deltatxt" title="Changes since the compared snapshot">Δ {d.delta}</span>}
         </div>
       </div>
       <div className="side">
         <Sev v={d.sev} />
+        <div className="nm-actions">
+        {net && d.sub && cb.onDrill && <Btn title={"Explore resources in " + d.label} onClick={()=>cb.onDrill(d)}>Explore</Btn>}
         {d.expandable !== false && !d.faded && (d.count > 0 || d.n_exp > 0) && (
           <Btn onClick={() => cb.onToggle && cb.onToggle(d)} title={net ? `Show / hide ${d.networkPlural || "VNets"} and exposed services` : "Show or hide resources"}>
             {d.is_open ? "◂ Hide" : net ? `${d.networkPlural || "VNets"} ▸` : "Open ▸"}
           </Btn>
         )}
+        </div>
       </div>
     </div>
   );
 });
 
+function ResourceIcon({ d }) {
+  const type = d.members?.[0]?.type || "network";
+  const Icon = /database|sql|rds|dynamo/i.test(type) ? Database
+    : /storage|bucket|volume|s3::/i.test(type) ? HardDrive
+    : /virtual.?machine|instance|compute|server/i.test(type) ? Server
+    : /subnet|gateway|route/i.test(type) ? Route
+    : /network|vpc|vnet/i.test(type) ? Network
+    : /folder|group|project|account|subscription/i.test(type) ? Folder
+    : /web|site|app service/i.test(type) ? Globe
+    : /container|cluster/i.test(type) ? Boxes : Cloud;
+  return <Icon className="ic" size={14} aria-hidden="true" />;
+}
+
 export const VNetNode = memo(({ data: d }) => (
   <div className={cls(d, "nm-chip nm-vnet")}>
     <Handles />
-    <span className="ic">▭</span><span className="t" title={d.info || d.label}>{d.label}</span><span className="sub">{d.prefixes}</span>
+    <ResourceIcon d={d} /><span className="t" title={d.info || d.label}>{d.label}</span><span className="sub">{d.prefixes}</span>
+    {d.members?.length === 1 && <span className="nm-close-label" title={d.members[0].id}>
+      {[d.members[0].region, d.members[0].state].filter(v => v && v !== d.prefixes).join(" · ")}
+    </span>}
   </div>
 ));
 export const EntryNode = memo(({ data: d }) => (
@@ -167,10 +187,10 @@ export const EntryNode = memo(({ data: d }) => (
   </div>
 ));
 export const InternetNode = memo(({ data: d }) => (
-  <div className="nm-big nm-internet"><Handles /><span className="ic">🌐</span><b>{d.label}</b></div>
+  <div className="nm-big nm-internet"><Handles /><Globe className="ic" size={17} aria-hidden="true" /><b>{d.label}</b></div>
 ));
 export const OnpremNode = memo(({ data: d }) => (
-  <div className="nm-big nm-onprem"><Handles /><span className="ic">🏢</span><b>{d.label}</b></div>
+  <div className="nm-big nm-onprem"><Handles /><Network className="ic" size={17} aria-hidden="true" /><b>{d.label}</b></div>
 ));
 export const NvaNode = memo(({ data: d }) => (
   <div className="nm-chip nm-nva"><Handles /><span className="ic">⬡</span><span className="t">{d.label}</span></div>
@@ -179,7 +199,7 @@ export const ExternalNode = memo(({ data: d }) => (
   <div className="nm-chip nm-ext"><Handles /><span className="ic">⬚</span><span className="t" title={d.label}>{d.label}</span></div>
 ));
 export const SiblingsNode = memo(({ data: d }) => (
-  <div className="nm-chip nm-sib"><Handles /><span className="ic">⋯</span><span className="t">{d.label}</span><span className="sub">via hub only</span></div>
+  <div className="nm-chip nm-sib"><Handles /><span className="ic">⋯</span><span className="t">{d.label}</span><span className="sub">shared hub</span></div>
 ));
 
 export const UnchangedNode = memo(({ data: d }) => (

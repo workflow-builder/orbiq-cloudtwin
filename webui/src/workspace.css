@@ -475,7 +475,17 @@
 }
 .ct-workspace #cy {
   position: relative;
+  container: cloudtwin-canvas / size;
 }
+/* Use the space left after the table and replay controls have been laid out. */
+@container cloudtwin-canvas (max-height: 300px) or (max-width: 540px) {
+  .react-flow__minimap { display: none; }
+}
+.ct-workspace .ct-map #cy #legend {
+  top: 9px;
+  max-height: calc(100% - 56px);
+}
+.ct-workspace .ct-map #cy .react-flow__controls.horizontal { margin: 8px; }
 .ct-workspace #cy > p {
   padding: 20px;
 }
@@ -1319,3 +1329,115 @@
 /* Tabs whose rows are filtered to the selection. */
 .ct-workspace #tabs button.filtered .n { color: #b45309; font-weight: 700; }
 .ct-workspace #tabs button.filtered { box-shadow: inset 0 -2px 0 #f59e0b; }
+
+.ct-workspace button.ct-walk-open:not(.nm-btn) {
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+  padding: 0;
+}
+.ct-walk-open:hover { text-decoration: underline; }
+.ct-workspace .ct-reveal { cursor: pointer; }
+.ct-workspace .ct-trail, .ct-trail nav, .ct-trail button {
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.ct-workspace .ct-trail {
+  padding:5px 10px;
+  background:#fafbff;
+  border-bottom:1px solid var(--line);
+  font-size:12px;
+  min-height:39px;
+  white-space:nowrap;
+  overflow:auto;
+}
+.ct-trail nav { flex:1; min-width:90px; overflow-x:auto; }
+.ct-trail nav > *, .ct-trail > *:not(nav) { flex-shrink:0; }
+.ct-trail nav strong { color:#31287d; }
+.ct-trail .ct-cloudmark { width:22px; height:22px; }
+.ct-workspace .ct-trail nav button:not(.nm-btn) { border:0; color:#5144aa; background:none; }
+
+/* The time rail stays in the diagram pane, even when the table is collapsed. */
+.ct-time {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 15px;
+  padding: 7px 12px;
+  background: #fff;
+  border-top: 1px solid #dce1ec;
+  font-size: 12px;
+  color: #364563;
+}
+.ct-time-keys, .ct-time-actions, .ct-time button, .ct-time-state > span, .ct-time-caption, .ct-time-dates {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.ct-workspace .ct-time button:not(.nm-btn), .ct-time select { height: 28px; padding: 3px 6px; }
+.ct-workspace .ct-time button.primary:not(.nm-btn) { padding-inline: 10px; min-width: 70px; justify-content: center; }
+.ct-time button:disabled { opacity:.48; cursor:default; }
+.ct-time-track { flex:1; min-width:0; }
+.ct-time-caption { font-size:11px; line-height:16px; }
+.ct-time-caption strong { color:#342c77; overflow:hidden; text-overflow:ellipsis; }
+.ct-time-caption span { color:#6a718b; }
+.ct-time-caption b { color:#985009; font-weight:600; margin-left:auto; }
+.ct-workspace .ct-time-caption button:not(.nm-btn) { border:0; color:#5142bc; height:16px; }
+.ct-time-rail { position:relative; height:18px; margin:0 7px; }
+.ct-time-rail:before {
+  content:""; position:absolute; top:8px; left:0; right:0; height:3px;
+  background:linear-gradient(to right,#5a48d3 var(--progress),#d8dfef var(--progress));
+}
+.ct-time-rail i {
+  position:absolute; top:5px; width:9px; height:9px; border:2px solid #766bd1;
+  border-radius:50%; background:white; transform:translateX(-50%); pointer-events:none;
+}
+.ct-time-rail i.gap { border-color:#ca7814; background:#fff1c1; }
+.ct-workspace .ct-time input[type="range"] {
+  position:absolute; inset:0 -7px; width:calc(100% + 14px); height:18px; border:0;
+  appearance:none; padding:0; margin:0; cursor:ew-resize; background:transparent;
+}
+.ct-time input::-webkit-slider-thumb {
+  appearance:none; width:14px; height:14px; border-radius:50%; background:#5140cd;
+  border:2px solid white; box-shadow:0 0 0 1px #5140cd,0 1px 4px #30286b44;
+}
+.ct-time input::-moz-range-thumb { width:12px;height:12px;border:2px solid white;background:#5140cd;border-radius:50%; }
+.ct-time-dates { justify-content:space-between; font-size:10px; color:#68748b; }
+.ct-time-state { display:grid; justify-items:center; font-weight:600; white-space:nowrap; }
+.ct-workspace .ct-time-state button:not(.nm-btn) { color:#41339d; border-color:transparent; height:22px; }
+.ct-time-state small { display:flex; gap:8px; color:#985009; }
+.ct-time-state i { color:#04755b; font-style:normal; }
+.ct-time-state i:nth-child(2) { color:#985009; }
+.ct-time-state i:last-child { color:#a63552; }
+.ct-time-loading { position:absolute; inset:40px 0 84px; z-index:5; background:#f7f8fce8; display:grid; place-items:center; color:#5140cd; }
+.ct-workspace #graphPane:has(.ct-time) { min-height:235px; }
+.ct-workspace #graphPane:has(.ct-time) #legend { max-height:calc(100% - 140px); }
+@container (max-width:790px){
+  .ct-time { flex-wrap:wrap; gap:4px 12px; }
+  .ct-time-track { flex-basis:100%; order:-1; }
+  .ct-time-state { margin-left:auto; }
+  .ct-time-state small, .ct-time-dates { display:none; }
+}
+@container (max-width:430px){
+  .ct-time { gap:4px; padding:5px; }
+  .ct-time-state > span, .ct-time-caption b, .ct-time-actions button:first-child { display:none; }
+  .ct-time-keys { gap:2px; }
+  .ct-time-state { font-size:10px; }
+}
+.ct-time-caption .ct-time-preview {
+  color:#62533a; margin-left:auto; overflow:hidden; text-overflow:ellipsis; max-width:55%;
+}
+.ct-time-tip {
+  position:absolute; bottom:24px; transform:translateX(-50%); z-index:6;
+  padding:5px 9px; background:#30295b; color:white; font-size:11px;
+  border-radius:5px; white-space:nowrap; max-width:min(330px,80vw); overflow:hidden;
+  text-overflow:ellipsis; pointer-events:none;
+}
+@media (max-width:900px) {
+  .ct-time-tip { left:50% !important; }
+  .ct-time-caption .ct-time-preview { display:none; }
+}

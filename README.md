@@ -154,6 +154,8 @@ Open **Public exposure** and select a resource to locate it. Try `stretailarchiv
 
 ## Navigate the console
 
+[Walk through a resource and replay saved snapshots](docs/cloudtwin-walkthrough.md) to follow connections and see what changed between captures.
+
 ![Azure demo with the scope sidebar, diagram and inventory table](docs/azure.png)
 
 <details>

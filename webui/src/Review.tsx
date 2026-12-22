@@ -1,3 +1,4 @@
+import { useWalk, type WalkStart } from "./ResourceWalk";
 import { ToolbarMenu, ResourcesMenu } from "./ToolbarMenu";
 import { Overview } from "./Overview";
 import {
@@ -68,7 +69,9 @@ import {
   type Lookup,
 } from "./Analysis";
 import type { Scoring, Activity } from "./model";
+import { Timeline, type Replay } from "./Timeline";
 export type Props = {
+  replay: Replay;
   browse?: Browse;
   changeScope?: React.ReactNode;
   sketch: () => void;
@@ -461,7 +464,8 @@ function History({
 import { Explorer } from "./Explorer";
 export function Review(props: Props) {
   const { snap, series } = props;
-  const large = !!snap.summary;
+  const large =
+    !!snap.summary || (props.replay.active && series.some((s) => s.summary));
   const [map, setMap] = useState(
     large ||
       (snap.provider === "azure" &&
@@ -576,7 +580,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
       ? undefined
       : (older.find((s) => s.id === baseline) ??
         (older[0]?.summary ? undefined : older[0]));
-  const previous = desired;
+  const previous = props.replay.active ? older[0] : desired;
   const attached =
     props.attachment?.id === snap.id ? props.attachment.report : snap.activity;
   const activity =
@@ -605,7 +609,6 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
     view.branches,
   ]);
   const key = JSON.stringify([
-    snap.id,
     view.search,
     view.filters,
     view.branches,
@@ -619,102 +622,139 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
     links,
   ]);
   const pattern = React.useMemo(() => namePattern(view.search), [view.search]);
-  const { current, prior, scoped, index, changed, rows, connections, shown } =
-    React.useMemo(() => {
-      const current = snap.resources.filter((r) => matches(r, view, pattern));
-      const prior =
-        previous?.resources.filter((r) => matches(r, view, pattern)) ?? [];
-      const index = new Map(current.map((r) => [r.id, r]));
-      const ids = new Set([...current, ...prior].map((r) => r.id));
-      const scoped = changes(snap, previous).filter((d) => ids.has(d.id));
-      const changed = new Set(scoped.map((d) => d.id));
-      // Retain referenced source cards as diagram context without changing table scope.
-      const context = new Map<string, Resource>();
-      const lookup = new Map(snap.resources.map((r) => [r.id, r]));
-      for (const c of snap.connections ?? []) {
-        if (
-          index.has(c.target) &&
-          !index.has(c.source) &&
-          lookup.has(c.source)
-        ) {
-          context.set(c.source, lookup.get(c.source)!);
+  const {
+    current,
+    prior,
+    scoped,
+    index,
+    changed,
+    rows,
+    connections,
+    shown,
+    mapRows,
+    replayFrame,
+  } = React.useMemo(() => {
+    const current = snap.resources.filter((r) => matches(r, view, pattern));
+    const prior =
+      previous?.resources.filter((r) => matches(r, view, pattern)) ?? [];
+    const index = new Map(current.map((r) => [r.id, r]));
+    const ids = new Set([...current, ...prior].map((r) => r.id));
+    const scoped = changes(snap, previous).filter((d) => ids.has(d.id));
+    const changed = new Set(scoped.map((d) => d.id));
+    // Retain referenced source cards as diagram context without changing table scope.
+    const context = new Map<string, Resource>();
+    const lookup = new Map(snap.resources.map((r) => [r.id, r]));
+    for (const c of snap.connections ?? []) {
+      if (index.has(c.target) && !index.has(c.source) && lookup.has(c.source)) {
+        context.set(c.source, lookup.get(c.source)!);
+      }
+    }
+    const included = new Set(neighbours?.members.map((r) => r.id));
+    const within = (snap.connections ?? []).filter(
+      (c) =>
+        (index.has(c.source) || context.has(c.source)) &&
+        index.has(c.target) &&
+        !layers.includes(c.kind),
+    );
+    if (neighbours)
+      for (let i = 0; i < hops; i++) {
+        const from = new Set(included);
+        for (const c of within) {
+          if (from.has(c.source)) included.add(c.target);
+          if (from.has(c.target)) included.add(c.source);
         }
       }
-      const included = new Set(neighbours?.members.map((r) => r.id));
-      const within = (snap.connections ?? []).filter(
-        (c) =>
-          (index.has(c.source) || context.has(c.source)) &&
-          index.has(c.target) &&
-          !layers.includes(c.kind),
-      );
-      if (neighbours)
-        for (let i = 0; i < hops; i++) {
-          const from = new Set(included);
-          for (const c of within) {
-            if (from.has(c.source)) included.add(c.target);
-            if (from.has(c.target)) included.add(c.source);
-          }
-        }
-      const hiddenTypes = new Set(types);
-      const rows = result?.onMap
-        ? result.items.filter((r) => !hiddenTypes.has(r.type))
-        : current.filter(
-            (r) =>
-              !hiddenTypes.has(r.type) && (!neighbours || included.has(r.id)),
-          );
-      if (links && !result?.onMap) {
-        const targets = new Set(rows.map((r) => r.id));
-        const extra = new Set(
-          within
-            .filter((c) => context.has(c.source) && targets.has(c.target))
-            .map((c) => c.source),
+    const hiddenTypes = new Set(types);
+    const rows = result?.onMap
+      ? result.items.filter((r) => !hiddenTypes.has(r.type))
+      : current.filter(
+          (r) =>
+            !hiddenTypes.has(r.type) && (!neighbours || included.has(r.id)),
         );
-        for (const id of extra)
-          if (!hiddenTypes.has(context.get(id)!.type))
-            rows.push(context.get(id)!);
-      }
-      const visible = new Set(rows.map((r) => r.id));
-      const connections = (snap.connections ?? []).filter(
-        (c) => index.has(c.source) && index.has(c.target),
+    if (links && !result?.onMap) {
+      const targets = new Set(rows.map((r) => r.id));
+      const extra = new Set(
+        within
+          .filter((c) => context.has(c.source) && targets.has(c.target))
+          .map((c) => c.source),
       );
-      const encoded = (c: { source: string; target: string; kind: string }) =>
-        JSON.stringify([c.source, c.target, c.kind]);
-      const known =
-        !!previous?.connections &&
-        !!snap.connections &&
-        !incompleteMap(snap) &&
-        !incompleteMap(previous);
-      const old = new Set(previous?.connections?.map(encoded));
-      const next = new Set(snap.connections?.map(encoded));
-      const annotated = within.map((c) => ({
-        ...c,
-        delta: known && !old.has(encoded(c)) ? "added" : "",
-      }));
-      if (known)
-        for (const c of previous!.connections!)
-          if (!layers.includes(c.kind) && !next.has(encoded(c)))
-            annotated.push({ ...c, delta: "removed" });
-      const shown = links
-        ? annotated.filter(
-            (c) => visible.has(c.source) && visible.has(c.target),
-          )
-        : [];
-      for (const c of shown)
-        if (c.delta) {
-          changed.add(c.source);
-          changed.add(c.target);
+      for (const id of extra)
+        if (!hiddenTypes.has(context.get(id)!.type))
+          rows.push(context.get(id)!);
+    }
+    const replayFrame = props.replay.active
+      ? {
+          added: new Set(
+            scoped.filter((c) => c.field === "Newly visible").map((c) => c.id),
+          ),
+          gone: new Set<string>(),
+          partial: props.replay.gap,
         }
-      return {
-        current,
-        prior,
-        scoped,
-        index,
-        changed,
-        rows,
-        connections,
-        shown,
-      };
-    }, [key, types, snap, previous, result?.onMap ? result : undefined]);
+      : undefined;
+    // Historical silhouettes belong to the drawing only, never the live
+    // inventory table, report, publication, or detail drawer.
+    const mapRows = rows.slice();
+    if (replayFrame && !replayFrame.partial && !neighbours && !result?.onMap) {
+      const missing = new Set(
+        scoped.filter((c) => c.field === "No longer visible").map((c) => c.id),
+      );
+      for (const r of prior)
+        if (missing.has(r.id) && !hiddenTypes.has(r.type)) {
+          replayFrame.gone.add(r.id);
+          mapRows.push(r);
+        }
+    }
+    const visible = new Set(mapRows.map((r) => r.id));
+    const connections = (snap.connections ?? []).filter(
+      (c) => index.has(c.source) && index.has(c.target),
+    );
+    const encoded = (c: { source: string; target: string; kind: string }) =>
+      JSON.stringify([c.source, c.target, c.kind]);
+    const known =
+      !replayFrame?.partial &&
+      !!previous?.connections &&
+      !!snap.connections &&
+      !incompleteMap(snap) &&
+      !incompleteMap(previous);
+    const old = new Set(previous?.connections?.map(encoded));
+    const next = new Set(snap.connections?.map(encoded));
+    const annotated = within.map((c) => ({
+      ...c,
+      delta: known && !old.has(encoded(c)) ? "added" : "",
+    }));
+    if (known)
+      for (const c of previous!.connections!)
+        if (!layers.includes(c.kind) && !next.has(encoded(c)))
+          annotated.push({ ...c, delta: "removed" });
+    const shown = links
+      ? annotated.filter((c) => visible.has(c.source) && visible.has(c.target))
+      : [];
+    for (const c of shown)
+      if (c.delta) {
+        changed.add(c.source);
+        changed.add(c.target);
+      }
+    return {
+      current,
+      prior,
+      scoped,
+      index,
+      changed,
+      rows,
+      connections,
+      shown,
+      mapRows,
+      replayFrame,
+    };
+  }, [
+    key,
+    types,
+    snap,
+    previous,
+    props.replay.active,
+    props.replay.gap,
+    result?.onMap ? result : undefined,
+  ]);
   React.useEffect(() => {
     choose(undefined);
     pick(undefined);
@@ -786,6 +826,13 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
     pick(r);
     details(r);
   }
+  function currentItem(item: Item) {
+    if (!replayFrame?.gone.size) return item;
+    return {
+      ...item,
+      members: item.members.filter((r) => !replayFrame.gone.has(r.id)),
+    };
+  }
   function selectBox(i?: Item) {
     if (i?.id === "layer-nva" || i?.id === "layer-outbound") {
       show("Egress");
@@ -799,7 +846,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
       show("Gateways");
       return;
     }
-    choose(i);
+    choose(i && currentItem(i));
     pick(undefined);
     details(undefined);
     show(i ? "Selection" : "Resources");
@@ -980,7 +1027,30 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
     () => new Map(snap.resources.filter(isOwner).map((r) => [r.id, r.name])),
     [snap.resources],
   );
+  const { active: walk, start: startWalk } = useWalk(snap, (id) =>
+    ownerNames.get(id),
+  );
 
+  React.useEffect(() => {
+    walk?.close();
+  }, [scopeKey]);
+  const wasReplaying = React.useRef(false);
+  React.useLayoutEffect(() => {
+    const reset = props.replay.active || wasReplaying.current;
+    wasReplaying.current = props.replay.active;
+    if (!reset) return;
+    choose(undefined);
+    pick(undefined);
+    details(undefined);
+    inspect(undefined);
+    setResult(undefined);
+    setPage(0);
+    if (tab === "Investigation" || tab === "Selection") setTab("Resources");
+    changesOnly(false);
+  }, [snap.id, props.replay.active]);
+  React.useEffect(() => {
+    if (walk || drawer) props.replay.pause();
+  }, [walk?.step, drawer]);
   const auditTabs = [
     ...new Set([
       ...(snap.review ?? [])
@@ -998,7 +1068,19 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
             rows.filter((r) => index.has(r.id)),
           ) ?? [])
         : audits
-  ).filter((r) => r.table === tab);
+  )
+    .filter((r) => r.table === tab)
+    .map((r) => {
+      const resource = r.resourceId && index.get(r.resourceId);
+      if (!resource) return r;
+      return {
+        ...r,
+        resource: r.resource || resource.name,
+        owner: r.owner || resource.owner,
+        subscription: r.subscription || resource.subscription,
+        environment: r.environment || resource.environment,
+      };
+    });
   const selectedIds = new Set(choice?.members.map((r) => r.id));
   const selectedChanges = scoped.filter((d) => selectedIds.has(d.id));
   const investigationChanges = React.useMemo(() => {
@@ -1094,7 +1176,8 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
           Compare with{" "}
           <select
             aria-label="Baseline"
-            value={desired?.id ?? "none"}
+            disabled={props.replay.active}
+            value={previous?.id ?? "none"}
             onChange={(e) => {
               props.attach(undefined);
               compare(e.target.value);
@@ -1132,7 +1215,17 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
         </button>
         {controls}
       </div>
-      <div id="app" className={side ? "side-open" : ""}>
+      <div
+        id="app"
+        onPointerDownCapture={(e) => {
+          if (
+            props.replay.playing &&
+            !(e.target as Element).closest(".ct-time")
+          )
+            props.replay.pause();
+        }}
+        className={side ? "side-open" : ""}
+      >
         <aside id="side">
           <section>
             <h3>Scope {demo && <small>· Demo</small>}</h3>
@@ -1507,10 +1600,20 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
           </section>
         </aside>
         <div id="main">
-          <div id="graphPane" style={{ height: full ? "100%" : height + "%" }}>
+          <div
+            id="graphPane"
+            style={{
+              height: full
+                ? "100%"
+                : (walk ? Math.max(height, 70) : height) + "%",
+            }}
+          >
             <Hierarchy
               key={key}
-              rows={rows}
+              walk={walk}
+              openResource={(id) => startWalk({ resourceId: id })}
+              rows={mapRows}
+              replay={replayFrame}
               provider={snap.provider}
               resourcesMenu={
                 <ResourcesMenu
@@ -1531,7 +1634,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
                   return;
                 }
                 setResult(undefined);
-                inspect(i);
+                inspect(currentItem(i));
                 show("Resources");
               }}
               focus={focus}
@@ -1548,6 +1651,27 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
                 changesOnly(false);
               }}
             />
+            {!walk && (
+              <Timeline
+                replay={props.replay}
+                labels={library.labels}
+                loadMore={props.loadMore}
+                preview={
+                  scoped.length
+                    ? [
+                        scoped[0].name,
+                        scoped[0].field,
+                        scoped[0].previous + " → " + scoped[0].current,
+                      ].join(" · ")
+                    : undefined
+                }
+                summary={
+                  scoped.length.toLocaleString() +
+                  (scoped.length === 1 ? " change" : " changes")
+                }
+                inspect={() => show("Changes")}
+              />
+            )}
             {full && (
               <button className="ct-restore" onClick={() => maximize(false)}>
                 Show panel
@@ -1710,7 +1834,16 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
                     )}
                     {tab === "Selection" && (
                       <div className="ct-note">
-                        {choice?.label || "Select a box or line"}
+                        {choice?.label || "Select a box or line"}{" "}
+                        {choice?.members.length === 1 && (
+                          <button
+                            onClick={() =>
+                              startWalk({ resourceId: choice.members[0].id })
+                            }
+                          >
+                            Walk connections
+                          </button>
+                        )}
                       </div>
                     )}
                     <InventoryTable
@@ -1744,6 +1877,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
                   <Audit
                     key={tab}
                     rows={auditRows}
+                    walk={startWalk}
                     locate={(id) => {
                       const row = index.get(id);
                       if (row) {
@@ -2135,6 +2269,15 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
             </button>
             <h3>{drawer.name}</h3>
             <div className="row">
+              <button
+                className="primary"
+                onClick={() => {
+                  details(undefined);
+                  startWalk({ resourceId: drawer.id });
+                }}
+              >
+                Walk connections
+              </button>
               <button onClick={() => inspectRecord([drawer], false)}>
                 Blast radius
               </button>
@@ -2160,12 +2303,14 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
 }
 
 function Audit({
+  walk,
   locate,
   rows,
   names,
   title,
   baseline,
 }: {
+  walk?: (start: WalkStart) => void;
   locate?: (id: string) => void;
   rows: ReviewRow[];
   names: Map<string, string>;
@@ -2184,7 +2329,9 @@ function Audit({
     [confidence, setConfidence] = useState("");
   const exposure = title === "Public exposure",
     policy = title === "Access policies";
-  const fields = reviewKeys.filter((k) => rows.some((r) => r[k]));
+  const fields = reviewKeys.filter((k) =>
+    rows.some((r) => r[k] != null && r[k] !== ""),
+  );
   const heading = [
     "Scope",
     exposure || policy ? "Type" : title === "Findings" ? "Finding" : "Review",
@@ -2192,12 +2339,14 @@ function Audit({
     ...fields.map((k) => reviewFields[k]),
   ];
   const scope = (r: ReviewRow) =>
-    r.owner ? (names.get(r.owner) ?? "Unavailable") : "Snapshot";
+    r.owner
+      ? names.get(r.owner) || r.subscription || r.owner
+      : r.subscription || "Snapshot";
   const values = (r: ReviewRow) => [
     scope(r),
     r.name,
     String(r.count),
-    ...fields.map((k) => r[k] ?? "—"),
+    ...fields.map((k) => r[k] || (k === "resource" ? r.resourceId : "") || "—"),
   ];
   const matches = (r: ReviewRow) =>
     (!rating || r.rating === rating) &&
@@ -2334,13 +2483,32 @@ function Audit({
           </thead>
           <tbody>
             {filtered.slice(0, limit).map(({ cells, r }, i) => (
-              <tr key={i}>
+              <tr
+                key={i}
+                className={
+                  title === "Findings" && r.resourceId ? "ct-reveal" : ""
+                }
+                onClick={() => {
+                  if (title === "Findings" && r.resourceId)
+                    walk?.({ ...r, resourceId: r.resourceId });
+                }}
+              >
                 {cells.map((value, j) => (
                   <td key={j} title={value}>
-                    {j >= 3 &&
-                    fields[j - 3] === "resource" &&
-                    r.resourceId &&
-                    locate ? (
+                    {title === "Findings" && j === 1 ? (
+                      r.resourceId && walk ? (
+                        <button className="ct-walk-open">{value}</button>
+                      ) : (
+                        <>
+                          <span>{value}</span>
+                          <small> · No resource ID</small>
+                        </>
+                      )
+                    ) : title !== "Findings" &&
+                      j >= 3 &&
+                      fields[j - 3] === "resource" &&
+                      r.resourceId &&
+                      locate ? (
                       <button onClick={() => locate(r.resourceId!)}>
                         {value}
                       </button>

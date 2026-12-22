@@ -1,7 +1,17 @@
 export interface CanvasAPI {
   setData(
     graph: unknown,
-    options?: { changes?: boolean; fitChanges?: boolean; anchor?: string },
+    options?: {
+      changes?: boolean;
+      fitChanges?: boolean;
+      anchor?: string;
+      replay?: {
+        added?: Set<string>;
+        gone?: Set<string>;
+        partial?: boolean;
+        previous?: unknown;
+      };
+    },
   ): number;
   fit(): void;
   clear(): void;

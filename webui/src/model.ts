@@ -402,6 +402,8 @@ export const reviewFields = {
   entry: "Entry IP",
   ports: "Ports",
   evidence: "Evidence",
+  first_seen: "First seen",
+  new: "New since last",
   flags: "Flags",
   state: "State",
   targetTenant: "Target tenant",

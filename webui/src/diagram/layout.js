@@ -75,13 +75,13 @@ export function layoutLR(nodes, edges) {
       (b.data.kind === "app") - (a.data.kind === "app") || risk(b) - risk(a) || lab(a).localeCompare(lab(b));
   };
   Object.values(kids).forEach((l) => l.sort(order));
-  const gapOf = (n) => Math.max(inventory ? 14 : 0, GAP[n.data.kind] ?? 10);
+  const gapOf = (n) => Math.max(kids[n.id] ? 18 : inventory ? 14 : 0, GAP[n.data.kind] ?? 10);
   const memo = {};
   const kidsH = (n) => { const ks = kids[n.id] || []; return ks.reduce((t, k) => t + measure(k) + gapOf(k), 0) - (ks.length ? gapOf(ks[ks.length - 1]) : 0); };
-  const measure = (n) => (memo[n.id] ??= Math.max(sizeOf(n.data.kind)[1], kidsH(n)));
+  const measure = (n) => (memo[n.id] ??= Math.max(sizeOf(n.data.kind)[1], kidsH(n) + (kids[n.id] ? 16 : 0)));
   const place = (n, y) => {
     const H = measure(n);
-    let cy = y;
+    let cy = y + 8;
     (kids[n.id] || []).forEach((k) => { place(k, cy); cy += measure(k) + gapOf(k); });
     pos[n.id] = { x: xOf.get(colOfNode(n)), y };
     return H;

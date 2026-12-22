@@ -1,3 +1,4 @@
+import "./replay.mjs";
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -122,6 +123,49 @@ try {
       .first()
       .waitFor();
     await settings.click();
+    const sample = {
+      azure: "app-checkout",
+      aws: "PackOrder",
+      gcp: "worker-01",
+    }[file];
+    const card = page.locator(".nm-chip").filter({ hasText: sample }).first();
+    await card.hover();
+    await page.mouse.wheel(0, -320);
+    await page
+      .locator("#cy .nm-current strong")
+      .filter({ hasText: sample })
+      .waitFor();
+    await page.locator("#cy .ct-walk-edge button").first().click();
+    await page
+      .locator(".ct-trail nav button")
+      .filter({ hasText: sample })
+      .waitFor();
+    await page.keyboard.press("Escape");
+    await card.waitFor();
+    const slider = page.getByLabel("Replay capture", { exact: true });
+    const flow = await page.locator("#cy .react-flow").elementHandle();
+    assert.equal(await slider.inputValue(), "1");
+    await click("Play replay");
+    await click("Pause replay");
+    assert.equal(await slider.inputValue(), "0");
+    await page.getByLabel("Playback speed").selectOption("4");
+    await click("Play replay");
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[aria-label="Replay capture"]')?.value === "1",
+    );
+    await page.locator("#cy .react-flow__node[data-phase]").first().waitFor();
+    assert(await flow.evaluate((el) => el.isConnected));
+    if (process.env.CT_TIME_SCREENSHOT && file === "aws")
+      await page
+        .locator("#graphPane")
+        .screenshot({
+          path: process.env.CT_TIME_SCREENSHOT,
+          animations: "disabled",
+        });
+    await slider.press("ArrowLeft");
+    await click("Exit replay");
+    assert.equal(await slider.inputValue(), "1");
     if (file === "azure") {
       const toggle = (label) =>
         page.getByRole("checkbox", { name: label, exact: true });

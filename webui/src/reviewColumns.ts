@@ -356,11 +356,15 @@ export function columnsFor(
   return cols;
 }
 export function rowValues(row: Row, owners: Map<string, Row>): Row {
-  const s = owners.get(String(row.owner));
-  return {
-    ...(s
-      ? { subscription: s.name, management: s.mg_path, environment: s.env }
-      : {}),
-    ...row,
-  };
+  const s = owners.get(String(row.owner || row.sub || row.id));
+  const out = { ...row };
+  // Retain the actual ID when a directory name or resource label was omitted.
+  if (s || row.owner) {
+    out.subscription ||= s?.name || row.owner;
+    if (s?.mg_path) out.management ||= s.mg_path;
+    if (s?.env) out.environment ||= s.env;
+  }
+  if (row.resourceId && ["Findings", "Public exposure"].includes(String(row.table)))
+    out.resource ||= row.resourceId;
+  return out;
 }

@@ -109,3 +109,135 @@
 .nm-chip .sub { max-width: 42%; }
 .nm-flow .nm-entry .nm-sev { flex: none; }
 .nm-flags { right: 6px; }
+
+/* Change the label density without moving nodes or re-running the layout. */
+.nm-overview .nm-card .meta,
+.nm-overview .nm-chip .sub,
+.nm-overview .nm-hub-m { display: none; }
+.nm-overview .nm-card .t, .nm-overview .nm-chip .t { font-size: 16px; font-weight: 700; }
+.nm-overview .nm-colhead { font-size: 16px; }
+.nm-detail .nm-card .meta, .nm-detail .nm-chip .sub { color: #34415d; }
+.nm-chip .ic { flex-shrink: 0; }
+.nm-close-label { display: none; }
+.nm-detail .nm-vnet:has(.nm-close-label:not(:empty)) .sub { display: none; }
+.nm-detail .nm-close-label:not(:empty) { display: block; color: #34415d; font-size: 10px; max-width: 46%; overflow: hidden; text-overflow: ellipsis; }
+
+.nm-frame {
+  position:absolute;
+  pointer-events:none;
+  box-sizing:border-box;
+  border:1px solid #b5bfea;
+  border-radius:14px;
+  background:#6674d008;
+}
+.nm-frame-organization { border:1px dashed #9faec6; background:transparent; }
+.nm-frame-envg { border-color:#8ec6bf; background:#079a8808; }
+.nm-frame-app, .nm-frame-sub { border-color:#8bb7d3; background:#1979b408; }
+.nm-flow .react-flow__node-walk { cursor:default; }
+.nm-shell {
+  height:100%;
+  box-sizing:border-box;
+  background:#eff1ff;
+  border:1.5px solid #9eace9;
+  border-radius:13px;
+  padding:0 10px 9px;
+}
+.nm-shell > div:first-child {
+  color:#363481;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+  overflow:hidden;
+  line-height:29px;
+  font-size:12px;
+}
+.nm-shell > div b { margin-right:6px; font-weight:700; }
+.nm-shell > .nm-shell, .nm-shell > .nm-current { height:calc(100% - 29px); }
+.nm-depth-1 { background:#e1f5f4; border-color:#81bebb; }
+.nm-depth-1 > div:first-child { color:#14675f; }
+.nm-depth-2 { background:#f4faff; border-color:#85aecd; }
+.nm-depth-2 > div:first-child { color:#2d5c81; }
+.nm-current {
+  height:100%;
+  color:#fff;
+  border:2px solid #645cda;
+  border-radius:10px;
+  background:#38318c;
+  box-shadow:0 4px 10px #2010601c;
+  padding:12px 14px;
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  gap:4px;
+}
+.nm-current > * { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.nm-current > div { display:flex; align-items:center; gap:6px; font-size:11px; color:#d9d8ff; }
+.nm-current strong { font-size:18px; }
+.nm-current span, .nm-current small { font-size:12px; }
+.nm-current code {
+  font:11px/14px ui-monospace,monospace;
+  overflow:auto;
+  max-height:36px;
+  user-select:all;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.nm-current p { font-size:12px; margin:4px 0 0; background:#ffffff21; padding:5px; border-radius:6px; }
+.nm-flow .ct-walk-edge { height:100%; }
+.ct-workspace .ct-walk-edge button:not(.nm-btn) {
+  display:flex;
+  text-align:left;
+  align-items:center;
+  gap:10px;
+  width:100%;
+  height:100%;
+  padding:8px 12px;
+  border:1px solid #bac8de;
+  border-left:4px solid #6459ca;
+  border-radius:9px;
+  background:#fff;
+  box-shadow:0 2px 5px #2021540d;
+}
+.ct-walk-edge button svg { flex:none; color:#5449ae; }
+.ct-walk-edge button span { min-width:0; flex:1; }
+.ct-walk-edge button span > * { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ct-walk-edge button small, .ct-walk-edge button code { color:#526581; font-size:11px; }
+.ct-workspace .ct-walk-edge button:not(.nm-btn):is(:hover,:focus-visible) { border-color:#5240ca; background:#f3f3ff; }
+.nm-relation {
+  position:absolute;
+  width:104px;
+  line-height:22px;
+  text-align:center;
+  font-size:12px;
+  font-weight:600;
+  pointer-events:none;
+  border-radius:12px;
+  background:#f8f9fd;
+}
+.nm-actions { display:flex; gap:3px; }
+
+.nm-flow .react-flow__node[data-phase] { --ink-phase:#996000; --mark-phase:"Δ"; }
+.nm-flow .react-flow__node[data-phase="new"] { --ink-phase:#007356; --mark-phase:"+"; }
+.nm-flow .react-flow__node[data-phase="gone"] {
+  --ink-phase:#af3653; --mark-phase:"−"; pointer-events:none !important;
+}
+.nm-flow .react-flow__node[data-phase] > div {
+  outline:2px solid var(--ink-phase); outline-offset:2px;
+}
+.nm-flow .react-flow__node[data-phase="gone"] > div {
+  outline-style:dashed; opacity:.65; filter:grayscale(.55);
+}
+.nm-flow .react-flow__node[data-phase="gone"] button { visibility:hidden; }
+.nm-flow .react-flow__node[data-phase]::after {
+  content:var(--mark-phase); position:absolute; left:-9px; top:calc(50% - 9px);
+  border-radius:50%; background:var(--ink-phase); color:white; font-size:13px;
+  width:18px; height:18px; font-weight:700; line-height:18px; text-align:center;
+  box-shadow:0 0 0 2px white; pointer-events:none;
+}
+.nm-flow .ct-edge-gone { pointer-events:none !important; }
+@media (prefers-reduced-motion:no-preference){
+  .nm-replaying .react-flow__node[data-phase]::after { animation:ct-appear .45s ease-out; }
+  .nm-replaying .react-flow__node:not(.dragging) { transition:transform .32s ease-out,opacity .15s; }
+  .nm-replaying .ct-edge-new path { animation:ct-link .6s ease-out; }
+}
+@keyframes ct-appear { from {transform:scale(.6);opacity:.15} to {transform:scale(1);opacity:1} }
+@keyframes ct-link { from {opacity:.1} to {opacity:1} }

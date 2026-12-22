@@ -124,7 +124,7 @@ class Model:
                 self.hubs[r["hubId"]] = dict(order=int(r.get("hubOrder",0)), name=r["name"], family=r.get("family", ""), location=r.get("region", ""),
                     n_spokes=int(r.get("spokes", 0)), er=(r["er"]=="Yes" if "er" in r else bool(r.get("gateway"))), gateways=r.get("gateway", ""), readable=r.get("state")=="Readable")
             elif kind == "Networks":
-                v = dict(id=r["id"], name=r["name"], sub=sub, role=r.get("role", ""), hub=r.get("hubId", ""),
+                v = dict(id=r["id"], networkId=r.get("networkId") or r["id"], name=r["name"], sub=sub, role=r.get("role", ""), hub=r.get("hubId", ""),
                          prefixes=r.get("prefixes", ""), egress=r.get("egress",""), n_subnets=r.get("subnets","?"), n_subnets_no_nsg=r.get("n_subnets_no_nsg","?"), region=r.get("region",""), env=r.get("environment",""))
                 self.vnets[r["id"]] = v
                 self.vnets_by_sub[sub].append(v)

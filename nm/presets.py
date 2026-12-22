@@ -85,7 +85,7 @@ def preset(conn, sid, req, branches):
                "body,'$."+m[2]+"')",QUERIES[key])
     sql=sql.replace(":scope","branch IN (SELECT value FROM json_each(:branches))" if branches else "1=1")
     args=dict(sid=sid,branches=json.dumps(list(branches)),rid=rid,take=take,offset=offset,
-              term="%"+term.lower()+"%",query=term.lower())
+              term="%"+term.lower()+"%",query=term if key=="walkItems" else term.lower())
     prefix="WITH r AS NOT MATERIALIZED (SELECT owner AS branch,rid,n,section,kind,target,body FROM view_rows WHERE sid=:sid), result AS ("+sql+") "
     cursor=conn.execute(prefix+"SELECT *,count(*) OVER() AS total FROM result LIMIT :take OFFSET :offset",args)
     cols=[d[0] for d in cursor.description][:-1]
