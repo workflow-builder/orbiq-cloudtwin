@@ -225,6 +225,7 @@ function Inner({ opts, onReady }) {
   const activeWalk = useRef(null);
   activeWalk.current=detail;
   const returning = useRef(null);
+  const walkViews = useRef(new WeakMap());
   const gestureView = useRef(null);
   const gesture = useRef(null);
   const scale = useRef(null);
@@ -234,10 +235,11 @@ function Inner({ opts, onReady }) {
   const framed = useRef(false);
   const fitSmart = useCallback((ns, anchor, explicit=false, changes=false) => {
     if (activeWalk.current) {
-      const {width,height}=activeWalk.current, el=canvas.current;
+      const {width,height,grid}=activeWalk.current, el=canvas.current;
       if(!el)return;
-      const z=Math.max(.15,Math.min(1.15,(el.clientWidth-48)/width,(el.clientHeight-30)/height));
-      rf.setViewport({x:(el.clientWidth-width*z)/2,y:(el.clientHeight-height*z)/2,zoom:z});
+      const fit=Math.min(1.15,(el.clientWidth-48)/width,(el.clientHeight-30)/height);
+      const z=Math.max(grid && !explicit?Math.min(.88,Math.max(.65,(el.clientWidth-32)/width),(el.clientWidth-24)/370):.01,fit);
+      rf.setViewport({x:(el.clientWidth-width*z)/2,y:Math.max(14,(el.clientHeight-height*z)/2),zoom:z});
       return;
     }
     const list = ns || rf.getNodes();
@@ -311,7 +313,12 @@ function Inner({ opts, onReady }) {
   useEffect(() => {
     // Frame the map once the canvas has a size. After that, resizing (splitter, legend, window)
     // keeps the user's pan and zoom on the network map instead of re-fitting.
-    const observer = new ResizeObserver(() => { if (activeWalk.current || (!returning.current && (!opts.networkMap || !framed.current))) fitSmart(); });
+    const observer = new ResizeObserver(() => {
+      // A large branch changes the pane height on entry and Back. Its layout
+      // effect already positioned the camera, including any saved viewport.
+      if (activeWalk.current?.grid) return;
+      if (activeWalk.current || (!returning.current && (!opts.networkMap || !framed.current))) fitSmart();
+    });
     observer.observe(canvas.current);
     return () => { observer.disconnect(); cancelAnimationFrame(pending.current); };
   }, [fitSmart]);
@@ -333,6 +340,7 @@ function Inner({ opts, onReady }) {
         cancelAnimationFrame(pending.current);
         // Two frames, as in netmap: React Flow measures the new boxes before the viewport moves.
         pending.current = requestAnimationFrame(() => { pending.current = requestAnimationFrame(() => {
+          if (activeWalk.current) return;
           const changed = o.fitChanges ? n.filter((x) => x.data.delta > 0 && ["sub", "vnet", "entry"].includes(x.data.kind)) : [];
           if(o.replay && !anchor && !o.fitChanges && framed.current){
             // Keep the user's camera when the owner hierarchy is still in view.
@@ -382,18 +390,28 @@ function Inner({ opts, onReady }) {
   const [printing, printAll] = useState(false);
   const [replaying,setReplaying] = useState(false);
   const [density, setDensity] = useState("normal");
-  const big = !walk && nodes.length > 350 && !printing;
+  const big = (detail?.nodes ?? nodes).length > 350 && !printing;
   React.useLayoutEffect(()=>{
     if(walk){
       if(!returning.current) returning.current=gestureView.current || rf.getViewport();
       gestureView.current=null;
       setHover(null);
-      fitSmart();
+      const prior=walkViews.current.get(walk.step);
+      if(prior)rf.setViewport(prior);
+      else fitSmart();
+      if(walk.total)return ()=>walkViews.current.set(walk.step,rf.getViewport());
     }else if(returning.current){
       rf.setViewport(returning.current);
       returning.current=null;
     }
-  },[walk?.step,detail?.height,detail?.width,fitSmart]);
+  },[walk?.step,walk?.total,fitSmart]);
+
+  function extendWalk(v){
+    const scene=activeWalk.current;
+    const el=canvas.current;
+    if(scene?.extend && el && (scene.height-240)*v.zoom+v.y<=el.clientHeight)
+      scene.extend();
+  }
 
   // React Flow also emits moves for fit, resize, focus and animation.
   // Only a deliberate user scale gesture may cross a hierarchy level.
@@ -409,6 +427,7 @@ function Inner({ opts, onReady }) {
     gesture.current={zoom:v.zoom,view:v,target,walk:walk?.step};
   }
   function endZoom(e,v){
+    if(walk)extendWalk(v);
     const g=gesture.current;gesture.current=null;
     if(!g||!e||g.walk!==walk?.step)return;
     const d=g.target?.data;
@@ -420,14 +439,14 @@ function Inner({ opts, onReady }) {
     scale.current={id:d?.id,step:walk?.step,start,end:v.zoom,time:performance.now()};
     if(v.zoom<start*.78){
       scale.current=null;
-      if(walk)walk.back();
+      if(walk){ if(!detail.grid || d?.grid)walk.back(); }
       else if(d){
         const parent=d.is_open?d:tree.byId.get(d.up)?.data;
         if(parent?.is_open){ zoomBranch.current=parent.id; opts.onExpand?.(parent); }
       }
     } else if(d && (v.zoom>start*1.22 || (v.zoom>=2.49 && v.zoom>g.zoom))){
       scale.current=null;
-      if(walk)d.visit?.();
+      if(walk){ if(!detail.grid || start>=.9)d.visit?.(); }
       else if(opts.onDrill){
         if(d.is_open && !(opts.networkMap && d.kind==="sub")){
           const child=nodes.find(n=>n.data.up===d.id);
@@ -491,10 +510,10 @@ function Inner({ opts, onReady }) {
         <ColumnHeads nodes={nodes} headings={opts.headings} />
       </>}
       <Background gap={24} size={1.2} color="#dbe3ee" />
-      <Controls onFitView={() => fitSmart(undefined,undefined,true)} showInteractive={false} position="bottom-right"
+      <Controls onFitView={() => fitSmart(undefined,undefined,true)} showInteractive={false} position={detail?.grid?"top-right":"bottom-right"}
         orientation={opts.networkMap && !walk ? "horizontal" : "vertical"} />
-      {!walk && <MiniMap pannable zoomable position="bottom-left" nodeStrokeWidth={2} style={{ width: 130, height: 90 }}
-        nodeColor={(n) => (n.type === "hub" ? "#4338aa" : n.type === "internet" ? "#b91c1c" : ENV[n.data.env] || "#cbd5e1")} />}
+      {(!walk || detail.grid) && <MiniMap pannable zoomable position={walk?"top-left":"bottom-left"} nodeStrokeWidth={2} style={{ width: 130, height: 90 }}
+        nodeColor={(n) => (n.id==="focus" ? "#38318c" : n.type === "hub" ? "#4338aa" : n.type === "internet" ? "#b91c1c" : ENV[n.data.env] || "#cbd5e1")} />}
     </ReactFlow>
   );
 }

@@ -1,4 +1,4 @@
-import { SyncBar, type LiveView } from "./LiveSync";
+import { coverageGap, SyncBar, type LiveView } from "./LiveSync";
 import { Finder } from "./Finder";
 import { useWalk, type WalkStart } from "./ResourceWalk";
 import { ToolbarMenu, ResourcesMenu } from "./ToolbarMenu";
@@ -71,9 +71,8 @@ import {
   type Lookup,
 } from "./Analysis";
 import type { Scoring, Activity } from "./model";
-import { Timeline, type Replay } from "./Timeline";
 export type Props = {
-  replay: Replay;
+  following: boolean;
   live?: LiveView;
   liveButton?: React.ReactNode;
   browse?: Browse;
@@ -469,7 +468,7 @@ import { Explorer } from "./Explorer";
 export function Review(props: Props) {
   const { snap, series } = props;
   const large =
-    !!snap.summary || (props.replay.active && series.some((s) => s.summary));
+    !!snap.summary || (props.following && series.some((s) => s.summary));
   const [map, setMap] = useState(
     large ||
       (snap.provider === "azure" &&
@@ -584,7 +583,8 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
       ? undefined
       : (older.find((s) => s.id === baseline) ??
         (older[0]?.summary ? undefined : older[0]));
-  const previous = props.replay.active ? older[0] : desired;
+  const previous = props.following ? older[0] : desired;
+  const gap = coverageGap(snap, previous);
   const attached =
     props.attachment?.id === snap.id ? props.attachment.report : snap.activity;
   const activity =
@@ -686,13 +686,13 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
         if (!hiddenTypes.has(context.get(id)!.type))
           rows.push(context.get(id)!);
     }
-    const replayFrame = props.replay.active
+    const replayFrame = props.following
       ? {
           added: new Set(
             scoped.filter((c) => c.field === "Newly visible").map((c) => c.id),
           ),
           gone: new Set<string>(),
-          partial: props.replay.gap,
+          partial: gap,
         }
       : undefined;
     // Historical silhouettes belong to the drawing only, never the live
@@ -755,8 +755,8 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
     types,
     snap,
     previous,
-    props.replay.active,
-    props.replay.gap,
+    props.following,
+    gap,
     result?.onMap ? result : undefined,
   ]);
   React.useEffect(() => {
@@ -1038,10 +1038,10 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
   React.useEffect(() => {
     walk?.close();
   }, [scopeKey]);
-  const wasReplaying = React.useRef(false);
+  const wasFollowing = React.useRef(false);
   React.useLayoutEffect(() => {
-    const reset = props.replay.active || wasReplaying.current;
-    wasReplaying.current = props.replay.active;
+    const reset = props.following || wasFollowing.current;
+    wasFollowing.current = props.following;
     if (!reset) return;
     choose(undefined);
     pick(undefined);
@@ -1051,7 +1051,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
     setPage(0);
     if (tab === "Investigation" || tab === "Selection") setTab("Resources");
     changesOnly(false);
-  }, [snap.id, props.replay.active]);
+  }, [snap.id, props.following]);
   const auditTabs = [
     ...new Set([
       ...(snap.review ?? [])
@@ -1177,7 +1177,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
           Compare with{" "}
           <select
             aria-label="Baseline"
-            disabled={props.replay.active}
+            disabled={props.following}
             value={previous?.id ?? "none"}
             onChange={(e) => {
               props.attach(undefined);
@@ -1596,7 +1596,8 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
             style={{
               height: full
                 ? "100%"
-                : (walk ? Math.max(height, 70) : height) + "%",
+                : (walk ? Math.max(height, walk.total > 6 ? 80 : 70) : height) +
+                  "%",
             }}
           >
             <SyncBar
@@ -1655,27 +1656,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
                 changesOnly(false);
               }}
             />
-            {!walk && (
-              <Timeline
-                replay={props.replay}
-                labels={library.labels}
-                loadMore={props.loadMore}
-                preview={
-                  scoped.length
-                    ? [
-                        scoped[0].name,
-                        scoped[0].field,
-                        scoped[0].previous + " → " + scoped[0].current,
-                      ].join(" · ")
-                    : undefined
-                }
-                summary={
-                  scoped.length.toLocaleString() +
-                  (scoped.length === 1 ? " change" : " changes")
-                }
-                inspect={() => show("Changes")}
-              />
-            )}
+
             {full && (
               <button className="ct-restore" onClick={() => maximize(false)}>
                 Show panel

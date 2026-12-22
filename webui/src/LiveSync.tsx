@@ -1,7 +1,32 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Radio, RefreshCw } from "lucide-react";
-import { partial } from "./Timeline";
-import { labels, source, type Snapshot } from "./model";
+import {
+  labels,
+  source,
+  incompleteMap,
+  inventoryGaps,
+  partialReview,
+  type Snapshot,
+} from "./model";
+
+export const partial = (s?: Snapshot) =>
+  !!s &&
+  (inventoryGaps(s).length > 0 ||
+    partialReview(s) ||
+    incompleteMap(s) ||
+    !!s.review?.some(
+      (r) => r.table === "Coverage" && r.category === "Partial",
+    ));
+
+export function coverageGap(snap: Snapshot, before?: Snapshot) {
+  return (
+    partial(snap) ||
+    partial(before) ||
+    (!!before &&
+      (snap.collection?.version !== before.collection?.version ||
+        snap.collection?.detailed !== before.collection?.detailed))
+  );
+}
 
 export type Feed = {
   target: Snapshot;

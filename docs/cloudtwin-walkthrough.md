@@ -14,7 +14,15 @@ Point at a group and zoom in with the mouse wheel or a trackpad. A closed group 
 2. Zoom into an owner card, double-click it or choose **Explore**. Select a network, a subnet and then a resource. You can zoom into each card instead of clicking it. **Network level** groups resources without a recorded subnet. **No network recorded** keeps resources without a network ID accessible.
 3. In the inventory view, expand the available groups and zoom into a resource card. The levels depend on the grouping and the fields in the snapshot.
 4. The selected resource appears inside its recorded owner, network and subnet boundaries. The lines lead to its directly connected resources. Select a connected card to follow it across scopes. The diagram redraws the boundaries around that resource. Choose **Show IDs** to distinguish resources with similar names.
-5. Zoom out to step back through the walk. **Back** and the breadcrumb buttons do the same. **Escape** or the close button returns to the overview. The table stays available below the map.
+5. Use **Back** or the breadcrumbs to return to the same position and zoom. Zooming out over the focused card also steps back. **Escape** or the close button returns to the overview. The table stays available below the map.
+
+### Explore a large branch
+
+A branch with 70 resources opens as one connected grid. Drag the canvas or use the minimap to move between rows. Zoom over empty space to see more cards, or use **Fit view** to see the loaded branch. Select a card to follow its connections.
+
+For large indexed snapshots, Explore loads up to 120 cards at a time. Pan toward the bottom to load more rows. Earlier cards stay in place as the diagram grows.
+
+![An Azure resource and its connections on one continuous diagram](cloudtwin-explore.png)
 
 ## Search the whole snapshot
 
@@ -31,39 +39,33 @@ In the local connector, choose **Live sync** beside Search. Check the AWS profil
 
 ![AWS live sync showing Orders changing from Running to Paused](cloudtwin-live-sync.png)
 
-- Choose 1, 5 or 15 minutes. The next interval starts after the previous read finishes. **Sync now** checks sooner. The status bar shows the last check. The date bar shows when CloudTwin recorded the snapshot.
+- Choose 1, 5 or 15 minutes. The next interval starts after the previous read finishes. **Sync now** checks sooner. The status bar shows the last check. The **Snapshot** menu shows the capture time.
 - Each tab follows one approved source. Keep the tab and connector running. Closing or reloading the tab, switching snapshots in the dropdown or selecting **Stop sync** ends the schedule. A read already in progress can still finish.
-- CloudTwin holds the current view while you inspect a resource or manually step through history. A waiting capture appears when you return to the map or leave the comparison.
+- CloudTwin holds the current view while you inspect a resource. A waiting capture appears when you return to the map.
 - If a read fails, the last saved diagram stays available. Check the CLI session, account and read permissions before restarting. A different resolved source stops the scheduled read before it can replace the diagram.
 - Repeated reads use provider APIs and can incur charges. Background tabs, long collections and provider reporting delays can slow updates. A change that occurs and reverses between reads may go unseen.
 
 ### How updates reach the diagram
 
-The connector repeats the approved read using the local CLI session. It compares the result with the previous successful read from that session. An identical result reuses the saved snapshot. A changed result is saved to local SQLite before the diagram updates. The diagram compares the two most recent loaded captures for that source. Select the change count to inspect the recorded differences.
+The connector repeats the approved read using the local CLI session. It compares the result with the previous successful read from that session. An identical result reuses the saved snapshot. A changed result is saved to local SQLite before the diagram updates. The diagram compares the two most recent loaded captures for that source. Use the comparison controls to inspect the recorded differences.
 
 In hosted ORBIQ, **Follow uploads** checks every 30 seconds for snapshots published to your workspace for the selected source. It does not start a CLI read or authorize uploads. Use the local diagram for automatic collection. Publishing remains a separate action.
 
 ## Compare saved snapshots
 
-Choose **Snapshot** and **Compare with** to inspect two captures from the same provider, account and scope. Use **Load earlier** when available to extend the loaded history.
+Stop live sync or upload following before choosing a manual comparison. Choose **Snapshot** and **Compare with** to inspect two captures from the same provider, account and scope. Choose **Load earlier snapshots** when available to extend the list.
 
-![AWS comparison showing ShippingWorker changing from Paused to Running and LabelArchive appearing](cloudtwin-timeline.png)
+The inventory comparison matches resources by ID and links by endpoints and kind. The organization view compares grouped maps and lists drift records. Grouping and filters affect which cards appear. One resource can contribute several changes.
 
-For a quick comparison, hover over the date bar, drag the slider or use the step buttons. Each step compares the selected capture with its immediate predecessor. With the slider focused you can also use the arrow keys. **Latest** jumps to the newest loaded capture. **Return to original snapshot** leaves the date bar comparison.
-
-Click the change count to open the comparison below the diagram. The inventory count includes individual fields and link changes. The organization view counts drift records. One resource can contribute several records.
+### Live diagram markers
 
 | Marker | Meaning |
 | --- | --- |
 | Green + | Newly visible in the comparison |
 | Amber Δ | A recorded field, connection or group changed |
-| Dashed red − | Visible only in the previous frame. A disappearance alone cannot confirm deletion. |
+| Dashed red − | Visible only in the previous snapshot. A disappearance alone cannot confirm deletion. |
 
-### How comparisons work
-
-CloudTwin sorts the loaded captures by time and compares each one with its immediate predecessor, even when you skip frames or move backward. The oldest capture provides the starting view. The inventory diagram matches resources by ID and declared links by endpoints and kind. The organization diagram compares the visible grouped maps and uses the existing drift results. Grouping and filters affect which cards appear. Earlier-only cards provide visual context and stay out of the current inventory.
-
-When either capture indicates incomplete coverage or collection depth or version differs, the date bar warns you and suppresses appearance and disappearance markers. Check **Coverage** before drawing conclusions. The timestamps show when CloudTwin observed a state. Changes between observations can go unseen.
+When coverage is incomplete or collection depth or version differs, the live diagram suppresses appearance and disappearance markers. Check **Coverage** before drawing conclusions. Changes between observations can go unseen.
 
 ## Follow a finding
 
@@ -90,7 +92,7 @@ flowchart LR
   style S fill:#37308d,color:#fff,stroke:#675de6
 ```
 
-A relationship can cross the current table filter because the walk uses the selected snapshot. Following a link leaves the original filters intact. The walk shows six direct links at a time. Use **Next** and **Previous** to see more.
+A relationship can cross the current table filter because the walk uses the selected snapshot. Following a link leaves the original filters intact.
 
 | Diagram label | Meaning |
 | --- | --- |
@@ -132,7 +134,7 @@ flowchart TD
   V -->|Select adjacent resource| X
 ```
 
-The viewer uses the snapshot in memory for compact views. Larger maps request a page of links from the snapshot index in SQLite locally or PostgreSQL in ORBIQ. Walking a snapshot does not contact a cloud provider or run new assessments.
+The viewer uses the snapshot in memory for compact views. Larger maps request batches of links from the snapshot index in SQLite locally or PostgreSQL in ORBIQ. Walking a snapshot does not contact a cloud provider or run new assessments.
 
 ## When something is missing
 

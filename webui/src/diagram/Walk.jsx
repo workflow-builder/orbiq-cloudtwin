@@ -82,7 +82,7 @@ export function Boundaries({ nodes, account }) {
 export function WalkNode({ data: d }) {
   if (d.visit)
     return (
-      <div className="ct-walk-edge">
+      <div className="ct-walk-edge" data-branch={d.branch || undefined}>
         <Handle type="target" position={Position.Left} />
         <button
           className="nodrag nopan"
@@ -91,6 +91,7 @@ export function WalkNode({ data: d }) {
         >
           {d.kind === "contains" ? <Layers size={17} /> : <Network size={17} />}
           <span>
+            {d.branch && <b style={{ color: d.color }}>{d.relation}</b>}
             <strong>{d.label}</strong>
             <small>{d.info}</small>
             {d.showId && <code>{d.id}</code>}
@@ -136,7 +137,10 @@ export function WalkNode({ data: d }) {
   return (
     <>
       {content}
-      <Handle type="source" position={Position.Right} />
+      <Handle
+        type="source"
+        position={d.grid ? Position.Bottom : Position.Right}
+      />
     </>
   );
 }
@@ -165,10 +169,47 @@ export function walkGraph(walk) {
       connectable: false,
     });
   }
-  add("focus", 0, (h - height) / 2, 370, height, walk);
+  // Wide branches share a trunk and one rail per column. The number of
+  // columns depends on the total, so fetching more rows never moves a card.
+  const grid = walk.total > 6;
+  const cols = Math.min(4, Math.ceil(Math.sqrt(walk.total / 2)));
+  const pitch = 330,
+    row = 104,
+    top = height + 44;
+  const width = grid ? cols * pitch : walk.cards.length ? 830 : 370;
+  const rails = [];
+  add(
+    "focus",
+    grid ? (width - 370) / 2 : 0,
+    grid ? 0 : (h - height) / 2,
+    370,
+    height,
+    { ...walk, grid },
+  );
+  if (grid) {
+    const y = height + 22;
+    rails.push(
+      "M" +
+        width / 2 +
+        "," +
+        height +
+        " V" +
+        y +
+        " M10," +
+        y +
+        " H" +
+        ((cols - 1) * pitch + 10),
+    );
+    for (let col = 0; col < cols; col++) {
+      const last = Math.floor((walk.cards.length - 1 - col) / cols);
+      if (last >= 0)
+        rails.push(
+          "M" + (col * pitch + 10) + "," + y + " V" + (top + last * row + 44),
+        );
+    }
+  }
   walk.cards.forEach((c, i) => {
     const id = "next-" + i;
-    add(id, 535, (h - walk.cards.length * 86) / 2 + i * 86 + 6, 295, 74, c);
     const color =
       { dependency: "#3268b8", attachment: "#007d76", peering: "#6556d9" }[
         c.kind
@@ -178,6 +219,14 @@ export function walkGraph(walk) {
         ? "contains"
         : (c.kind === "peering" ? "↔ " : c.side === "incoming" ? "← " : "→ ") +
           c.kind;
+    if (grid) {
+      const x = (i % cols) * pitch + 26,
+        y = top + Math.floor(i / cols) * row;
+      rails.push("M" + (x - 16) + "," + (y + 44) + " h16");
+      add(id, x, y, 294, 88, { ...c, branch: true, color, relation: label });
+      return;
+    }
+    add(id, 535, (h - walk.cards.length * 86) / 2 + i * 86 + 6, 295, 74, c);
     edges.push({
       id: "link-" + i,
       source: "focus",
@@ -195,11 +244,34 @@ export function walkGraph(walk) {
       ariaLabel: label,
     });
   });
-  return { nodes, edges, height: h, width: edges.length ? 830 : 370 };
+  return {
+    nodes,
+    edges,
+    width,
+    height: grid ? top + Math.ceil(walk.cards.length / cols) * row : h,
+    grid,
+    rails: rails.join(" "),
+    extend: walk.extend,
+  };
 }
 export function WalkLabels({ graph }) {
   return (
     <ViewportPortal>
+      {graph.grid && (
+        <svg
+          aria-hidden="true"
+          className="ct-branch-lines"
+          width={graph.width}
+          height={graph.height}
+        >
+          <path
+            d={graph.rails}
+            stroke="#9badd0"
+            strokeWidth={1.6}
+            fill="none"
+          />
+        </svg>
+      )}
       {graph.edges.map((e, i) => (
         <span
           key={e.id}

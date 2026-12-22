@@ -1,6 +1,5 @@
-import { SyncBar } from "./LiveSync";
+import { coverageGap, SyncBar } from "./LiveSync";
 import { Finder } from "./Finder";
-import { Timeline } from "./Timeline";
 import { useWalk, type WalkStart } from "./ResourceWalk";
 import React, { useState, useEffect, useRef } from "react";
 import { CloudTwinBrand } from "./CloudMark";
@@ -208,7 +207,7 @@ export function Explorer(
     older.find((s) => s.id === (props.compareTo || hash.get("compare")))?.id ??
       "",
   );
-  const base = props.replay.active ? older[0]?.id || "" : manualBase;
+  const base = props.following ? older[0]?.id || "" : manualBase;
   const [changesOnly, changes] = useState(!!base);
   const [view, scope] = useState<View>(
     savedView?.view ?? { ...emptyView, branches: savedView?.branches ?? [] },
@@ -263,6 +262,7 @@ export function Explorer(
   const [exporting, wait] = useState(false);
   const views = library.views[source(snap)] ?? [];
   const before = older.find((s) => s.id === base);
+  const gap = coverageGap(snap, before);
   const label = (s: Snapshot) =>
     [
       library.labels[s.id],
@@ -286,8 +286,7 @@ export function Explorer(
           changesOnly,
         },
   );
-  const compareMap =
-    props.replay.active && !!before && !props.replay.gap && !changesOnly;
+  const compareMap = props.following && !!before && !gap && !changesOnly;
   const priorGraph = useView<Graph>(
     browse,
     dir && compareMap
@@ -313,10 +312,10 @@ export function Explorer(
       : tab === "Front chain"
         ? "chain"
         : "table";
-  const wasReplaying = React.useRef(false);
+  const wasFollowing = React.useRef(false);
   React.useLayoutEffect(() => {
-    const reset = props.replay.active || wasReplaying.current;
-    wasReplaying.current = props.replay.active;
+    const reset = props.following || wasFollowing.current;
+    wasFollowing.current = props.following;
     if (!reset) return;
     pick(undefined);
     release(false);
@@ -326,7 +325,7 @@ export function Explorer(
     changes(false);
     api?.clear();
     if (query !== "table" || (!base && tab === "Drift")) changeTab("Selection");
-  }, [id, props.replay.active]);
+  }, [id, props.following]);
   const selected =
     (choice && data?.nodes.find((n) => n.data.id === choice.id)?.data) ||
     choice;
@@ -488,8 +487,8 @@ export function Explorer(
       api.setData(data, {
         anchor: anchor.current,
         changes: changesOnly,
-        replay: props.replay.active
-          ? { previous: priorGraph.data, partial: props.replay.gap }
+        replay: props.following
+          ? { previous: priorGraph.data, partial: gap }
           : undefined,
       });
       anchor.current = undefined;
@@ -502,14 +501,7 @@ export function Explorer(
         return () => cancelAnimationFrame(first);
       }
     }
-  }, [
-    api,
-    data,
-    drawing,
-    priorGraph.data,
-    props.replay.active,
-    props.replay.gap,
-  ]);
+  }, [api, data, drawing, priorGraph.data, props.following, gap]);
   useEffect(() => {
     const state = new URLSearchParams({
       ct: id,
@@ -824,7 +816,7 @@ export function Explorer(
           Compare with{" "}
           <select
             aria-label="Baseline"
-            disabled={props.replay.active}
+            disabled={props.following}
             value={base}
             onChange={(e) => {
               compare(e.target.value);
@@ -1118,7 +1110,8 @@ export function Explorer(
             style={{
               height: folded
                 ? "calc(100% - 40px)"
-                : (walk ? Math.max(height, 70) : height) + "%",
+                : (walk ? Math.max(height, walk.total > 6 ? 80 : 70) : height) +
+                  "%",
             }}
           >
             <SyncBar
@@ -1292,8 +1285,8 @@ export function Explorer(
                 <button onClick={() => warn("")}>Dismiss</button>
               </div>
             )}
-            {props.replay.active && !drawing && (
-              <div className="ct-time-loading" role="status">
+            {props.following && !drawing && (
+              <div className="ct-map-loading" role="status">
                 {frameError ? "Map unavailable" : "Loading capture…"}
               </div>
             )}
@@ -1351,28 +1344,10 @@ export function Explorer(
                 />
               )}
             </div>
-            {!walk && (
-              <Timeline
-                replay={props.replay}
-                labels={library.labels}
-                loadMore={props.loadMore}
-                ready={drawing && !!api}
-                error={frameError}
-                preview={
-                  data?.nodes.find((n) => n.data.kind === "sub" && n.data.delta)
-                    ?.data.label ??
-                  data?.nodes.find((n) => n.data.delta)?.data.label
-                }
-                summary={
-                  (totals.Drift ?? 0).toLocaleString() +
-                  (totals.Drift === 1 ? " drift record" : " drift records")
-                }
-                inspect={() => table("Drift")}
-              />
-            )}
+
             <div className="ct-hint">
               {walk
-                ? "Select a card to continue · Zoom out to go back · Recorded relationships only"
+                ? "Drag to pan · Scroll to zoom · Select a card to follow it · Back restores your view"
                 : "Zoom into a group to open it · Double-click a " +
                   names.leaf.toLowerCase() +
                   " to explore its resources"}

@@ -3,7 +3,6 @@ import { ArrowLeft, Plus } from "lucide-react";
 import { CloudTwinBrand } from "./CloudMark";
 import type { Attachment, Lookup } from "./Analysis";
 import { download } from "./reports";
-import { useTimeline } from "./Timeline";
 import { Review } from "./Review";
 import { NetworkSketch } from "./NetworkSketch";
 import React, { useState } from "react";
@@ -107,7 +106,6 @@ export function CloudTwin({
   const uploads = useUploads(history, checkUploads);
   const feed = localFeed ?? uploads.feed;
   const following = !!feed && !!snap && source(snap) === source(feed.target);
-  const replay = useTimeline(snap, series, choose, following);
   React.useEffect(() => {
     if (!selected || snap?.id === selected) return;
     if (loadMore) {
@@ -132,7 +130,6 @@ export function CloudTwin({
   }
   React.useEffect(() => {
     if (initialId && initialId !== selected) {
-      replay.stop();
       resetMap((v) => v + 1);
       choose(initialId);
     }
@@ -282,21 +279,14 @@ export function CloudTwin({
             feed
               ? {
                   ...feed,
-                  paused:
-                    !!replay.anchor ||
-                    dialog ||
-                    sketch ||
-                    watch ||
-                    busy ||
-                    !following,
+                  paused: dialog || sketch || watch || busy || !following,
                   apply: () => {
-                    replay.stop();
                     choose(feed.target.id);
                   },
                 }
               : undefined
           }
-          replay={replay}
+          following={following}
           browse={browse}
           newSnapshot={newSnapshot}
           liveButton={liveButton}
@@ -327,7 +317,6 @@ export function CloudTwin({
           select={(id) => {
             feed?.stop();
             resetMap((v) => v + 1);
-            replay.stop();
             choose(id);
           }}
         />

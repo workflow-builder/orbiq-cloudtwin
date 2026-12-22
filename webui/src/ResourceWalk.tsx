@@ -23,29 +23,27 @@ export type WalkStart = {
   rating?: string;
   evidence?: string;
 };
-const size = 6;
+// Batch size controls reads only. Visible cards never replace an earlier batch.
+const batch = 120;
 
 // Use the same direct, declared edges in full and server-paged snapshots.
-function localPage(snap: Snapshot, id: string, offset: number): Page {
+function localPage(snap: Snapshot, id: string): Page {
   const nodes = new Map(snap.resources.map((r) => [r.id, r]));
   const root = nodes.get(id);
   if (!root) return { rows: [], total: 0 };
   const rows: Neighbor[] = [{ ...root, side: "self", relation: "" }];
-  let total = 1;
   for (const link of snap.connections ?? []) {
     const outgoing = link.source === id;
     if (!outgoing && link.target !== id) continue;
     const other = nodes.get(outgoing ? link.target : link.source);
     if (!other) continue;
-    total += 1;
-    if (total - 1 <= offset || rows.length > size) continue;
     rows.push({
       ...other,
       side: outgoing ? "outgoing" : "incoming",
       relation: link.kind,
     });
   }
-  return { rows, total };
+  return { rows, total: rows.length };
 }
 
 type Level = "walkNetworks" | "walkSubnets" | "walkItems" | "walk";
@@ -57,7 +55,6 @@ type Step = {
   subnet?: string;
   id: string;
   name: string;
-  offset: number;
 };
 type Session = { snapshot: string; finding?: WalkStart; steps: Step[] };
 type Row = Neighbor & { amount?: number };
@@ -65,7 +62,6 @@ const resource = (id: string, name = ""): Step => ({
   id,
   name,
   level: "walk",
-  offset: 0,
 });
 
 // A walk is a viewport of the current snapshot. The underlying graph remains
@@ -76,58 +72,56 @@ export function useWalk(
   browse?: Browse,
 ) {
   const [session, set] = useState<Session>();
-  const [attempt, retry] = useState(0);
   const [details, showIds] = useState(false);
-  const [reply, receive] = useState<{
-    step: Step;
-    page?: Page;
-    failed?: boolean;
-  }>();
   const trail = session?.snapshot === snap.id ? session.steps : [];
   const step = trail[trail.length - 1];
   const finding = session?.finding;
   const crumb = useRef<HTMLElement>(null);
+  // The step is also the identity used to restore the camera on Back.
+  const cache = useRef(new WeakMap<Step, Page>());
+  const [request, requestMore] = useState<{ step: Step; offset: number }>();
+  const [reply, receive] = useState<{ step: Step; failed?: boolean }>();
   const local = useMemo(
-    () => (step && !browse ? localPage(snap, step.id, step.offset) : undefined),
-    [snap, step, browse],
+    () => (step && !browse ? localPage(snap, step.id) : undefined),
+    [snap, step, !!browse],
   );
+  const data = step ? (local ?? cache.current.get(step)) : undefined;
+  const offset = request && request.step === step ? request.offset : 0;
+  const pending =
+    !!step &&
+    !!browse &&
+    (!data || (offset === data.rows.length && offset < data.total));
   useEffect(() => {
-    if (!step || !browse) return;
+    if (!step || !browse || !pending) return;
     const ac = new AbortController();
-    const get = (skip: number, take: number) =>
-      browse<Page>(
-        {
-          id: snap.id,
-          op: "preset",
-          table: step.level,
-          resource: step.level === "walk" ? step.id : step.network || "",
-          branches: step.owner ? [step.owner] : [],
-          search: step.subnet || "",
-          offset: skip,
-          take,
-        },
-        ac.signal,
-      );
-    const request =
-      step.level === "walk"
-        ? step.offset
-          ? Promise.all([get(0, 1), get(step.offset + 1, size)]).then(
-              ([root, others]) => ({
-                ...root,
-                rows: root.rows.concat(others.rows),
-              }),
-            )
-          : get(0, size + 1)
-        : get(step.offset, size);
-    request
+    browse<Page>(
+      {
+        id: snap.id,
+        op: "preset",
+        table: step.level,
+        resource: step.level === "walk" ? step.id : step.network || "",
+        branches: step.owner ? [step.owner] : [],
+        search: step.subnet || "",
+        offset,
+        take: batch + (step.level === "walk" && !offset ? 1 : 0),
+      },
+      ac.signal,
+    )
       .then((page) => {
-        if (!ac.signal.aborted) receive({ step, page });
+        if (ac.signal.aborted) return;
+        if (!page.rows.length && offset < page.total)
+          throw Error("Incomplete resource batch");
+        cache.current.set(step, {
+          total: page.total,
+          rows: offset && data ? data.rows.concat(page.rows) : page.rows,
+        });
+        receive({ step });
       })
       .catch(() => {
         if (!ac.signal.aborted) receive({ step, failed: true });
       });
     return () => ac.abort();
-  }, [step, browse, attempt, snap.id]);
+  }, [snap.id, step, browse, request, pending, offset]);
   function close() {
     set(undefined);
   }
@@ -140,7 +134,7 @@ export function useWalk(
     network?: { id: string; label: string },
   ) {
     const steps: Step[] = [
-      { owner: id, level: "walkNetworks", id, name: label, offset: 0 },
+      { owner: id, level: "walkNetworks", id, name: label },
     ];
     if (network)
       steps.push({
@@ -150,7 +144,6 @@ export function useWalk(
         name: network.label,
         network: network.id,
         networkName: network.label,
-        offset: 0,
       });
     set({ snapshot: snap.id, steps });
   }
@@ -169,7 +162,6 @@ export function useWalk(
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [step]);
-  const data = local ?? (reply?.step === step ? reply?.page : undefined);
   const exact = step?.level === "walk";
   const root =
     exact && data?.rows[0]?.side === "self" && data.rows[0].id === step.id
@@ -181,8 +173,10 @@ export function useWalk(
   }, [title, step]);
   if (!step || !session) return { start, owner, active: undefined };
   const total = Math.max(0, (data?.total ?? 0) - (exact ? 1 : 0));
-  const page = (offset: number) =>
-    set({ ...session, steps: [...trail.slice(0, -1), { ...step, offset }] });
+  const extend = () => {
+    receive(undefined);
+    requestMore({ step, offset: data?.rows.length ?? 0 });
+  };
   const names = hierarchyLabels[snap.provider];
   const net = networks[snap.provider].singular;
   const label = (r: Row) =>
@@ -201,7 +195,6 @@ export function useWalk(
         level: r.id ? "walkSubnets" : "walkItems",
         name: label(r),
         id: r.id,
-        offset: 0,
       };
     if (step.level === "walkSubnets")
       next = {
@@ -210,7 +203,6 @@ export function useWalk(
         level: "walkItems",
         name: label(r),
         id: r.id,
-        offset: 0,
       };
     const prior = trail.findIndex(
       (s) => s.level === next.level && s.id === next.id,
@@ -218,7 +210,7 @@ export function useWalk(
     if (prior >= 0) return go(prior);
     set({
       ...session!,
-      steps: [...trail.slice(0, -1), { ...step, name: title }, next],
+      steps: [...trail, next],
     });
   }
   const ownerLabel = (r: Node) =>
@@ -243,7 +235,14 @@ export function useWalk(
             ? "No direct connections recorded"
             : "No resources recorded here"
           : "";
-  const cards = list.map((r, i) => ({
+  const namesSeen = new Set<string>(),
+    duplicates = new Set<string>();
+  for (const item of list) {
+    const name = label(item);
+    if (namesSeen.has(name)) duplicates.add(name);
+    namesSeen.add(name);
+  }
+  const cards = list.map((r) => ({
     label: label(r),
     id: r.id,
     kind: r.relation || "contains",
@@ -251,8 +250,7 @@ export function useWalk(
     info: r.amount
       ? r.amount + (Number(r.amount) === 1 ? " resource" : " resources")
       : [r.type, exact ? placement(r) : r.region].filter(Boolean).join(" · "),
-    showId:
-      details || list.some((other, j) => j !== i && label(other) === label(r)),
+    showId: details || duplicates.has(label(r)),
     visit: () => visit(r),
   }));
   const unit =
@@ -277,7 +275,10 @@ export function useWalk(
           <React.Fragment key={i}>
             <ChevronRight size={12} />
             <button title={s.id} onClick={() => go(i)}>
-              {s.name}
+              {s.name ||
+                cache.current.get(s)?.rows[0]?.name ||
+                snap.resources.find((r) => r.id === s.id)?.name ||
+                s.id}
             </button>
           </React.Fragment>
         ))}
@@ -289,38 +290,21 @@ export function useWalk(
           {details ? "Hide IDs" : "Show IDs"}
         </button>
       )}
-      {failed && (
-        <button
-          onClick={() => {
-            receive(undefined);
-            retry(attempt + 1);
-          }}
-        >
-          Retry
-        </button>
-      )}
-      {total > size && (
-        <button
-          disabled={!step.offset}
-          onClick={() => page(step.offset - size)}
-        >
-          Previous
-        </button>
-      )}
-      <span>
-        {total > size
-          ? step.offset + 1 + "–" + Math.min(step.offset + size, total) + " / "
-          : ""}
-        {total} {unit}
+      {failed && <button onClick={extend}>Retry</button>}
+      <span role="status">
+        {data && (
+          <>
+            {total.toLocaleString()} {unit}
+          </>
+        )}
+        {failed
+          ? " · Read failed"
+          : pending
+            ? " Loading…"
+            : cards.length < total
+              ? " · Pan down for more"
+              : null}
       </span>
-      {total > size && (
-        <button
-          disabled={step.offset + size >= total}
-          onClick={() => page(step.offset + size)}
-        >
-          Next
-        </button>
-      )}
       <button aria-label="Return to map" onClick={close}>
         <X size={15} />
       </button>
@@ -338,6 +322,8 @@ export function useWalk(
       title,
       exact,
       cards,
+      total,
+      extend: !pending && !failed && cards.length < total ? extend : undefined,
       bounds,
       status,
       finding: trail.length === 1 ? finding : undefined,

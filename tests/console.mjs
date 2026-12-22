@@ -160,27 +160,10 @@ try {
     assert.equal(await scopeFilter.inputValue(), "nonexistent-resource-demo");
     await scopeFilter.fill("");
     await card.waitFor();
-    const slider = page.getByLabel("Snapshot position", { exact: true });
-    const flow = await page.locator("#cy .react-flow").elementHandle();
-    assert.equal(await slider.inputValue(), "1");
-    assert.equal(
-      await page.getByRole("button", { name: /Play replay/ }).count(),
-      0,
-    );
-    await click("Previous capture");
-    assert.equal(await slider.inputValue(), "0");
-    await click("Next capture");
-    assert.equal(await slider.inputValue(), "1");
-    await page.locator("#cy .react-flow__node[data-phase]").first().waitFor();
-    assert(await flow.evaluate((el) => el.isConnected));
-    if (process.env.CT_TIME_SCREENSHOT && file === "aws")
-      await page.locator("#graphPane").screenshot({
-        path: process.env.CT_TIME_SCREENSHOT,
-        animations: "disabled",
-      });
-    await slider.press("ArrowLeft");
-    await click("Return to original snapshot");
-    assert.equal(await slider.inputValue(), "1");
+    assert.equal(await page.locator(".ct-time").count(), 0);
+    const baseline = page.getByLabel("Baseline", { exact: true });
+    assert(await baseline.isEnabled());
+    assert((await baseline.locator("option").count()) >= 2);
     if (file === "azure") {
       const toggle = (label) =>
         page.getByRole("checkbox", { name: label, exact: true });
