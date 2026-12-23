@@ -25,10 +25,10 @@ class Organization(unittest.TestCase):
             return dict(id="/subscriptions/"+key+"/a",type="Microsoft.Network/virtualNetworks",
                         name="vnet",publicPolicy="Disabled",
                         peers=[dict(properties=dict(remoteVirtualNetwork=dict(id="/subscriptions/"+peer+"/a")))])
-        run.side_effect=[dict(tenant="T",id="a"),dict(data=[dict(name="empty",parent="root",displayName="Empty")]),
+        run.side_effect=[dict(tenant="T",id="a",username="user-one"),dict(data=[dict(name="empty",parent="root",displayName="Empty")]),
                          dict(data=[subscription("a","north")],**{"$skipToken":"page2"}),
                          dict(data=[subscription("b","south")],totalRecords=2),
-                         [dict(id="a",tenant="T"),dict(id="c",tenant="T"),dict(id="x",tenant="Other")],
+                         [dict(id="a",tenant="T"),dict(id="c",tenant="T",username="USER-ONE"),dict(id="x",tenant="Other")],
                          dict(data=[subscription("c","east")]),
                          dict(data=[network("a","b"),network("b","a")])]
         preview = []

@@ -87,14 +87,14 @@ def azure(context, progress=print, deep=False, preview=None, network=False):
     """One tenant per snapshot. Filter both directory queries by tenant."""
     progress("Checking the selected Azure tenant")
     current=api.run("azure",["account","show","--subscription",api.check(context),
-                              "--query","{id:id,tenant:tenantId}","-o","json"])
+                              "--query","{id:id,tenant:tenantId,username:user.name,userType:user.type}","-o","json"])
     sid=api.check(current["id"]).lower()
     tenant=api.check(current["tenant"]).lower()
     with api.azure_session(sid, progress) as client:
-        return _tenant(client, tenant, progress, deep, preview, network)
+        return _tenant(client, tenant, api.azure_login(current), progress, deep, preview, network)
 
 
-def _tenant(client, tenant, progress, deep, preview, network):
+def _tenant(client, tenant, login, progress, deep, preview, network):
     sid = client.sid
     groups, owners, notices, environments = {}, {}, [], {}
     if __package__:
@@ -174,23 +174,40 @@ def _tenant(client, tenant, progress, deep, preview, network):
         add_subscription(sub)
     preview_directory()
     cached=api.run("azure",["account","list","--query",
-        "[?state=='Enabled'].{id:id,tenant:tenantId}","-o","json"])
+        "[?state=='Enabled'].{id:id,tenant:tenantId,username:user.name,userType:user.type}","-o","json"])
     # Resolve external references from the existing CLI directory only. Never
     # request resources in another tenant or add its subscriptions to the map.
     client.known_tenants = {str(item["id"]).lower():str(item["tenant"]).lower()
                             for item in cached if item.get("id") and item.get("tenant")}
-    expected={api.check(item["id"]).lower() for item in cached
-              if str(item.get("tenant","")).lower()==tenant}
-    missing=sorted(expected-set(owners))
+    # Resource Graph is authoritative for visible subscriptions. CLI cache
+    # entries can only extend that set for the selected subscription's login.
+    expected, unverified = set(), set()
+    for item in cached:
+        if str(item.get("tenant","")).lower()!=tenant:
+            continue
+        key=api.check(item["id"]).lower()
+        if key in owners:
+            continue
+        identity=api.azure_login(item)
+        if key == sid or (login and identity == login):
+            expected.add(key)
+        elif not login or not identity:
+            unverified.add(key)
+    missing=sorted(expected)
     for offset in range(0,len(missing),500):
         batch=missing[offset:offset+500]
-        for sub in api.graph_rows(client,query,batch):
-            if sub["subscriptionId"].lower() not in batch:
-                raise Error("Unexpected subscription in tenant reconciliation.")
-            add_subscription(sub)
-    unavailable=expected-set(owners)
+        try:
+            for sub in api.graph_rows(client,query,batch):
+                if sub["subscriptionId"].lower() not in batch:
+                    raise Error("Unexpected subscription in tenant reconciliation.")
+                add_subscription(sub)
+        except api.DatasetError:
+            # A stale CLI entry can cause Azure to reject the entire batch.
+            # Retain verified pages and continue with independent batches.
+            continue
+    unavailable=(expected | unverified) - set(owners)
     if unavailable:
-        notices.append(("Subscription visibility",f"{len(unavailable)} enabled CLI subscriptions absent from Resource Graph."))
+        notices.append(("Subscription visibility",f"{len(unavailable)} cached subscriptions could not be verified and were omitted."))
     if not owners or sid not in owners:
         raise Error("The selected subscription was absent from tenant inventory. Check your tenant and access.")
     enabled={key:label for key,(label,_,state) in owners.items()
@@ -201,11 +218,14 @@ def _tenant(client, tenant, progress, deep, preview, network):
     # for incomplete or capped directories.
     client.excluded_subscriptions = tuple(sorted(set(owners) - set(enabled)))
     tenant_scope = (tenant if (network or len(enabled) > 500)
-                    and 1 < len(enabled) <= len(owners) < 10000 and not missing
+                    and 1 < len(enabled) <= len(owners) < 10000 and not missing and not unavailable
                     and len(client.excluded_subscriptions) <= 50 and not client.tenant_limit_hit else None)
     _,resources,links,review=api.azure_resources(sid,enabled,hierarchy=True,progress=progress,deep=deep,
                                                 directory=directory,preview=preview,client=client,network=network,
                                                 tenant_scope=tenant_scope)
+    if unavailable:
+        review.append(dict(table="Coverage", name="Subscription visibility", count=len(unavailable),
+                           category="Partial"))
     if len(enabled)!=len(owners):
         review.append(dict(table="Coverage", name="Inactive subscriptions · listed without inventory",
                            count=len(owners)-len(enabled), category="Excluded"))

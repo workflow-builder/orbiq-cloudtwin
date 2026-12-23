@@ -247,11 +247,13 @@ function Start({
       (selected === "gcp" && savedZone))
       ? prior.scope
       : undefined;
-  const tenants = Array.from(
-    new Map(
-      session.subscriptions?.filter((c) => c.tenant).map((c) => [c.tenant, c]),
-    ).values(),
-  );
+  // Keep the active subscription as its tenant's context regardless of CLI order.
+  const byTenant = new Map<string, { id: string; tenant: string }>();
+  for (const { id, tenant } of session.subscriptions ?? []) {
+    if (tenant && (id === session.account || !byTenant.has(tenant)))
+      byTenant.set(tenant, { id, tenant });
+  }
+  const tenants = Array.from(byTenant.values());
   const tenantContext =
     tenants.find((c) => c.tenant === prior?.account)?.id ??
     tenants.find(

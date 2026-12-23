@@ -16,8 +16,13 @@ export async function organizationChecks(file, hosted) {
   const fixture = `#!${python}
 import json,sys
 a=sys.argv[1:]
-if a[:2]==["account","show"]:data=dict(id="retail",tenant="tenant",state="Enabled")
-elif a[:2]==["account","list"]:data=[dict(name="Retail",id="retail",tenant="tenant")]
+if a[:2]==["account","show"]:
+ if "--subscription" in a:assert a[a.index("--subscription")+1]=="retail"
+ data=dict(id="retail",tenant="tenant",state="Enabled",username="user-one")
+elif a[:2]==["account","list"]:
+ data=[dict(name="Retail",id="retail",tenant="tenant",username="USER-ONE"),
+       dict(name="Other",id="other",tenant="tenant",username="user-one"),
+       dict(name="Unrelated",id="unrelated",tenant="tenant",username="user-two")]
 elif a[0]=="rest":
  with open(a[a.index("--body")+1][1:]) as f:request=json.load(f)
  q=request["query"]

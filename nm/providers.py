@@ -128,6 +128,14 @@ def inventory(provider, account, scope, profile):
     return account, sorted(rows, key=lambda row: row["id"])
 
 
+def azure_login(account):
+    """Compare CLI identities locally. Missing identities never match one another."""
+    username = account.get("username")
+    if isinstance(username, str) and username.strip():
+        return (username.strip().casefold(), (account.get("userType") or "").casefold())
+    return None
+
+
 def session(provider):
     """Inspect local CLI settings without requesting credentials or inventory."""
     tool = shutil.which(TOOLS[provider])
@@ -145,12 +153,19 @@ def session(provider):
 
     try:
         if provider == "azure":
-            data = local("account", "show", "--query", "{id:id,state:state}", "-o", "json")
+            data = local("account", "show", "--query",
+                         "{id:id,state:state,username:user.name,userType:user.type}", "-o", "json")
             if not data.get("id"):
                 return {"state":"signin"}
             try:
-                choices = local("account","list","--query","[?state=='Enabled'].{name:name,id:id,tenant:tenantId}","-o","json")
-                choices = [c for c in choices if isinstance(c,dict) and c.get("id") and c.get("name")]
+                login = azure_login(data)
+                cached = local("account","list","--query",
+                               "[?state=='Enabled'].{name:name,id:id,tenant:tenantId,username:user.name,userType:user.type}",
+                               "-o","json")
+                # Only send display fields for this login to the local browser.
+                choices = [dict(id=c["id"], name=c["name"], tenant=c.get("tenant"))
+                           for c in cached if isinstance(c,dict) and c.get("id") and c.get("name")
+                           and (c["id"] == data["id"] or (login and azure_login(c) == login))]
             except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
                 choices = []
             return dict(state="active" if data.get("state")=="Enabled" else "unknown",

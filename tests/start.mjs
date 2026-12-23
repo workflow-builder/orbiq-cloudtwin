@@ -228,8 +228,8 @@ try {
       join(folder, "az"),
       `#!/bin/sh
 case "$1 $2" in
- "account show") echo '{"id":"demo-sub","state":"Enabled","name":"Retail"}' ;;
- "account list") echo '[{"id":"demo-sub","name":"Retail"},{"id":"second-sub","name":"Other"}]' ;;
+ "account show") echo '{"id":"demo-sub","state":"Enabled","name":"Retail","username":"user-one"}' ;;
+ "account list") echo '[{"id":"demo-sub","name":"Retail","username":"user-one"},{"id":"second-sub","name":"Other","username":"USER-ONE"},{"id":"unrelated","name":"Unrelated","username":"user-two"}]' ;;
  "rest --method")
    if [ ! -f "$ORBIQ_CLOUD_HOME/attempt" ]; then
      echo yes > "$ORBIQ_CLOUD_HOME/attempt"
