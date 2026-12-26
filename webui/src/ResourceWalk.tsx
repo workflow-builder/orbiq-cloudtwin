@@ -27,7 +27,14 @@ export type WalkStart = {
 const batch = 120;
 
 // Use the same direct, declared edges in full and server-paged snapshots.
-function localPage(snap: Snapshot, id: string): Page {
+function localPage(snap: Snapshot, step: Step): Page {
+  if (step.level === "walkItems") {
+    const rows = snap.resources
+      .filter((r) => r.owner === step.owner)
+      .map((r) => ({ ...r, side: "", relation: "contains" }));
+    return { rows, total: rows.length };
+  }
+  const id = step.id;
   const nodes = new Map(snap.resources.map((r) => [r.id, r]));
   const root = nodes.get(id);
   if (!root) return { rows: [], total: 0 };
@@ -82,7 +89,7 @@ export function useWalk(
   const [request, requestMore] = useState<{ step: Step; offset: number }>();
   const [reply, receive] = useState<{ step: Step; failed?: boolean }>();
   const local = useMemo(
-    () => (step && !browse ? localPage(snap, step.id) : undefined),
+    () => (step && !browse ? localPage(snap, step) : undefined),
     [snap, step, !!browse],
   );
   const data = step ? (local ?? cache.current.get(step)) : undefined;
@@ -126,6 +133,22 @@ export function useWalk(
     set(undefined);
   }
   function start(f: WalkStart) {
+    const label = ownerName(f.resourceId);
+    if (label && !f.name) {
+      if (browse) return owner(f.resourceId, label);
+      set({
+        snapshot: snap.id,
+        steps: [
+          {
+            level: "walkItems",
+            owner: f.resourceId,
+            id: f.resourceId,
+            name: label,
+          },
+        ],
+      });
+      return;
+    }
     set({ snapshot: snap.id, finding: f, steps: [resource(f.resourceId)] });
   }
   function owner(

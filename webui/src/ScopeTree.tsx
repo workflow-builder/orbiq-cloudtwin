@@ -41,7 +41,8 @@ export function ScopeTree({
     // Organization snapshots list their owners separately from the workloads.
     const entries = directory.some(isOwner) ? directory : resources;
     for (const r of entries) {
-      if (!r.management && !r.subscription) continue;
+      const label = r.subscription || (isOwner(r) ? r.name : undefined);
+      if (!r.management && !label) continue;
       const id = branchId(r);
       let parent = root;
       for (const part of (r.management || "Unassigned").split(" / ")) {
@@ -50,8 +51,7 @@ export function ScopeTree({
         parent.ids.add(id);
       }
       root.ids.add(id);
-      if (!isDirectory(r) && r.subscription)
-        parent.leaves.set(id, r.subscription);
+      if (!isDirectory(r) && label) parent.leaves.set(id, label);
     }
     function total(node: Branch): number {
       node.count = node.leaves.size;
@@ -85,7 +85,10 @@ export function ScopeTree({
         }
       }
       for (const [id, name] of node.leaves)
-        if (name.toLowerCase().includes(needle)) {
+        if (
+          name.toLowerCase().includes(needle) ||
+          id.toLowerCase().includes(needle)
+        ) {
           out.count++;
           out.leaves.set(id, name);
           out.ids.add(id);

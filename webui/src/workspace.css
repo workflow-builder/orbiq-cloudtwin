@@ -1397,3 +1397,11 @@
 .ct-workspace .ct-sync button:not(.nm-btn) {font-size:12px;height:25px}
 .ct-workspace #graphPane:has(.ct-sync) > #legend {top:81px;max-height:calc(100% - 95px)}
 .ct-workspace #graphPane:has(.ct-sync) .ct-map-loading {top:75px}
+
+.ct-workspace button.ct-more-rows {
+  position:sticky;
+  left:8px;
+  display:block;
+  margin:6px 8px;
+  color:#5140cd;
+}

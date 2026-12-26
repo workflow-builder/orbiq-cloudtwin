@@ -1,6 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
-import { labels, type Browse, type Snapshot } from "./model";
+import {
+  hierarchyLabels,
+  isOwner,
+  labels,
+  type Browse,
+  type Snapshot,
+} from "./model";
+import { useScrollRows } from "./ScrollRows";
 import type { WalkStart } from "./ResourceWalk";
 
 type Hit = {
@@ -9,9 +16,10 @@ type Hit = {
   linked?: string;
   destination?: string;
   ownername?: string;
+  targetowner?: string;
 };
 type Results = { total: number; rows: Hit[] };
-const take = 10;
+const take = 30;
 const categories = ["", "Resources", "Connections", "Findings", "Review"];
 // Full snapshots use the same document and ordering as the paged lookup preset.
 function local(
@@ -22,7 +30,7 @@ function local(
 ): Results {
   const resources = new Map(snap.resources.map((r) => [r.id, r]));
   const words = query.split(/\s+/);
-  const buckets: Hit[][] = [[], [], [], []];
+  const buckets: Hit[][] = [[], [], [], [], []];
   let total = 0;
   function add(section: string, row: { [key: string]: unknown }) {
     if (
@@ -40,25 +48,53 @@ function local(
     const destination = connection
       ? resources.get(String(row.target))?.name
       : undefined;
-    const ownername = resources.get(
-      String(resources.get(id)?.owner ?? row.owner ?? ""),
-    )?.name;
+    const source = resources.get(id);
+    const branch = String(
+      source?.owner ??
+        row.owner ??
+        (source && isOwner(source) ? id : snap.account),
+    );
+    const target = connection ? resources.get(String(row.target)) : undefined;
+    const targetbranch =
+      target?.owner ?? (target && isOwner(target) ? target.id : undefined);
+    const ownername = resources.get(branch)?.name;
+    const targetowner = targetbranch
+      ? resources.get(targetbranch)?.name
+      : undefined;
     const record = JSON.stringify(row);
-    const text = [section, record, linked, destination, ownername]
+    const text = [
+      section,
+      record,
+      linked,
+      destination,
+      branch,
+      ownername,
+      targetbranch,
+      targetowner,
+    ]
       .join(" ")
       .toLowerCase();
     if (!words.every((w) => text.includes(w))) return;
     const rank =
       query &&
       [id, row.name].some((v) => String(v ?? "").toLowerCase() === query)
-        ? 0
+        ? section === "Resources"
+          ? 0
+          : 1
         : section === "Resources"
-          ? 1
+          ? 2
           : section === "Findings"
-            ? 2
-            : 3;
+            ? 3
+            : 4;
     if (buckets[rank].length < offset + take)
-      buckets[rank].push({ section, record, linked, destination, ownername });
+      buckets[rank].push({
+        section,
+        record,
+        linked,
+        destination,
+        ownername,
+        targetowner,
+      });
     total++;
   }
   for (const r of snap.resources) add("Resources", r);
@@ -78,19 +114,12 @@ export function Finder({ snap, browse, start, liveButton }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [mode, open] = useState(false);
   const [text, type] = useState(""),
-    [group, filter] = useState(""),
-    [offset, page] = useState(0);
-  const [result, set] = useState<Results>(),
-    [failed, fail] = useState(false),
-    [attempt, retry] = useState(0);
+    [group, filter] = useState("");
   const query = text.trim().toLowerCase();
   const invalid = query.split(/\s+/).length > 16;
   function show() {
     filter("");
-    page(0);
-    set(undefined);
     type("");
-    fail(false);
     open(true);
   }
   useEffect(() => {
@@ -113,44 +142,27 @@ export function Finder({ snap, browse, start, liveButton }: Props) {
       input.current?.focus();
     }
   }, [mode]);
-  useEffect(() => {
-    if (!mode || invalid) return;
-    const ac = new AbortController();
-    const timer = setTimeout(
-      async () => {
-        try {
-          const data = browse
-            ? await browse<Results>(
-                {
-                  id: snap.id,
-                  op: "preset",
-                  table: "lookup",
-                  resource: group,
-                  search: query,
-                  take,
-                  offset,
-                },
-                ac.signal,
-              )
-            : local(snap, query, group, offset);
-          if (!ac.signal.aborted) set(data);
-        } catch {
-          if (!ac.signal.aborted) fail(true);
+  const readLocal: Browse = async <T,>(request: Record<string, unknown>) =>
+    local(snap, query, group, Number(request.offset)) as T;
+  const {
+    data: result,
+    error: failed,
+    retry,
+    marker,
+    key,
+  } = useScrollRows<Hit>(
+    browse ?? readLocal,
+    mode && !invalid
+      ? {
+          id: snap.id,
+          op: "preset",
+          table: "lookup",
+          resource: group,
+          search: query,
+          take,
         }
-      },
-      query ? 200 : 0,
-    );
-    return () => {
-      clearTimeout(timer);
-      ac.abort();
-    };
-  }, [snap, mode, group, query, offset, browse, attempt, invalid]);
-  function change(next: number) {
-    page(next);
-    set(undefined);
-    fail(false);
-    retry((v) => v + 1);
-  }
+      : null,
+  );
   function jump(resourceId: string, r: Record<string, string>) {
     dialog.current?.close();
     start({
@@ -195,12 +207,11 @@ export function Finder({ snap, browse, start, liveButton }: Props) {
               ref={input}
               type="search"
               aria-label="Search snapshot records"
-              placeholder="Name, ID, IP, region, type, finding or evidence…"
+              placeholder={`Resource, ${hierarchyLabels[snap.provider].leaf.toLowerCase()} name or ID, region, finding…`}
               value={text}
               maxLength={512}
               onChange={(e) => {
                 type(e.target.value);
-                change(0);
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter")
@@ -214,7 +225,6 @@ export function Finder({ snap, browse, start, liveButton }: Props) {
               value={group}
               onChange={(e) => {
                 filter(e.target.value);
-                change(0);
               }}
             >
               {categories.map((c) => (
@@ -227,11 +237,11 @@ export function Finder({ snap, browse, start, liveButton }: Props) {
           <div className="ct-find-note">
             Whole snapshot · All words must match · Scope filters ignored
           </div>
-          <div className="ct-hits" key={offset + "-" + query + "-" + group}>
+          <div className="ct-hits" key={key}>
             {invalid ? (
               "Use up to 16 words."
             ) : failed ? (
-              <button onClick={() => change(offset)}>Retry search</button>
+              <button onClick={retry}>Retry search</button>
             ) : !result ? (
               "Searching…"
             ) : !result.total ? (
@@ -251,6 +261,11 @@ export function Finder({ snap, browse, start, liveButton }: Props) {
                 const meta = [
                   hit.section,
                   hit.ownername || r.subscription || r.owner,
+                  connection &&
+                  hit.targetowner &&
+                  hit.targetowner !== hit.ownername
+                    ? "Target · " + hit.targetowner
+                    : "",
                   r.type || r.kind,
                   r.region,
                   r.rating,
@@ -297,27 +312,17 @@ export function Finder({ snap, browse, start, liveButton }: Props) {
                 );
               })
             )}
+            {marker}
           </div>
           <footer>
             <span role="status">
               {result?.total
-                ? offset +
-                  1 +
-                  "–" +
-                  (offset + result.rows.length) +
+                ? result.rows.length.toLocaleString() +
                   " of " +
-                  result.total.toLocaleString()
+                  result.total.toLocaleString() +
+                  " records"
                 : ""}
             </span>
-            <button disabled={!offset} onClick={() => change(offset - take)}>
-              Previous
-            </button>
-            <button
-              disabled={!result || offset + take >= result.total}
-              onClick={() => change(offset + take)}
-            >
-              Next
-            </button>
           </footer>
         </dialog>
       )}

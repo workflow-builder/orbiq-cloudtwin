@@ -1,3 +1,4 @@
+import { MoreRows } from "./ScrollRows";
 import { coverageGap, SyncBar, type LiveView } from "./LiveSync";
 import { Finder } from "./Finder";
 import { useWalk, type WalkStart } from "./ResourceWalk";
@@ -172,7 +173,7 @@ function InventoryTable({
     [sort, orderBy] = useState<Column>("name"),
     [reverse, flip] = useState(false),
     [term, filter] = useState<Partial<Record<Column, string>>>({});
-  const [page, go] = useState(0);
+  const [limit, extend] = useState(200);
   const collator = React.useMemo(
     () => new Intl.Collator(undefined, { numeric: true }),
     [],
@@ -186,7 +187,12 @@ function InventoryTable({
         .filter((r) =>
           visible.every(
             (k) =>
-              !term[k] || r[k]?.toLowerCase().includes(term[k]!.toLowerCase()),
+              !term[k] ||
+              r[k]?.toLowerCase().includes(term[k]!.toLowerCase()) ||
+              (k === "subscription" &&
+                (r.owner || (isOwner(r) ? r.id : ""))
+                  ?.toLowerCase()
+                  .includes(term[k]!.toLowerCase())),
           ),
         )
         .sort(
@@ -195,27 +201,13 @@ function InventoryTable({
         ),
     [rows, term, order, hidden, sort, reverse],
   );
-  const last = Math.max(0, Math.ceil(sorted.length / 200) - 1);
-  const current = Math.min(page, last);
-  React.useEffect(() => go(0), [term, sort, rows]);
-
+  React.useEffect(() => extend(200), [sorted]);
   return (
     <>
       <div id="tbar">
         <span className="muted">
           {sorted.length} {sorted.length === 1 ? "row" : "rows"}
         </span>
-        {last > 0 && (
-          <>
-            <button disabled={!current} onClick={() => go(current - 1)}>
-              Previous
-            </button>
-            {current + 1} / {last + 1}
-            <button disabled={current === last} onClick={() => go(current + 1)}>
-              Next
-            </button>
-          </>
-        )}
         <span className="spacer" />
         <ToolbarMenu title="Columns and order" label="Columns">
           <div className="ct-pop-head">
@@ -326,7 +318,7 @@ function InventoryTable({
             </tr>
           </thead>
           <tbody>
-            {sorted.slice(current * 200, current * 200 + 200).map((r) => (
+            {sorted.slice(0, limit).map((r) => (
               <tr key={r.id} className={active === r.id ? "ct-highlight" : ""}>
                 {visible.map((k) => (
                   <td key={k}>
@@ -341,6 +333,10 @@ function InventoryTable({
             ))}
           </tbody>
         </table>
+        <MoreRows
+          more={limit < sorted.length}
+          load={() => extend(limit + 200)}
+        />
       </div>
     </>
   );
@@ -550,7 +546,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
     [focus, pick] = useState<Resource>(),
     [changedOnly, changesOnly] = useState(!!props.compareTo),
     [message, notify] = useState(""),
-    [page, setPage] = useState(0),
+    [rowLimit, extendRows] = useState(200),
     [height, resize] = useState(58),
     [full, maximize] = useState(false),
     [levels, setLevels] = useState(true),
@@ -1048,7 +1044,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
     details(undefined);
     inspect(undefined);
     setResult(undefined);
-    setPage(0);
+    extendRows(200);
     if (tab === "Investigation" || tab === "Selection") setTab("Resources");
     changesOnly(false);
   }, [snap.id, props.following]);
@@ -1121,25 +1117,7 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
     tab === "Peerings"
       ? connections.filter((c) => c.kind === "peering")
       : connections;
-  React.useEffect(() => setPage(0), [tab, key, previous?.id]);
-  function pages(count: number) {
-    return (
-      count > 200 && (
-        <div className="ct-tools">
-          <button disabled={!page} onClick={() => setPage(page - 1)}>
-            Previous
-          </button>
-          {page + 1} / {Math.ceil(count / 200)} · {count} rows
-          <button
-            disabled={(page + 1) * 200 >= count}
-            onClick={() => setPage(page + 1)}
-          >
-            Next
-          </button>
-        </div>
-      )
-    );
-  }
+  React.useEffect(() => extendRows(200), [tab, key, previous?.id]);
   function moveSplitter(e: React.PointerEvent<HTMLDivElement>) {
     const rect = e.currentTarget.parentElement!.getBoundingClientRect();
     resize(
@@ -1889,7 +1867,6 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
                 )}
                 {(tab === "Connections" || tab === "Peerings") && (
                   <div className="ct-table">
-                    {pages(displayedLinks.length)}
                     <div className="ct-tools">
                       <button
                         onClick={() =>
@@ -1929,32 +1906,34 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
                           </tr>
                         </thead>
                         <tbody>
-                          {displayedLinks
-                            .slice(page * 200, page * 200 + 200)
-                            .map((c, i) => (
-                              <tr key={i}>
-                                <td>
-                                  <button
-                                    onClick={() => locate(index.get(c.source)!)}
-                                  >
-                                    {index.get(c.source)!.name}
-                                  </button>
-                                </td>
-                                <td>{c.kind}</td>
-                                <td>
-                                  <button
-                                    onClick={() => locate(index.get(c.target)!)}
-                                  >
-                                    {index.get(c.target)!.name}
-                                  </button>
-                                </td>
-                              </tr>
-                            ))}
+                          {displayedLinks.slice(0, rowLimit).map((c, i) => (
+                            <tr key={i}>
+                              <td>
+                                <button
+                                  onClick={() => locate(index.get(c.source)!)}
+                                >
+                                  {index.get(c.source)!.name}
+                                </button>
+                              </td>
+                              <td>{c.kind}</td>
+                              <td>
+                                <button
+                                  onClick={() => locate(index.get(c.target)!)}
+                                >
+                                  {index.get(c.target)!.name}
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
                         </tbody>
                       </table>
                     ) : (
                       <p>No connections were supplied for these records.</p>
                     )}
+                    <MoreRows
+                      more={rowLimit < displayedLinks.length}
+                      load={() => extendRows(rowLimit + 200)}
+                    />
                   </div>
                 )}
                 {tab === "Snapshots" && <History {...props} save={save} />}
@@ -1969,7 +1948,6 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
                   ) : (
                     <>
                       <div className="ct-tools">
-                        {pages(scoped.length)}
                         {scoped.length} changes · {changed.size} records
                         <button onClick={() => exportFile("changes.csv")}>
                           Changes CSV
@@ -2046,44 +2024,46 @@ function Detail(props: Props & { loadedBranches?: string[] }) {
                             </tr>
                           </thead>
                           <tbody>
-                            {scoped
-                              .slice(page * 200, page * 200 + 200)
-                              .map((d) => {
-                                const r = index.get(d.id);
-                                return (
-                                  <tr
-                                    key={JSON.stringify([
-                                      d.id,
-                                      d.field,
-                                      d.previous,
-                                      d.current,
-                                    ])}
-                                  >
-                                    <td>
-                                      {r ? (
-                                        <button onClick={() => locate(r)}>
-                                          {d.name}
-                                        </button>
-                                      ) : (
-                                        d.name
-                                      )}
-                                    </td>
-                                    <td>{d.field}</td>
-                                    <td>{d.previous}</td>
-                                    <td>{d.current}</td>
-                                    <td title={explain(d)}>{explain(d)}</td>
-                                    {activity && (
-                                      <td>
-                                        <ActivityCell
-                                          events={byResource.get(d.id)}
-                                        />
-                                      </td>
+                            {scoped.slice(0, rowLimit).map((d) => {
+                              const r = index.get(d.id);
+                              return (
+                                <tr
+                                  key={JSON.stringify([
+                                    d.id,
+                                    d.field,
+                                    d.previous,
+                                    d.current,
+                                  ])}
+                                >
+                                  <td>
+                                    {r ? (
+                                      <button onClick={() => locate(r)}>
+                                        {d.name}
+                                      </button>
+                                    ) : (
+                                      d.name
                                     )}
-                                  </tr>
-                                );
-                              })}
+                                  </td>
+                                  <td>{d.field}</td>
+                                  <td>{d.previous}</td>
+                                  <td>{d.current}</td>
+                                  <td title={explain(d)}>{explain(d)}</td>
+                                  {activity && (
+                                    <td>
+                                      <ActivityCell
+                                        events={byResource.get(d.id)}
+                                      />
+                                    </td>
+                                  )}
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
+                        <MoreRows
+                          more={rowLimit < scoped.length}
+                          load={() => extendRows(rowLimit + 200)}
+                        />
                       </div>
                       <p className="ct-note">
                         Visibility can change with permissions. Missing records
@@ -2506,9 +2486,10 @@ function Audit({
             ))}
           </tbody>
         </table>
-        {filtered.length > limit && (
-          <button onClick={() => more(limit + 200)}>Show more</button>
-        )}
+        <MoreRows
+          more={limit < filtered.length}
+          load={() => more(limit + 200)}
+        />
       </div>
     </>
   );

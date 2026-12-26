@@ -79,7 +79,7 @@ export function resolve(
   const list = subs.filter(
     (s) =>
       (!chosen.size || chosen.has(s.sub)) &&
-      (!q || match(s.name) || s.vnames.some(match)) &&
+      (!q || match(s.name) || match(s.sub) || s.vnames.some(match)) &&
       filters.every(([k, a]) => a.includes(value(s, k))) &&
       (!v.minimum || severity(s.max_sev) >= severity(v.minimum)),
   );
@@ -157,7 +157,7 @@ function SubList({
               style={{ top: (start + i) * 25 }}
               onClick={() => reveal(s)}
               aria-pressed={s.sub === selected}
-              title={[s.mg_path, s.env, s.role].filter(Boolean).join(" · ")}
+              title={[s.sub, s.mg_path, s.env, s.role].filter(Boolean).join(" · ")}
             >
               <i style={{ background: ENV[s.env] || ENV.unknown }} />
               <span>{s.name}</span>
@@ -223,7 +223,7 @@ export function MapScope({
         value={view.search}
         maxLength={150}
         onChange={(e) => change({ search: e.target.value })}
-        placeholder="Filter by name (text or regex)…"
+        placeholder="Name, ID or network (text or regex)…"
         aria-label="Filter by name"
       />
       <div className="row ct-saved">

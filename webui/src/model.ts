@@ -762,6 +762,7 @@ export function matches(
     pattern &&
     ![
       r.name,
+      r.owner,
       r.subscription,
       r.region,
       r.type,
@@ -783,6 +784,7 @@ export function matches(
   return (
     (!!pattern ||
       !term ||
+      r.owner?.toLowerCase().includes(term) ||
       keys.some((k) => r[k]?.toLowerCase().includes(term))) &&
     facets.every((k) => {
       const values = view.filters[k];

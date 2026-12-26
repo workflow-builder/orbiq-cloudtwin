@@ -74,6 +74,23 @@ class ServerViews(unittest.TestCase):
         self.assertEqual(lookup("192.0.2.1")["rows"][0]["section"],"Egress")
         self.assertEqual(lookup("shop","Resources",branches=["platform"])["total"],0)
 
+    def test_subscription_id_and_target_correlations(self):
+        snap=fixture()
+        snap["resources"][0]["name"]="Commerce"
+        snap["resources"][1]["name"]="Engineering"
+        snap["review"].append(dict(table="Findings", resourceId="shop", name="Review", count=1))
+        self.insert(snap)
+        def search(op, table, query, **args):
+            return self.viewer.query(self.conn,dict(id=snap["id"],op=op,table=table,search=query,**args))
+        self.assertEqual(search("preset","lookup","RETAIL review",resource="Findings")["total"],1)
+        self.assertEqual(search("preset","lookup","engineering commerce peering",resource="Connections")["total"],1)
+        self.assertEqual(search("table","Resources","Commerce")["total"],3)
+        self.assertEqual(search("table","Resources","",where={"subscription":"RETAIL"})["total"],3)
+        self.assertEqual(search("table","Resources","",where={"subscription":"Commerce"})["total"],3)
+        self.assertEqual(search("table","Findings","RETAIL")["total"],1)
+        self.assertEqual(search("table","Connections","engineering")["total"],2)
+        self.assertEqual(search("table","Resources","Commerce",branches=["platform"])["total"],0)
+
     def test_walk_uses_exact_ids_and_recorded_directions(self):
         for key, neighbor, direction in [("shop","gateway","incoming"),("gateway","shop","outgoing"),("v1","v2","outgoing")]:
             rows = self.query("preset",table="walk",resource=key)["rows"]

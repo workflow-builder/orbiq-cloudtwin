@@ -14,13 +14,13 @@ Point at a group and zoom in with the mouse wheel or a trackpad. A closed group 
 2. Zoom into an owner card, double-click it or choose **Explore**. Select a network, a subnet and then a resource. You can zoom into each card instead of clicking it. **Network level** groups resources without a recorded subnet. **No network recorded** keeps resources without a network ID accessible.
 3. In the inventory view, expand the available groups and zoom into a resource card. The levels depend on the grouping and the fields in the snapshot.
 4. The selected resource appears inside its recorded owner, network and subnet boundaries. The lines lead to its directly connected resources. Select a connected card to follow it across scopes. The diagram redraws the boundaries around that resource. Choose **Show IDs** to distinguish resources with similar names.
-5. Use **Back** or the breadcrumbs to return to the same position and zoom. Zooming out over the focused card also steps back. **Escape** or the close button returns to the overview. The table stays available below the map.
+5. Use **Back** or the breadcrumbs to return to the same position and zoom. On small branches, zooming out over the focused card also steps back. **Escape** or the close button returns to the overview. The table stays available below the map.
 
 ### Explore a large branch
 
-A branch with 70 resources opens as one connected grid. Drag the canvas or use the minimap to move between rows. Zoom over empty space to see more cards, or use **Fit view** to see the loaded branch. Select a card to follow its connections.
+A branch with 70 resources opens as one connected grid. Scroll with the mouse wheel or trackpad, drag the canvas or use the minimap to move between rows. Use the zoom controls or **Fit view** to see more cards. Select a card to follow its connections.
 
-For large indexed snapshots, Explore loads up to 120 cards at a time. Pan toward the bottom to load more rows. Earlier cards stay in place as the diagram grows.
+For large indexed snapshots, Explore loads up to 120 cards at a time. Scroll toward the bottom to load more rows. Earlier cards stay in place as the diagram grows.
 
 ![An Azure resource and its connections on one continuous diagram](cloudtwin-explore.png)
 
@@ -28,10 +28,12 @@ For large indexed snapshots, Explore loads up to 120 cards at a time. Pan toward
 
 Choose **Search** on the main diagram or press **Ctrl+K** or **⌘K**. Search covers the selected capture across all branches, even when the current scope filter hides every resource. It leaves your filters in place. Switch cloud sources or snapshots to search a different capture.
 
-- Enter a resource ID, an IP address, a network, a tag value, a region or a phrase from a finding. Combine up to 16 words in any order. Every word must occur in the same record or its linked names. For example, `medium platform walkthrough` finds the example review by its rating, account name and evidence.
+- Enter an Azure subscription name or ID, an AWS account name or ID, or a Google Cloud project name or ID. Select its directory entry to explore the resources it owns. To narrow the diagram itself, enter the name or ID in the scope filter.
+- Search uses the ownership links saved in the snapshot. For example, `platform worker` can find a resource named Worker in the Platform subscription. A connection can match either endpoint's subscription. Use an ID to distinguish subscriptions with similar names.
+- You can also enter a resource ID, an IP address, a network, a tag value, a region or a phrase from a finding. Combine up to 16 words in any order. Every word must occur in the same record or its linked names and IDs.
 - Choose **Resources**, **Connections**, **Findings** or **Review** to narrow the results. Review covers the other recorded review tables, including coverage. Activity events and snapshot comparisons remain in their own tables.
 - Open **Fields** to inspect the recorded values. Select a resource or a linked finding to open its exact ID. Select a connection to visit its source or choose **Open target**. Rows without a resource reference can be inspected in place.
-- Use **Previous** and **Next** to see more results. The search uses literal text, so characters such as `%` and `_` do not act as wildcards.
+- Scroll down in search results or resource tables to load more rows, or use **Load more** with the keyboard. Search uses literal text, so characters such as `%` and `_` do not act as wildcards.
 
 ## Keep the diagram current
 

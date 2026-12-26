@@ -83,8 +83,15 @@ def table(conn, sid, base, branches, req, model, review="[]"):
     sql += clause
     args += params
     if term:
-        sql += " AND instr(lower(body),?)>0"
+        matches = ["instr(lower(body),?)>0"]
         args += (term,)
+        if name not in ("Drift", "Log coverage"):
+            for field in ("owner", "peer") if name=="Connections" else ("owner",):
+                matches.append(f"""instr(lower({field}),?)>0 OR {field} IN (
+                    SELECT rid FROM view_rows WHERE sid=? AND kind='Owners'
+                    AND instr(lower(json_extract(body,'$.name')),?)>0)""")
+                args += (term, args[0], term)
+        sql += " AND ("+" OR ".join(matches)+")"
     def col(key):
         if name=="Drift" and base and key=="change":
             return "change"
@@ -99,7 +106,10 @@ def table(conn, sid, base, branches, req, model, review="[]"):
     if req.get("configured") and name=="Public exposure":
         sql += " AND coalesce(json_extract(body,'$.mechanism'),'') NOT IN ('Infrastructure public IP','PaaS public-vnet-only')"
     for key,value in filters.items():
-        if key in ("rating","severity","id","resourceId","networkId","hubId","owner","remoteId","egress_ip","entry") and not (key=="entry" and name=="Public exposure"):
+        if key=="subscription" and name not in ("Drift","Log coverage"):
+            sql += " AND (instr(lower(owner),lower(?))>0 OR instr(lower("+col(key)+"),lower(?))>0)"
+            args += (value,value)
+        elif key in ("rating","severity","id","resourceId","networkId","hubId","owner","remoteId","egress_ip","entry") and not (key=="entry" and name=="Public exposure"):
             if key=="networkId":
                 sql += " AND lower("+col(key)+")=lower(?)"
                 args += (value,)

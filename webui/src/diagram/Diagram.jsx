@@ -463,6 +463,7 @@ function Inner({ opts, onReady }) {
   return (
     <ReactFlow
       ref={canvas} className={"nm-flow nm-" + (printing ? "normal" : density) + (replaying ? " nm-replaying" : "")}
+      panOnScroll={!!detail?.grid} zoomOnScroll={!detail?.grid}
       onMoveStart={startZoom} onMoveEnd={endZoom}
       onMove={(_, { zoom }) => setDensity(zoom < .55 ? "overview" : zoom > 1.2 ? "detail" : "normal")}
       nodes={detail?.nodes ?? viewNodes} edges={detail?.edges ?? viewEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}

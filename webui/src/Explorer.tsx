@@ -1,3 +1,4 @@
+import { MoreRows, useScrollRows } from "./ScrollRows";
 import { coverageGap, SyncBar } from "./LiveSync";
 import { Finder } from "./Finder";
 import { useWalk, type WalkStart } from "./ResourceWalk";
@@ -199,7 +200,7 @@ export function Explorer(
   const [tab, changeTab] = useState(
     hash.get("tab") || (props.compareTo ? "Drift" : "Selection"),
   );
-  const [offset, page] = useState(0),
+  const [riskLimit, showRisk] = useState(100),
     [search, find] = useState(""),
     [resource, inspect] = useState("");
   const older = series.slice(series.indexOf(snap) + 1);
@@ -319,7 +320,6 @@ export function Explorer(
     if (!reset) return;
     pick(undefined);
     release(false);
-    page(0);
     matches([]);
     inspect("");
     changes(false);
@@ -433,13 +433,13 @@ export function Explorer(
     where,
     ...order,
   };
-  const result = useView<Result>(
+  const result = useScrollRows<Row>(
     browse,
     !dir ||
       ["Selection", "Snapshots", "Risk"].includes(tab) ||
       (query !== "table" && !resource)
       ? null
-      : { ...tableBody, offset },
+      : tableBody,
   );
   const risk = React.useMemo(() => {
     if (tab !== "Risk") return [];
@@ -469,9 +469,10 @@ export function Explorer(
         return sign * n || a.name.localeCompare(b.name);
       });
   }, [subset, search, where, order, tab]);
+  useEffect(() => showRisk(100), [risk]);
   const pageData =
     tab === "Risk"
-      ? { rows: risk.slice(offset, offset + 100), total: risk.length }
+      ? { rows: risk.slice(0, riskLimit), total: risk.length }
       : result.data;
   const pending = useRef<string>();
   const pane = useRef<HTMLDivElement>(null);
@@ -524,7 +525,6 @@ export function Explorer(
   function table(t: string, r = "", filters: Record<string, string> = {}) {
     changeTab(t);
     fold(false);
-    page(0);
     find("");
     inspect(r);
     filterBy(filters);
@@ -545,7 +545,6 @@ export function Explorer(
     pick(undefined);
     release(false);
     api?.clear();
-    page(0);
     filterBy({});
     pending.current = undefined;
   }
@@ -654,7 +653,6 @@ export function Explorer(
   if (
     rows.length &&
     rows.length === pageData?.total &&
-    !offset &&
     !search &&
     !Object.keys(where).length
   ) {
@@ -1347,7 +1345,9 @@ export function Explorer(
 
             <div className="ct-hint">
               {walk
-                ? "Drag to pan · Scroll to zoom · Select a card to follow it · Back restores your view"
+                ? walk.total > 6
+                  ? "Scroll to explore · Drag to pan · Pinch or use + / − to zoom · Back restores your view"
+                  : "Drag to pan · Scroll to zoom · Select a card to follow it · Back restores your view"
                 : "Zoom into a group to open it · Double-click a " +
                   names.leaf.toLowerCase() +
                   " to explore its resources"}
@@ -1414,7 +1414,6 @@ export function Explorer(
                   onClick={() => {
                     release(true);
                     filterBy({});
-                    page(0);
                   }}
                 >
                   Tabs filtered to: {nameOf(selected)}{" "}
@@ -1462,7 +1461,6 @@ export function Explorer(
                               value={search}
                               maxLength={512}
                               onChange={(e) => {
-                                page(0);
                                 find(e.target.value);
                               }}
                             />
@@ -1484,33 +1482,18 @@ export function Explorer(
                           ) : (
                             <span>
                               {total
-                                ? format(offset + 1) +
-                                  "–" +
-                                  format(offset + rows.length)
+                                ? format(1) + "–" + format(rows.length)
                                 : 0}{" "}
                               of {format(total)} records
                             </span>
                           )}
                           {query === "table" && (
                             <>
-                              <button
-                                disabled={!offset}
-                                onClick={() => page(offset - 100)}
-                              >
-                                Previous
-                              </button>
-                              <button
-                                disabled={offset + 100 >= total}
-                                onClick={() => page(offset + 100)}
-                              >
-                                Next
-                              </button>
                               {(Object.keys(where).length > 0 || search) && (
                                 <button
                                   onClick={() => {
                                     filterBy({});
                                     find("");
-                                    page(0);
                                   }}
                                 >
                                   Clear filters
@@ -1947,7 +1930,6 @@ export function Explorer(
                                         ].includes(k)
                                       }
                                       onClick={() => {
-                                        page(0);
                                         sort({
                                           sort: k,
                                           desc:
@@ -1979,7 +1961,6 @@ export function Explorer(
                                             const w = { ...where };
                                             if (q) w[k] = q;
                                             else delete w[k];
-                                            page(0);
                                             filterBy(w);
                                           }}
                                         />
@@ -2067,6 +2048,14 @@ export function Explorer(
                               })}
                             </tbody>
                           </table>
+                          {tab === "Risk" ? (
+                            <MoreRows
+                              more={rows.length < total}
+                              load={() => showRisk(riskLimit + 100)}
+                            />
+                          ) : (
+                            result.marker
+                          )}
                           {pageData && !total && (
                             <p>
                               {tab === "Log coverage" && detailed !== true
@@ -2310,7 +2299,8 @@ function DetailSection({
   reveal: (s: Subscription) => void;
 }) {
   const [expanded, show] = useState(initial);
-  const result = useView<Result>(
+  const [limit, extend] = useState(12);
+  const result = useScrollRows<Row>(
     browse,
     // Collapsed sections still fetch one row so their heading shows the count (as in netmap).
     t !== "Risk"
@@ -2333,7 +2323,7 @@ function DetailSection({
   );
   const data =
     t === "Risk"
-      ? { rows: subset.slice(0, 12), total: subset.length }
+      ? { rows: subset.slice(0, limit), total: subset.length }
       : result.data;
   const rows = (data?.rows ?? []).map((r) => rowValues(r, owners));
   const cols = columnsFor(t, rows, provider),
@@ -2362,7 +2352,8 @@ function DetailSection({
           ) : (
             <>
               <button onClick={open}>Open {title(t, provider)} table</button>{" "}
-              {data.total > 12 && "Showing the first 12 records"}
+              {data.total > rows.length &&
+                "Showing " + rows.length + " of " + format(data.total)}
               {rows.length > 0 && (
                 <div className="ct-preview-grid">
                   <table>
@@ -2411,6 +2402,14 @@ function DetailSection({
                       })}
                     </tbody>
                   </table>
+                  {t === "Risk" ? (
+                    <MoreRows
+                      more={rows.length < data.total}
+                      load={() => extend(limit + 100)}
+                    />
+                  ) : (
+                    result.marker
+                  )}
                 </div>
               )}
             </>
@@ -2452,10 +2451,9 @@ function PresetSection({
   owners: Map<string, Subscription>;
   detailed?: boolean;
 }) {
-  const [offset, page] = useState(0);
   const [show, expand] = useState(true);
   const size = 25;
-  const { data, error, retry } = useView<Result>(
+  const { data, error, retry, marker } = useScrollRows<Row>(
     browse,
     show
       ? {
@@ -2464,7 +2462,6 @@ function PresetSection({
           id,
           resource,
           branches,
-          offset,
           take: size,
         }
       : null,
@@ -2524,9 +2521,9 @@ function PresetSection({
                 External proxies such as Akamai are outside this inventory.
                 Check edge logs and trusted forwarded headers to verify the
                 original client.
-                {offset === 0 &&
+                {rows.length === data.total &&
                   !rows.some((r) => r.Hop === "Application Gateway") &&
-                  " No matching application gateway is recorded on this page."}
+                  " No matching application gateway is recorded in this snapshot."}
                 {rows.some(
                   (r) =>
                     r.Hop === "App Service" &&
@@ -2571,20 +2568,7 @@ function PresetSection({
                     ))}
                   </tbody>
                 </table>
-              </div>
-            )}
-            {data.total > size && (
-              <div className="row">
-                <button disabled={!offset} onClick={() => page(offset - size)}>
-                  Previous
-                </button>
-                {offset + 1}–{offset + rows.length} of {format(data.total)}
-                <button
-                  disabled={offset + size >= data.total}
-                  onClick={() => page(offset + size)}
-                >
-                  Next
-                </button>
+                {marker}
               </div>
             )}
           </>
