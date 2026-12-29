@@ -51,6 +51,18 @@ The build creates the same portable file in `dist/`. Only the build needs Node.j
 
 </details>
 
+## Map this computer
+
+In the local connector on Windows, Windows Server, macOS or Linux, choose **This computer** and then **Read this computer**. From a saved cloud map, use **Connector** first. Each read samples the computer running the connector. **Refresh** takes a new sample. No cloud sign-in is needed.
+
+- Expand a group, application or browser tree to the right. Select a PID to see its children or inspect a leaf. Use the canvas controls to pan, zoom or fit the map.
+- **CPU activity** groups busy processes by parent. A reading of 100% corresponds to one logical core. **Processes** searches names, apps, PIDs and observed local TCP ports. RSS includes shared memory. Grouping by executable and app bundle is approximate.
+- **Agent activity** is optional. Enable the checkbox before reading, or enable it in this view and refresh. It summarizes recent local Codex turn and tool events from the last five minutes. An open turn can be waiting. Helper counts do not measure agents or model requests. The reader limits file sizes and read time, and flags partial coverage.
+- On Windows, run the connector with Windows Python to see the host. Running it inside WSL shows the Linux environment. Windows shows thread counts and uses the working set for RSS. Protected processes can have missing readings, shown as a dash. No elevation is requested.
+- The map includes TCP listeners on localhost when available. Windows uses the local TCP table. macOS and Linux use `lsof`. Docker counts come from a local socket or, on Windows, the installed Docker CLI and the local engine pipe. A missing count means unknown.
+
+This view keeps the sample in the browser's memory. Returning to **Connector** clears it. It does not add a cloud snapshot or support publishing. The report omits command arguments, executable paths, agent messages and tool arguments. Demo mode cannot read the machine.
+
 ## Use your own cloud
 
 Sign in to **one** provider with its CLI. Choose an account with read access.

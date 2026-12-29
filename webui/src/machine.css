@@ -1,0 +1,631 @@
+.ct-console.mt-machine {
+  --mt-amber: #a55205;
+  --mt-blue: #225fb8;
+  --mt-border: color-mix(in srgb, var(--wire) 62%, var(--paper));
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  font:
+    13px/1.45 "Segoe UI",
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.ct-console.mt-machine.ct-night {
+  --mt-amber: #ffc16b;
+  --mt-blue: #87baff;
+}
+.ct-local .mt-machine.ct-console > header {
+  padding: 9px 18px;
+  min-height: 52px;
+  gap: 14px;
+}
+.mt-machine .mt-system,
+.mt-machine .mt-private,
+.mt-machine .mt-title,
+.mt-machine .mt-controls,
+.mt-machine .mt-legend,
+.mt-machine .mt-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.mt-machine .mt-system {
+  color: var(--ink);
+  font-weight: 630;
+}
+.mt-machine .mt-private {
+  color: var(--mint);
+  font-weight: 600;
+}
+.mt-machine .mt-end {
+  margin-left: auto;
+  color: var(--sub);
+  font-size: 12px;
+}
+.mt-machine .mt-end.mt-private {
+  color: var(--mint);
+}
+.mt-machine .mt-start {
+  width: min(580px, 100%);
+  padding: clamp(24px, 6vw, 70px) 22px;
+  margin: 0 auto;
+  line-height: 1.65;
+  font-size: 14px;
+}
+.mt-machine .mt-machine-icon {
+  display: grid;
+  place-items: center;
+  background: var(--wash);
+  color: var(--vio);
+  width: 55px;
+  height: 55px;
+  border-radius: 14px;
+  margin-bottom: 20px;
+}
+.mt-machine .mt-machine-icon svg {
+  width: 29px;
+  height: 29px;
+}
+.mt-machine .mt-start button {
+  padding: 10px 16px;
+  margin-top: 12px;
+}
+.mt-machine .mt-start p {
+  color: var(--sub);
+}
+.mt-machine .mt-consent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 580;
+  cursor: pointer;
+}
+.mt-machine .mt-start .mt-consent {
+  margin-top: 25px;
+}
+.mt-machine .mt-consent input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--vio);
+  cursor: pointer;
+  flex: none;
+}
+.mt-machine .mt-hint {
+  color: var(--sub);
+  font-size: 12px;
+}
+.mt-machine .mt-alert {
+  background: var(--bg);
+  color: var(--mt-amber);
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+.mt-machine.ct-console nav {
+  padding: 7px 16px;
+  gap: 7px;
+  background: var(--bg);
+}
+.mt-machine.ct-console nav button,
+.mt-machine > header button {
+  background: var(--paper);
+  padding: 5px 10px;
+  border: 1px solid var(--mt-border);
+  border-radius: 6px;
+  min-height: 31px;
+  font: inherit;
+  font-weight: 550;
+}
+.mt-machine.ct-console nav button[aria-pressed="true"] {
+  color: white;
+  background: #5040ce;
+  border-color: #5040ce;
+  border-radius: 6px;
+  padding: 5px 10px;
+}
+.mt-machine nav button:hover {
+  border-color: var(--vio);
+}
+.mt-machine .mt-badge {
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--mint) 14%, var(--paper));
+  color: var(--mint);
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 650;
+}
+.mt-machine .mt-graph {
+  background: var(--bg);
+  position: relative;
+  flex: 1;
+  min-height: 480px;
+  isolation: isolate;
+}
+.mt-machine .mt-graph .react-flow {
+  position: absolute !important;
+  inset: 0;
+  --xy-controls-button-background-color: var(--paper);
+  --xy-controls-button-color: var(--ink);
+  --xy-controls-button-border-color: var(--rule);
+}
+.mt-machine .mt-graph .react-flow__edges svg {
+  overflow: visible;
+}
+.mt-machine .mt-column {
+  position: absolute;
+  top: -33px;
+  font-size: 11px;
+  text-transform: uppercase;
+  font-weight: 650;
+  letter-spacing: 0.7px;
+  color: var(--sub);
+  border-bottom: 1px solid var(--mt-border);
+  padding-bottom: 4px;
+  pointer-events: none;
+}
+.mt-machine .react-flow__handle {
+  min-width: 4px;
+  min-height: 4px;
+  width: 5px;
+  height: 5px;
+  border: 1px solid var(--paper);
+  background: var(--wire);
+}
+.mt-machine .react-flow__controls-button {
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 5px;
+}
+.mt-machine .react-flow__controls-button:hover {
+  background: var(--wash);
+}
+.mt-machine .react-flow__controls-button svg {
+  fill: currentColor;
+}
+.mt-machine .mt-tile {
+  pointer-events: auto;
+  --tint: var(--vio);
+  border: 1px solid var(--mt-border);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--paper);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 6px 9px;
+  width: 100%;
+  height: 100%;
+  text-align: left;
+  line-height: 1.25;
+  box-shadow: 0 1px 4px #131b3710;
+}
+.mt-machine .mt-zone {
+  --tint: var(--vio);
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--tint) 23%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tint) 4%, transparent);
+}
+.mt-machine [data-group="1"] {
+  --tint: var(--mt-blue);
+}
+.mt-machine [data-group="2"] {
+  --tint: var(--mint);
+}
+.mt-machine [data-group="3"] {
+  --tint: var(--sub);
+}
+.mt-machine .mt-tile[data-type="group"] {
+  background: color-mix(in srgb, var(--tint) 8%, var(--paper));
+  border-color: color-mix(in srgb, var(--tint) 60%, var(--paper));
+  border-left: 4px solid var(--tint);
+}
+.mt-machine .mt-tile:hover,
+.mt-machine .mt-tile:focus-visible,
+.mt-machine .mt-tile.mt-active {
+  border-color: var(--tint);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tint) 18%, transparent);
+}
+.mt-machine .mt-tile > svg {
+  color: var(--tint);
+  width: 20px;
+  height: 20px;
+}
+.mt-machine .mt-tile .mt-body {
+  flex: 1;
+  min-width: 0;
+}
+.mt-machine .mt-tile b,
+.mt-machine .mt-tile small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.mt-machine .mt-tile small {
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+.mt-machine .mt-tile strong {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.mt-machine .mt-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--tint);
+  background: var(--paper);
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  width: 17px;
+  height: 17px;
+}
+.mt-machine [aria-expanded="true"] .mt-toggle {
+  background: var(--tint);
+  color: var(--paper);
+  border-color: var(--tint);
+}
+.mt-machine .mt-toggle svg {
+  height: 13px;
+  width: 13px;
+}
+.mt-machine .mt-tile[data-type="host"] {
+  background: linear-gradient(145deg, #5040ce, #30286b);
+  border-color: #6556d9;
+  color: white;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 0 0;
+  justify-content: space-between;
+  overflow: hidden;
+  text-align: center;
+}
+.mt-machine .mt-tile[data-type="host"] small {
+  color: #e2e1ff;
+  width: 97%;
+}
+.mt-machine .mt-tile[data-type="host"] > b {
+  font-size: 15px;
+}
+.mt-machine .mt-tile .mt-laptop {
+  height: 78px;
+  width: 110px;
+}
+.mt-machine .mt-host-stats {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  font-size: 11px;
+  padding: 9px 0;
+  margin-top: 7px;
+  background: #ffffff14;
+  border-top: 1px solid #ffffff29;
+}
+.mt-machine .mt-host-stats b {
+  font-size: 13px;
+  margin-top: 2px;
+}
+.mt-machine .mt-host-stats > span + span {
+  border-left: 1px solid #ffffff30;
+}
+.mt-machine .mt-tile[data-type="process"] {
+  flex-direction: column;
+  gap: 4px;
+  justify-content: center;
+  align-items: stretch;
+}
+.mt-machine .mt-pair {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+}
+.mt-machine .mt-pair small {
+  margin: 0;
+}
+.mt-machine .mt-facts {
+  border-top: 1px solid var(--rule);
+  display: grid;
+  gap: 3px;
+  padding-top: 6px;
+  font-size: 11.5px;
+  color: var(--sub);
+  overflow: auto;
+}
+.mt-machine .mt-hot {
+  color: var(--mt-amber);
+  font-weight: 650;
+}
+.mt-machine .mt-bar {
+  display: block;
+  height: 6px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--rule);
+}
+.mt-machine .mt-bar i {
+  display: block;
+  height: 100%;
+  background: var(--vio);
+  border-radius: inherit;
+}
+.mt-machine .mt-legend {
+  padding: 10px 16px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+  font-size: 12px;
+  color: var(--sub);
+  gap: 6px 16px;
+}
+.mt-machine .mt-legend b {
+  color: var(--ink);
+}
+.mt-machine .mt-pane {
+  padding: 18px clamp(12px, 2vw, 30px);
+  width: min(1320px, 100%);
+  margin: 0 auto;
+}
+.mt-machine .mt-title {
+  margin: 12px 0 18px;
+}
+.mt-machine .mt-title svg {
+  color: var(--vio);
+  width: 23px;
+  height: 23px;
+}
+.mt-machine .mt-title h2 {
+  font-size: 21px;
+  letter-spacing: -0.02em;
+}
+.mt-machine .mt-controls {
+  margin-bottom: 16px;
+}
+.mt-machine .mt-tools {
+  margin: 15px 0;
+  color: var(--sub);
+}
+.mt-machine .mt-tools > span {
+  background: var(--bg);
+  border-radius: 5px;
+  border: 1px solid var(--rule);
+  padding: 3px 7px;
+  color: var(--ink);
+}
+.mt-machine .mt-empty {
+  padding: 34px;
+  background: var(--bg);
+  border-radius: 10px;
+  max-width: 700px;
+}
+.mt-machine .mt-empty svg {
+  color: var(--vio);
+  width: 28px;
+  height: 28px;
+  margin-bottom: 9px;
+}
+.mt-machine .mt-counts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 15px;
+  margin: 18px 0;
+  color: var(--sub);
+}
+.mt-machine .mt-counts b {
+  display: block;
+  font-size: 25px;
+  color: var(--ink);
+  font-weight: 640;
+}
+.mt-machine .mt-timeline {
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.mt-machine .mt-axis,
+.mt-machine button.mt-lane {
+  --lane: var(--vio);
+  display: grid;
+  grid-template-columns: clamp(100px, 17%, 190px) 1fr 60px;
+  padding: 0 14px;
+  text-align: left;
+  width: 100%;
+  border: none;
+  border-radius: 0;
+  border-bottom: 1px solid var(--rule);
+  align-items: center;
+  gap: 4px;
+}
+.mt-machine .mt-axis {
+  background: var(--bg);
+  min-height: 34px;
+  font-size: 11px;
+  color: var(--sub);
+}
+.mt-machine .mt-axis-times {
+  display: flex;
+  justify-content: space-between;
+}
+.mt-machine button.mt-lane {
+  min-height: 67px;
+}
+.mt-machine button.mt-subagent {
+  --lane: var(--mint);
+}
+.mt-machine button.mt-lane:hover,
+.mt-machine button.mt-lane[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--lane) 7%, var(--paper));
+  color: var(--ink);
+}
+.mt-machine button.mt-lane[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--lane);
+}
+.mt-machine .mt-axis > span:last-child,
+.mt-machine .mt-lane > b {
+  text-align: right;
+}
+.mt-machine .mt-range {
+  position: relative;
+  align-self: stretch;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--rule),
+    var(--rule) 1px,
+    transparent 1px,
+    transparent 20%
+  );
+  border-right: 1px solid var(--rule);
+  overflow: hidden;
+}
+.mt-machine .mt-range i {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 24px;
+  background: color-mix(in srgb, var(--lane) 25%, transparent);
+  border-radius: 2px;
+}
+.mt-machine .mt-calls i,
+.mt-machine .mt-subagent .mt-range > i {
+  background: var(--lane);
+  height: 14px;
+}
+.mt-machine .mt-subagent .mt-calls i {
+  background: var(--ink);
+  height: 8px;
+}
+.mt-machine .mt-bins {
+  padding: 13px 16px;
+  border-top: 1px solid var(--rule);
+}
+.mt-machine .mt-bins > div {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+.mt-machine .mt-bins .mt-bar {
+  margin: 4px 0;
+}
+.mt-machine .mt-family {
+  display: grid;
+  grid-template-columns: minmax(138px, 25%) 1fr;
+  align-items: center;
+  gap: 35px;
+  padding: 10px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  margin-bottom: 9px;
+}
+.mt-machine .mt-parent {
+  border-left: 4px solid var(--vio);
+  padding: 11px 13px;
+  border-radius: 6px;
+  background: var(--paper);
+}
+.mt-machine .mt-family button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(150px, 1fr) 1fr 58px;
+  align-items: center;
+  text-align: left;
+  margin: 4px 0;
+  position: relative;
+}
+.mt-machine .mt-family button:before {
+  position: absolute;
+  left: -32px;
+  width: 29px;
+  top: 50%;
+  border-top: 1px solid var(--vio);
+  content: "";
+}
+.mt-machine .mt-family strong {
+  text-align: right;
+}
+.mt-machine .mt-extra {
+  grid-column: 1/-1;
+  color: var(--sub);
+}
+.mt-machine .mt-table {
+  overflow: auto;
+}
+.mt-machine .mt-table table {
+  min-width: 710px;
+  font-size: 12px;
+}
+.mt-machine .mt-table :is(td, th) {
+  padding: 6px 9px;
+}
+.mt-machine .mt-table th,
+.mt-machine .mt-relations {
+  background: var(--bg);
+}
+.mt-machine .mt-table button {
+  border: 0;
+  background: transparent;
+  padding: 3px 0;
+  text-align: left;
+  font-weight: 600;
+  color: var(--vio);
+}
+.mt-machine .mt-table button:hover {
+  text-decoration: underline;
+}
+.mt-machine .mt-table th button {
+  color: var(--sub);
+}
+.mt-machine .mt-relations button {
+  margin: 0 5px;
+}
+@container (max-width:700px) {
+  .mt-machine .mt-counts {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .mt-machine .mt-family {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  .mt-machine .mt-family button {
+    grid-template-columns: minmax(80px, 1fr) 25% 50px;
+  }
+  .mt-machine .mt-family button:before {
+    display: none;
+  }
+  .mt-machine .mt-axis,
+  .mt-machine button.mt-lane {
+    font-size: 11px;
+    padding-inline: 7px;
+    grid-template-columns: 83px 1fr 33px;
+  }
+  .mt-machine .mt-lane small,
+  .mt-machine .mt-bins small {
+    font-size: 10px;
+  }
+  .mt-machine .mt-bins {
+    padding-inline: 8px;
+  }
+  .mt-machine .mt-bins > div {
+    gap: 4px;
+  }
+  .mt-machine .mt-bins small {
+    overflow-wrap: normal;
+  }
+  .mt-machine.ct-console nav {
+    padding: 7px;
+    gap: 4px;
+  }
+  .mt-machine.ct-console nav button,
+  .mt-machine.ct-console nav button[aria-pressed="true"] {
+    padding: 6px;
+    font-size: 12px;
+  }
+}

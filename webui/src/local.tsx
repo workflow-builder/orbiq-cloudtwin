@@ -1,7 +1,8 @@
 import { CloudMark, CloudTwinBrand } from "./CloudMark";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Cloud, RefreshCw, ArrowRight, ShieldCheck } from "lucide-react";
+import { Cloud, Monitor, RefreshCw, ArrowRight, ShieldCheck } from "lucide-react";
+import { Machine } from "./Machine";
 import { CloudTwin } from "./Console";
 import { NetworkSketch } from "./NetworkSketch";
 import { Hierarchy } from "./Hierarchy";
@@ -218,6 +219,7 @@ function Start({
         ? "group"
         : "subscription";
   const [interval, schedule] = useState(liveSetup ? 300 : 0);
+  const [machine, setMachine] = useState(false);
   const [mode, setMode] = useState(savedMode);
   const wide = mode !== "group";
   const [readCoverage, setCoverage] = useState(
@@ -294,6 +296,15 @@ function Start({
     }
   }
   const canSignIn = session.state !== "missing";
+  if (machine && !data.demo)
+    return (
+      <Machine
+        close={() => setMachine(false)}
+        capture={(agents, signal) =>
+          request("/machine", { consent: true, agents }, signal)
+        }
+      />
+    );
   if (sketch)
     return (
       <section className="ct-workspace">
@@ -348,6 +359,15 @@ function Start({
           <button disabled={!!working} onClick={() => startSketch(true)}>
             Sketch a network
           </button>
+          {!data.demo && (
+            <button
+              type="button"
+              disabled={!!working}
+              onClick={() => setMachine(true)}
+            >
+              <Monitor /> This computer
+            </button>
+          )}
         </aside>
         <div className="ct-panel">
           <small>{prior ? "NEW SNAPSHOT" : "LOCAL CONNECTOR"}</small>

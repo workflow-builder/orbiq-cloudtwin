@@ -435,6 +435,7 @@ def saved_status(snap):
 
 def console(port=0, browser=True, demo=False):
     operation = threading.Lock()
+    machine_read = threading.Lock()
     viewer = views.Views()
     pending = {}
     # A read belongs to the terminal, not the browser connection that started it.
@@ -585,13 +586,30 @@ def console(port=0, browser=True, demo=False):
             return self.send_error(403)
 
         def do_POST(self):
-            if self.path not in ("/publish","/edit","/activity","/session","/signin","/read","/view","/export","/preview") or not self.authorized() or self.headers.get("Origin") != origin:
+            if self.path not in ("/publish","/edit","/activity","/session","/signin","/read","/view","/export","/preview","/machine") or not self.authorized() or self.headers.get("Origin") != origin:
                 return self.send_error(403)
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= (2_000_000 if self.path == "/view" else 65536):
                     return self.send_error(400)
                 req = json.loads(self.rfile.read(size))
+                if self.path == "/machine":
+                    if demo or not isinstance(req, dict) or req.get("consent") is not True:
+                        return self.send_error(403)
+                    if set(req) - {"consent", "agents"} or not isinstance(req.get("agents", False), bool):
+                        return self.send_error(400)
+                    if not machine_read.acquire(blocking=False):
+                        return self.send(b'{"error":"A machine read is already running."}', status=409)
+                    try:
+                        if __package__:
+                            from .machine import capture
+                        else:
+                            from machine import capture
+                        return self.send(payload(capture(req.get("agents", False))))
+                    except (ValueError, OSError, subprocess.SubprocessError):
+                        return self.send(b'{"error":"Could not read local processes. Check permissions on macOS, Windows or Linux."}', status=400)
+                    finally:
+                        machine_read.release()
                 if self.path == "/preview":
                     if not isinstance(req,dict) or not isinstance(req.get("search"),str) or len(req["search"])>1024:
                         return self.send_error(400)
@@ -805,7 +823,7 @@ def main():
             print("Checking local CLI settings…", flush=True)
             sessions()
         else:
-            print("ORBIQ CloudTwin 0.21.0 · Local console", flush=True)
+            print("ORBIQ CloudTwin 0.22.0 · Local console", flush=True)
             console(args.port, not args.no_browser)
         return
     if args.cmd == "prune":

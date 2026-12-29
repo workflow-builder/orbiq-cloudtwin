@@ -20,6 +20,8 @@ with ZipFile("dist/orbiq-cloudtwin.pyz", "w") as archive:
     for name, path in {
         "__main__.py": "nm/__main__.py", "providers.py": "nm/providers.py", "reports.py": "nm/reports.py", "library.py":"nm/library.py",
         "organization.py":"nm/organization.py",
+        "machine.py": "nm/machine.py", "machine_events.py": "nm/machine_events.py",
+        "machine_windows.py": "nm/machine_windows.py",
         **{f"{m}.py":f"nm/{m}.py" for m in ("server","store","history","azure","collect","scope","tables","details","presets","export_xlsx","diff","azure_http","analyze","queries","deepscan","assessment","activity","scoring","policies","networks","facts","graph","views","cloudnet")},
         "assets/scoring.json":"config/scoring.json",
         "assets/network-drift.json":"config/network-drift.json",
