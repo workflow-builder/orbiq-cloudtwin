@@ -28,6 +28,8 @@ On Windows, open PowerShell in Downloads and run `py -3 orbiq-cloudtwin.pyz`. Th
 
 CloudTwin opens your latest local snapshot without calling a cloud CLI. Use **Snapshot** to switch saved maps or **New snapshot** to open the connector. On the first run, the connector opens automatically.
 
+Choose **This computer** in the connector to see which apps and processes are using your CPU and memory. No cloud sign-in is needed.
+
 Keep the terminal open. If the browser doesn't open, use the private localhost URL printed in the terminal. Press **Ctrl+C** to stop.
 
 The `serve` and `console` commands use the same startup behavior.
@@ -50,18 +52,6 @@ python3 dist/orbiq-cloudtwin.pyz
 The build creates the same portable file in `dist/`. Only the build needs Node.js. You can also run `python3 cloudtwin.py` from the repository root after building.
 
 </details>
-
-## Map this computer
-
-In the local connector on Windows, Windows Server, macOS or Linux, choose **This computer** and then **Read this computer**. From a saved cloud map, use **Connector** first. Each read samples the computer running the connector. **Refresh** takes a new sample. No cloud sign-in is needed.
-
-- Expand a group, application or browser tree to the right. Select a PID to see its children or inspect a leaf. Use the canvas controls to pan, zoom or fit the map.
-- **CPU activity** groups busy processes by parent. A reading of 100% corresponds to one logical core. **Processes** searches names, apps, PIDs and observed local TCP ports. RSS includes shared memory. Grouping by executable and app bundle is approximate.
-- **Agent activity** is optional. Enable the checkbox before reading, or enable it in this view and refresh. It summarizes recent local Codex turn and tool events from the last five minutes. An open turn can be waiting. Helper counts do not measure agents or model requests. The reader limits file sizes and read time, and flags partial coverage.
-- On Windows, run the connector with Windows Python to see the host. Running it inside WSL shows the Linux environment. Windows shows thread counts and uses the working set for RSS. Protected processes can have missing readings, shown as a dash. No elevation is requested.
-- The map includes TCP listeners on localhost when available. Windows uses the local TCP table. macOS and Linux use `lsof`. Docker counts come from a local socket or, on Windows, the installed Docker CLI and the local engine pipe. A missing count means unknown.
-
-This view keeps the sample in the browser's memory. Returning to **Connector** clears it. It does not add a cloud snapshot or support publishing. The report omits command arguments, executable paths, agent messages and tool arguments. Demo mode cannot read the machine.
 
 ## Use your own cloud
 
@@ -181,6 +171,15 @@ Open **Public exposure** and select a resource to locate it. Try `stretailarchiv
 <summary>Google Cloud · Orders</summary>
 
 ![Google Cloud project inventory and declared attachments](docs/gcp.png)
+
+</details>
+
+<details>
+<summary>This computer · System map</summary>
+
+![CloudTwin system map of a fictional Windows PC showing apps, local services and CPU usage for Microsoft Edge processes](docs/this-computer.png)
+
+[How the local view works](docs/this-computer.md)
 
 </details>
 
